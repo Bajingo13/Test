@@ -231,12 +231,16 @@ async function buildPartyContext(partyType, coaValidationFlag, companyId, branch
 // Phase C-3: "already exists" = the same account + date in the SAME
 // company and branch (Branch A and Branch B each keep their own opening
 // balance for an account; another company's rows are never consulted).
-async function findExistingGLDuplicates(resolvedRows, { companyId, branchId = null } = {}) {
-  const [existing] = await pool.execute(
+// FS-01: at commit time this runs on the commit's own connection, inside its
+// transaction and under the company lock (db = conn, locking = true): a
+// locking read always sees the latest committed rows, and it needs no second
+// pool connection while the lock is held (a pool-starvation stall otherwise).
+async function findExistingGLDuplicates(resolvedRows, { companyId, branchId = null, db = pool, locking = false } = {}) {
+  const [existing] = await db.execute(
     `SELECT l.account_code AS accountCode, DATE_FORMAT(h.balance_date, '%Y-%m-%d') AS balanceDate
      FROM gl_beginning_balance_lines l
      JOIN gl_beginning_balance_headers h ON h.id = l.header_id
-     WHERE h.company_id = ? AND h.branch_id <=> ?`,
+     WHERE h.company_id = ? AND h.branch_id <=> ?${locking ? " FOR SHARE" : ""}`,
     [companyId, branchId]
   );
 
@@ -256,12 +260,12 @@ async function findExistingGLDuplicates(resolvedRows, { companyId, branchId = nu
 // only applies "where required" per the rule, i.e. when actually provided.
 // Phase C-3: scoped to the company - a document number stays unique across
 // the company's branches (never silently recorded twice in A and B).
-async function findExistingARAPDuplicates(resolvedRows, balanceType, { companyId } = {}) {
-  const [existing] = await pool.execute(
+async function findExistingARAPDuplicates(resolvedRows, balanceType, { companyId, db = pool, locking = false } = {}) {
+  const [existing] = await db.execute(
     `SELECT l.invoice_no AS documentNumber
      FROM arap_beginning_balance_lines l
      JOIN arap_beginning_balance_headers h ON h.id = l.header_id
-     WHERE h.balance_type = ? AND h.company_id = ? AND l.invoice_no IS NOT NULL AND l.invoice_no != ''`,
+     WHERE h.balance_type = ? AND h.company_id = ? AND l.invoice_no IS NOT NULL AND l.invoice_no != ''${locking ? " FOR SHARE" : ""}`,
     [balanceType, companyId]
   );
 
@@ -604,6 +608,13 @@ async function insertARAPLine(conn, headerId, row, isAR, { user, companyId, txnT
   );
 }
 
+function alreadyCommittedError() {
+  return Object.assign(new Error("This import batch has already been committed"), { statusCode: 409, code: "IMPORT_BATCH_ALREADY_COMMITTED" });
+}
+function commitInProgressError() {
+  return Object.assign(new Error("This import batch is already being committed. Refresh to see the result."), { statusCode: 409, code: "IMPORT_BATCH_COMMIT_IN_PROGRESS" });
+}
+
 async function commitImport({ module, batchId, user, companyId: requestedCompanyId, branchId: requestedBranchId }) {
   const cfg = MODULE_CONFIG[module];
   if (!cfg) {
@@ -615,11 +626,15 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
   const [batchRows] = await pool.execute("SELECT * FROM import_batches WHERE id = ?", [batchId]);
   const batch = batchRows[0];
 
-  if (!batch) {
+  // A batch is committed only through the module it was previewed for (an AR
+  // batch id sent to the AP or GL endpoint answers like a missing batch).
+  if (!batch || batch.module !== `${module.toUpperCase()}_BEGINNING_BALANCE`) {
     throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
   }
+  // Fast path only - the authoritative check is repeated under the company
+  // lock and a row lock on the batch inside the commit transaction (FS-01).
   if (batch.status === "COMMITTED") {
-    throw Object.assign(new Error("This import batch has already been committed"), { statusCode: 409 });
+    throw alreadyCommittedError();
   }
   if (batch.template_version !== TEMPLATE_VERSION) {
     throw Object.assign(
@@ -670,50 +685,98 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
     insertable.map((r) => r.resolved),
     cfg.duplicateKeyFn
   );
-  const existingDuplicateFlags = await cfg.findExistingDuplicates(insertable.map((r) => r.resolved), { companyId, branchId });
 
-  const toInsert = [];
-  const skippedDuplicates = [];
+  // Splits the valid rows into insert / skip using the given "already in the
+  // database" flags, and applies the strict-mode and GL balance rules. Run
+  // once here (fast failure, no lock held) and again under the company lock
+  // with freshly read flags, so a concurrent commit that inserted the same
+  // documents first is seen (FS-01).
+  const classify = (existingDuplicateFlags) => {
+    const toInsert = [];
+    const skippedDuplicates = [];
+    const rejectedNow = [...rejected];
 
-  insertable.forEach((r, idx) => {
-    if (existingDuplicateFlags[idx] || inFileDuplicateIdx.has(idx)) {
-      if (batch.duplicate_mode === "SKIP_EXISTING") {
-        skippedDuplicates.push(r);
+    insertable.forEach((r, idx) => {
+      if (existingDuplicateFlags[idx] || inFileDuplicateIdx.has(idx)) {
+        if (batch.duplicate_mode === "SKIP_EXISTING") {
+          skippedDuplicates.push(r);
+        } else {
+          rejectedNow.push({ ...r, errors: [{ column: cfg.duplicateLabel, value: "", message: "Duplicate row (Reject mode)." }] });
+        }
       } else {
-        rejected.push({ ...r, errors: [{ column: cfg.duplicateLabel, value: "", message: "Duplicate row (Reject mode)." }] });
+        toInsert.push(r);
       }
-    } else {
-      toInsert.push(r);
-    }
-  });
+    });
 
-  if (rejected.length > 0 && batch.duplicate_mode !== "SKIP_EXISTING") {
-    // Strict mode: any invalid/rejected row blocks the whole commit rather
-    // than silently skipping it - matches "do not silently skip invalid
-    // rows unless the user explicitly chooses a valid-rows-only mode."
-    throw Object.assign(
-      new Error(`${rejected.length} row(s) failed re-validation at commit time and blocked the import. Re-run Preview to see current errors.`),
-      { statusCode: 422, rejectedCount: rejected.length }
-    );
-  }
-
-  if (cfg.hasBalanceCheck) {
-    const balance = ValidationService.validateGLBatchBalance(toInsert.map((r) => r.resolved));
-    if (!balance.balanced) {
+    if (rejectedNow.length > 0 && batch.duplicate_mode !== "SKIP_EXISTING") {
+      // Strict mode: any invalid/rejected row blocks the whole commit rather
+      // than silently skipping it - matches "do not silently skip invalid
+      // rows unless the user explicitly chooses a valid-rows-only mode."
       throw Object.assign(
-        new Error(`Total Debit (${balance.totalDebit.toFixed(2)}) and Total Credit (${balance.totalCredit.toFixed(2)}) are not balanced - difference of ${balance.difference.toFixed(2)}.`),
-        { statusCode: 422 }
+        new Error(`${rejectedNow.length} row(s) failed re-validation at commit time and blocked the import. Re-run Preview to see current errors.`),
+        { statusCode: 422, rejectedCount: rejectedNow.length }
       );
     }
+
+    if (cfg.hasBalanceCheck) {
+      const balance = ValidationService.validateGLBatchBalance(toInsert.map((r) => r.resolved));
+      if (!balance.balanced) {
+        throw Object.assign(
+          new Error(`Total Debit (${balance.totalDebit.toFixed(2)}) and Total Credit (${balance.totalCredit.toFixed(2)}) are not balanced - difference of ${balance.difference.toFixed(2)}.`),
+          { statusCode: 422 }
+        );
+      }
+    }
+    return { toInsert, skippedDuplicates };
+  };
+
+  try {
+    classify(await cfg.findExistingDuplicates(insertable.map((r) => r.resolved), { companyId, branchId }));
+  } catch (err) {
+    // A confirmation that raced a successful one sees that commit's rows as
+    // duplicates - answer it as the conflict it is, not as invalid data.
+    const [[now]] = await pool.query("SELECT status FROM import_batches WHERE id = ?", [batchId]);
+    if (now && now.status === "COMMITTED") throw alreadyCommittedError();
+    throw err;
   }
 
   const conn = await pool.getConnection();
   let imported = 0;
+  let toInsert = [];
+  let skippedDuplicates = [];
   const lockKind = module === "gl" ? "gl" : "arap";
 
   try {
     await conn.beginTransaction();
+
+    // FS-01 step 1: claim THIS batch with a row lock, without waiting. A
+    // second confirmation of the same batch while the first is running gets
+    // 409 at once (and frees its connection instead of queueing behind the
+    // company lock); one arriving after the first committed sees COMMITTED.
+    // The row lock lasts until this transaction commits or rolls back, so a
+    // failed commit can never leave it behind.
+    let lockedBatch;
+    try {
+      [[lockedBatch]] = await conn.query("SELECT status FROM import_batches WHERE id = ? FOR UPDATE NOWAIT", [batchId]);
+    } catch (err) {
+      if (err && err.code === "ER_LOCK_NOWAIT") throw commitInProgressError();
+      throw err;
+    }
+    if (!lockedBatch) {
+      throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
+    }
+    if (lockedBatch.status === "COMMITTED") {
+      throw alreadyCommittedError();
+    }
+
+    // FS-01 step 2: the company's beginning-balance lock (every commit and
+    // manual save for this company and module family waits here; a previous
+    // holder has committed before releasing it), then duplicates re-read
+    // against what is in the ledger NOW.
     await BBBranch.acquireHeaderLock(conn, lockKind, companyId);
+    ({ toInsert, skippedDuplicates } = classify(
+      await cfg.findExistingDuplicates(insertable.map((r) => r.resolved), { companyId, branchId, db: conn, locking: true })
+    ));
 
     // Checkpoint 5 section 26: validate EVERY distinct row date against
     // period lock before inserting anything - one closed-period row blocks
@@ -782,10 +845,15 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
       }
     }
 
-    await conn.execute(
-      `UPDATE import_batches SET status = 'COMMITTED', committed_at = NOW() WHERE id = ?`,
+    // Conditional transition: only an uncommitted batch becomes COMMITTED.
+    // Anything else rolls the whole transaction back (no lines, no audit).
+    const [statusResult] = await conn.execute(
+      `UPDATE import_batches SET status = 'COMMITTED', committed_at = NOW() WHERE id = ? AND status <> 'COMMITTED'`,
       [batchId]
     );
+    if (statusResult.affectedRows !== 1) {
+      throw alreadyCommittedError();
+    }
 
     await logAudit(conn, {
       module: "BEGINNING_BALANCE_IMPORT",
@@ -801,6 +869,14 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
     await conn.commit();
   } catch (err) {
     await conn.rollback();
+    // A unique key (e.g. one GL line per account per header) is the last line
+    // of defence; answer it as a clear conflict, never the raw SQL message.
+    if (err && err.code === "ER_DUP_ENTRY") {
+      throw Object.assign(
+        new Error("These beginning balances already exist, so nothing was imported. Re-run Preview to see the current duplicates."),
+        { statusCode: 409, code: "BEGINNING_BALANCE_DUPLICATE" }
+      );
+    }
     throw err;
   } finally {
     await BBBranch.releaseHeaderLock(conn, lockKind, companyId);
