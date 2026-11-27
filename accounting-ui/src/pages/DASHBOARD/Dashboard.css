@@ -9,6 +9,10 @@
   flex-direction: column;
   gap: 22px;
   color: var(--text-primary);
+  /* Same rule as .fs-page / the report pages: the page never passes its
+     content's minimum width up to the app shell's <main>, so a phone never
+     gets a horizontal page scroll (was 4px at 390px, 34px at 360px). */
+  contain: inline-size;
 }
 
 .dashboard-hero {
@@ -1151,6 +1155,12 @@
 /* Phones: the hero title and the large amounts must fit a narrow column
    (otherwise they set the page's minimum width or get clipped). */
 @media (max-width: 480px) {
+  /* more of a narrow screen for the widgets themselves */
+  .dashboard-page {
+    padding: 12px;
+    gap: 16px;
+  }
+
   .dashboard-hero h1 {
     font-size: 24px;
   }

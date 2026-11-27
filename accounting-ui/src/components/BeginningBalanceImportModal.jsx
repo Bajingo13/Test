@@ -64,6 +64,10 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
   const [previewResult, setPreviewResult] = useState(null);
   const [previewError, setPreviewError] = useState("");
   const [committing, setCommitting] = useState(false);
+  // Synchronous guard: two clicks in the same tick both read `committing` as
+  // false (state updates are async), so a double-click would send two
+  // confirmations. The server refuses the second (FS-01); this stops it here.
+  const commitInFlight = useRef(false);
   const [commitError, setCommitError] = useState("");
   const [commitResult, setCommitResult] = useState(null);
   const [history, setHistory] = useState([]);
@@ -161,8 +165,9 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
   }
 
   async function handleCommit() {
-    if (committing || !previewResult) return;
+    if (committing || commitInFlight.current || !previewResult) return;
 
+    commitInFlight.current = true;
     setCommitting(true);
     setCommitError("");
 
@@ -188,6 +193,7 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
       console.error("COMMIT BB IMPORT ERROR:", err);
       setCommitError("Unable to connect to server.");
     } finally {
+      commitInFlight.current = false;
       setCommitting(false);
     }
   }

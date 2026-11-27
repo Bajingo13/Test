@@ -188,16 +188,28 @@ async function cashSection(companyId, period, buckets, { reconAllowed }) {
   // Same account set as the Daily Cash Position report: active bank_codes
   // rows linked to a COA code (bank_codes is shared master data; every
   // balance below is this company's own ledger on that account).
+  // ownerBranchId / ownTitle / ownClass come from the bank's OWN GL account
+  // row (ownerBranchId NULL = shared account): with Phase B branch-reused
+  // codes, one code can be several rows owned by different branches.
   const [banks] = await pool.query(
-    `SELECT id, bank_code AS bankCode, bank_name AS bankName, account_name AS accountName, account_no AS accountNo,
-            coa_code AS coaCode, status
-       FROM bank_codes
-      WHERE status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''
-      ORDER BY bank_code`
+    `SELECT b.id, b.bank_code AS bankCode, b.bank_name AS bankName, b.account_name AS accountName, b.account_no AS accountNo,
+            b.coa_code AS coaCode, b.status, coa.branch_id AS ownerBranchId, coa.title AS ownTitle, coa.account_class AS ownClass
+       FROM bank_codes b
+       LEFT JOIN chart_of_accounts coa ON coa.id = b.coa_account_id
+       LEFT JOIN branches ob ON ob.id = coa.branch_id
+      WHERE b.status = 'ACTIVE' AND b.coa_code IS NOT NULL AND b.coa_code != ''
+        AND (coa.branch_id IS NULL OR ob.company_id = ?)
+      ORDER BY b.bank_code`,
+    [companyId]
   );
+  // (a bank on another company's branch-owned GL account is never this
+  // company's - shared-account banks stay shared master data as before)
   if (!banks.length) {
     return { accounts: [], openingBalance: 0, inflows: 0, outflows: 0, endingBalance: 0, granularity: buckets.granularity, series: [] };
   }
+  // Totals, series and inflows / outflows keep using EVERY active bank GL
+  // code, exactly as before (their amounts are already limited to the
+  // request's branch scope by the ledger itself).
   const codes = [...new Set(banks.map((b) => b.coaCode))];
   // Movements per account and day from the same Posted-only union the
   // ledger reports use (LedgerReportService.buildTransactionUnionSql), summed
@@ -250,24 +262,58 @@ async function cashSection(companyId, period, buckets, { reconAllowed }) {
   }
 
   const titleOf = new Map(titles.map((t) => [String(t.code), t]));
+
+  // DB-01: under a branch scope, list only banks whose GL account is shared or
+  // owned by a branch in that scope - another branch's bank name, number and
+  // GL code are never sent. No scope (full-authority company view) = all.
+  const scope = ReportBranchContext.current();
+  const scopeIds = scope ? new Set((scope.branchIds || []).map(Number)) : null;
+  const visibleBanks = scopeIds ? banks.filter((b) => b.ownerBranchId == null || scopeIds.has(Number(b.ownerBranchId))) : banks;
+
+  // DB-02: a GL code reused by several banks (Phase B branch-owned codes) -
+  // each branch-owned bank shows only ITS branch's opening balance and
+  // movements on that code; a shared-account bank on the code shows the rest.
+  // Single-bank codes keep the per-code balance exactly as before.
+  const banksPerCode = new Map();
+  for (const b of banks) banksPerCode.set(b.coaCode, (banksPerCode.get(b.coaCode) || 0) + 1);
+  const reusedCodes = [...banksPerCode.entries()].filter(([, n]) => n > 1).map(([c]) => c);
+  const branchNet = new Map(); // `${code}|${branchId}` -> everything up to period end
+  if (reusedCodes.length) {
+    const owners = [...new Set(banks.filter((b) => reusedCodes.includes(b.coaCode) && b.ownerBranchId != null).map((b) => Number(b.ownerBranchId)))];
+    await Promise.all(owners.map(async (branchId) => {
+      const unionSqlForBranch = LedgerReportService.buildTransactionUnionSql("<= ?", { branchSql: `h.branch_id = ${Number(branchId)}` });
+      const [rows] = await pool.query(
+        `SELECT tx.account_code, SUM(tx.debit - tx.credit) AS net
+           FROM (${unionSqlForBranch}) tx
+          WHERE tx.account_code IN (?)
+          GROUP BY tx.account_code`,
+        [...Array(9).fill([period.to, companyId]).flat(), reusedCodes]
+      );
+      for (const r of rows) branchNet.set(`${r.account_code}|${branchId}`, Number(r.net) || 0);
+    }));
+  }
+  const codeBalance = (code) => (Number(opening[code]) || 0) + (byCode.get(code)?.inflows || 0) - (byCode.get(code)?.outflows || 0);
+  const balanceOf = (b) => {
+    if (!reusedCodes.includes(b.coaCode)) return codeBalance(b.coaCode);
+    if (b.ownerBranchId != null) return branchNet.get(`${b.coaCode}|${Number(b.ownerBranchId)}`) || 0;
+    const ownerIds = new Set(banks.filter((x) => x.coaCode === b.coaCode && x.ownerBranchId != null).map((x) => Number(x.ownerBranchId)));
+    return codeBalance(b.coaCode) - [...ownerIds].reduce((s, id) => s + (branchNet.get(`${b.coaCode}|${id}`) || 0), 0);
+  };
+
   // A COA account linked to several bank codes is counted once in totals.
-  const accounts = banks.map((b) => {
-    const m = byCode.get(b.coaCode);
-    const open = Number(opening[b.coaCode]) || 0;
-    return {
-      id: b.id,
-      name: b.accountName || b.bankName || b.bankCode,
-      bankName: b.bankName,
-      bankCode: b.bankCode,
-      accountNoLast4: b.accountNo ? String(b.accountNo).slice(-4) : null,
-      coaCode: b.coaCode,
-      coaTitle: titleOf.get(String(b.coaCode))?.title || null,
-      accountType: titleOf.get(String(b.coaCode))?.account_class || null,
-      status: b.status,
-      balance: round2(open + m.inflows - m.outflows),
-      recon: reconAllowed ? reconByBank.get(b.id) || { lastFinalizedThrough: null, inProgress: 0 } : null,
-    };
-  });
+  const accounts = visibleBanks.map((b) => ({
+    id: b.id,
+    name: b.accountName || b.bankName || b.bankCode,
+    bankName: b.bankName,
+    bankCode: b.bankCode,
+    accountNoLast4: b.accountNo ? String(b.accountNo).slice(-4) : null,
+    coaCode: b.coaCode,
+    coaTitle: b.ownTitle || titleOf.get(String(b.coaCode))?.title || null,
+    accountType: b.ownClass || titleOf.get(String(b.coaCode))?.account_class || null,
+    status: b.status,
+    balance: round2(balanceOf(b)),
+    recon: reconAllowed ? reconByBank.get(b.id) || { lastFinalizedThrough: null, inProgress: 0 } : null,
+  }));
   const openingBalance = round2(codes.reduce((s, c) => s + (Number(opening[c]) || 0), 0));
   const inflows = round2([...byCode.values()].reduce((s, a) => s + a.inflows, 0));
   const outflows = round2([...byCode.values()].reduce((s, a) => s + a.outflows, 0));
