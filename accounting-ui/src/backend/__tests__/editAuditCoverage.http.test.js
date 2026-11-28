@@ -8,9 +8,11 @@ const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
 // Invoice, APV, OR, CV, PO, Quotation, and AR/AP Beginning Balance.
 // GL Beginning Balance has no EDIT route (GET/POST only - confirmed by
 // direct search of server.js) and is deliberately not tested here.
-// action is always the literal "EDIT" (not toggled to "POST"/"UPDATE" the
-// way JV/Petty Cash/Memo's own pre-existing EDIT audit convention does it),
-// matching how Phase 2 used a literal "CREATE". OR/CV EDIT routes also
+// a Draft save is always the literal "EDIT", matching how Phase 2 used a
+// literal "CREATE". (Phase 4C: the one request that moves a Draft to Posted
+// is recorded as "POST" instead - "OPEN" for a Purchase Order - see
+// postingAuditClassification.http.test.js; the Draft-edit cases here are
+// unchanged.) OR/CV EDIT routes also
 // reverse/reapply payment applications (applyInvoicePayment/applyApvPayment)
 // as part of their normal behavior - that is explicitly out of scope this
 // phase, so only the document-level EDIT event is asserted, never anything

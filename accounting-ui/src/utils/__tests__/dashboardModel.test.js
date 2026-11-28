@@ -429,3 +429,11 @@ describe("Multi-Branch: company + branch context", () => {
     expect(routes).toBeGreaterThan(mw);
   });
 });
+
+describe("activity verbs (Phase 4C)", () => {
+  test("posting and opening events read as verbs on the Recent Activity widget", () => {
+    expect(m.activityVerb("POST")).toBe("posted");
+    expect(m.activityVerb("OPEN")).toBe("opened"); // a Purchase Order Draft -> Open
+    expect(m.activityVerb("EDIT")).toBe("edited");
+  });
+});

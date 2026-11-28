@@ -392,7 +392,8 @@ describe("Source guards - other implementations and protected files untouched", 
 
   test("Phase 3 EDIT audit code remains intact", () => {
     const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
-    expect(src).toMatch(/action: "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} edited`,/);
+    // Phase 4C: the Invoice form save is EDIT, or POST for the one Draft -> Posted request
+    expect(src).toMatch(/action: postingGate\.isPosting \? "POST" : "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} \$\{postingGate\.isPosting \? "posted" : "edited"\}`,/);
   });
 
   test("Phase 4 PAYMENT_APPLIED/PAYMENT_UNAPPLIED code remains intact", () => {

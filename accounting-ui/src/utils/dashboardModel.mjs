@@ -245,6 +245,7 @@ export function activityVerb(action) {
     EDIT: "edited",
     DELETE: "deleted",
     POST: "posted",
+    OPEN: "opened",
     APPROVE: "approved",
     REJECT: "rejected",
     SUBMIT: "submitted",

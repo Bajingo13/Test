@@ -123,10 +123,12 @@ async function createDraftPo(token, { voucherNo, amount, companyId }) {
   return res.body.id;
 }
 
-async function postAuditRowsFor(module, entityId) {
+// Phase 4C: a Purchase Order's Draft -> Open is not a GL posting and is
+// recorded as OPEN (one event, same shape); Invoice / OR / APV / CV stay POST.
+async function postAuditRowsFor(module, entityId, action = "POST") {
   const [rows] = await pool.query(
-    "SELECT id, module, entity_type AS entityType, entity_id AS entityId, action, company_id AS companyId, before_data AS beforeData, after_data AS afterData FROM audit_logs WHERE module = ? AND entity_id = ? AND action = 'POST'",
-    [module, entityId]
+    "SELECT id, module, entity_type AS entityType, entity_id AS entityId, action, company_id AS companyId, before_data AS beforeData, after_data AS afterData FROM audit_logs WHERE module = ? AND entity_id = ? AND action = ?",
+    [module, entityId, action]
   );
   return rows;
 }
@@ -248,13 +250,14 @@ describe("One POST audit event per document type (1-11)", () => {
     expect(rows[0].afterData.status).toBe("Posted");
   });
 
-  test("5/7. PO bulk transition creates exactly one POST audit event, afterData.status='Open'", async () => {
+  test("5/7. PO bulk transition creates exactly one OPEN audit event (Phase 4C: not a GL posting), afterData.status='Open'", async () => {
     const poId = await createDraftPo(tokenA, { voucherNo: "TESTBP-PO-5", amount: 600, companyId: companyAId });
     const res = await request(app).post("/api/posting/post").set(auth(tokenA)).send({ scope: "ap", companyId: companyAId });
     expect(res.status).toBe(200);
 
-    const rows = await postAuditRowsFor("PO", poId);
+    const rows = await postAuditRowsFor("PO", poId, "OPEN");
     expect(rows).toHaveLength(1);
+    expect(await postAuditRowsFor("PO", poId)).toHaveLength(0); // never also a POST
     expect(rows[0].beforeData.status).toBe("Draft");
     expect(rows[0].afterData.status).toBe("Open"); // PO never posts to GL - "Open", never "Posted"
     expect(await statusOf("purchase_order_headers", poId)).toBe("Open");
@@ -272,7 +275,7 @@ describe("Mixed/omitted scope (12)", () => {
 
     expect(await postAuditRowsFor("INV", invId)).toHaveLength(1);
     expect((await postAuditRowsFor("TRANSACTIONS", apvId)).filter((r) => r.entityType === "APV")).toHaveLength(1);
-    expect(await postAuditRowsFor("PO", poId)).toHaveLength(1);
+    expect(await postAuditRowsFor("PO", poId, "OPEN")).toHaveLength(1);
   });
 });
 
@@ -398,7 +401,8 @@ describe("Existing audit coverage remains intact (18)", () => {
   test("18. existing CREATE/EDIT/DELETE/payment audit source code is byte-unchanged by this phase", () => {
     const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
     expect(src).toMatch(/module: "INV",\s*\n\s*entityType: "INV",\s*\n\s*entityId: invoiceId,\s*\n\s*companyId,\s*\n\s*action: "CREATE",/);
-    expect(src).toMatch(/action: "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} edited`,/);
+    // Phase 4C: the Invoice form save is EDIT, or POST for the one Draft -> Posted request
+    expect(src).toMatch(/action: postingGate\.isPosting \? "POST" : "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} \$\{postingGate\.isPosting \? "posted" : "edited"\}`,/);
     expect(src).toMatch(/module: "QUOTATION",\s*\n\s*entityType: "QUOTATION",\s*\n\s*entityId: Number\(id\),\s*\n\s*companyId,\s*\n\s*action: "DELETE",/);
     expect(src).toContain('action: "PAYMENT_APPLIED",');
     expect(src).toContain('action: "PAYMENT_UNAPPLIED",');

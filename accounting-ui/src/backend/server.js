@@ -2051,8 +2051,12 @@ app.put("/api/invoices/:id", authenticateToken, authorizePermission("TRANSACTION
       entityType: "INV",
       entityId: Number(id),
       companyId,
-      action: "EDIT",
-      description: `Invoice ${normalizeVoucherNo(voucherNo)} edited`,
+      // Phase 4C: the request that moves the Draft to Posted is recorded as
+      // POST (one event - this one); every other save stays EDIT. Decided by
+      // the posting gate under the row lock; if the post is then refused
+      // (postingGate.finish) this row rolls back with the transaction.
+      action: postingGate.isPosting ? "POST" : "EDIT",
+      description: `Invoice ${normalizeVoucherNo(voucherNo)} ${postingGate.isPosting ? "posted" : "edited"}`,
       beforeData: {
         voucherNo: ownerRows[0].voucher_no,
         customerName: ownerRows[0].customer_name,
@@ -2971,8 +2975,12 @@ app.put("/api/or/:id", authenticateToken, authorizePermission("TRANSACTIONS.OR",
       entityType: "OR",
       entityId: Number(id),
       companyId,
-      action: "EDIT",
-      description: `OR ${normalizeVoucherNo(voucherNo) || ""} edited`,
+      // Phase 4C: the request that moves the Draft to Posted is recorded as
+      // POST (one event - this one); every other save stays EDIT. Decided by
+      // the posting gate under the row lock; if the post is then refused
+      // (postingGate.finish) this row rolls back with the transaction.
+      action: postingGate.isPosting ? "POST" : "EDIT",
+      description: `OR ${normalizeVoucherNo(voucherNo) || ""} ${postingGate.isPosting ? "posted" : "edited"}`,
       beforeData: {
         voucherNo: ownerRows[0].voucher_no,
         customerName: ownerRows[0].customer_name,
@@ -3643,8 +3651,12 @@ app.put("/api/apv/:id", authenticateToken, authorizePermission("TRANSACTIONS.APV
       entityType: "APV",
       entityId: Number(id),
       companyId,
-      action: "EDIT",
-      description: `APV ${normalizeVoucherNo(voucherNo)} edited`,
+      // Phase 4C: the request that moves the Draft to Posted is recorded as
+      // POST (one event - this one); every other save stays EDIT. Decided by
+      // the posting gate under the row lock; if the post is then refused
+      // (postingGate.finish) this row rolls back with the transaction.
+      action: postingGate.isPosting ? "POST" : "EDIT",
+      description: `APV ${normalizeVoucherNo(voucherNo)} ${postingGate.isPosting ? "posted" : "edited"}`,
       beforeData: {
         voucherNo: ownerRows[0].voucher_no,
         supplierName: ownerRows[0].supplier_name,
@@ -4598,8 +4610,10 @@ app.put("/api/purchase-orders/:id", authenticateToken, authorizePermission("TRAN
       entityType: "PO",
       entityId: Number(id),
       companyId,
-      action: "EDIT",
-      description: `Purchase Order ${normalizeVoucherNo(voucherNo)} edited`,
+      // Phase 4C: a Purchase Order is not a GL posting - Draft -> Open is
+      // recorded as OPEN (one event - this one); every other save stays EDIT.
+      action: postingGate.isPosting && String(finalStatus).toUpperCase() === "OPEN" ? "OPEN" : "EDIT",
+      description: `Purchase Order ${normalizeVoucherNo(voucherNo)} ${postingGate.isPosting && String(finalStatus).toUpperCase() === "OPEN" ? "opened" : "edited"}`,
       beforeData: {
         voucherNo: ownerRows[0].voucher_no,
         supplierName: ownerRows[0].supplier_name,
@@ -5554,7 +5568,7 @@ const AR_POST_TARGETS = [
 const AP_POST_TARGETS = [
   { table: "apv_headers", status: "Posted", transactionType: "APV", module: "TRANSACTIONS", entityType: "APV", auditLabel: "APV posted" },
   { table: "cv_headers", status: "Posted", transactionType: "CV", isPaymentDoc: true, module: "TRANSACTIONS", entityType: "CV", auditLabel: "CV posted" },
-  { table: "purchase_order_headers", status: "Open", module: "PO", entityType: "PO", auditLabel: "Purchase Order opened" },
+  { table: "purchase_order_headers", status: "Open", module: "PO", entityType: "PO", auditLabel: "Purchase Order opened", auditAction: "OPEN" }, // Phase 4C: not a GL posting
 ];
 
 app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", "POST"), async (req, res) => {
@@ -5705,7 +5719,7 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
             entityType: target.entityType,
             entityId: docId,
             companyId,
-            action: "POST",
+            action: target.auditAction || "POST",
             description: target.auditLabel,
             beforeData: { status: "Draft" },
             afterData: { status: target.status, transactionDate: transactionDateById.get(docId) },
@@ -6629,8 +6643,12 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
       entityType: "CV",
       entityId: Number(id),
       companyId,
-      action: "EDIT",
-      description: `CV ${normalizeVoucherNo(voucherNo) || ""} edited`,
+      // Phase 4C: the request that moves the Draft to Posted is recorded as
+      // POST (one event - this one); every other save stays EDIT. Decided by
+      // the posting gate under the row lock; if the post is then refused
+      // (postingGate.finish) this row rolls back with the transaction.
+      action: postingGate.isPosting ? "POST" : "EDIT",
+      description: `CV ${normalizeVoucherNo(voucherNo) || ""} ${postingGate.isPosting ? "posted" : "edited"}`,
       beforeData: {
         voucherNo: ownerRows[0].voucher_no,
         payeeName: ownerRows[0].payee_name,

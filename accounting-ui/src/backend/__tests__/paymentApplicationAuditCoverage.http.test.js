@@ -541,7 +541,8 @@ describe("Existing behavior remains intact (19-23)", () => {
 
   test("20. existing EDIT audit source code (Phase 3) is byte-unchanged by this phase", () => {
     const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
-    expect(src).toMatch(/action: "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} edited`,/);
+    // Phase 4C: the Invoice form save is EDIT, or POST for the one Draft -> Posted request
+    expect(src).toMatch(/action: postingGate\.isPosting \? "POST" : "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} \$\{postingGate\.isPosting \? "posted" : "edited"\}`,/);
   });
 
   test("21. existing DELETE audit source code (Phase 1) is byte-unchanged by this phase", () => {
