@@ -134,7 +134,8 @@ describe("standardized header - transactionModuleConfig unchanged for PCV/DM/CM"
 
   test("PCV / DM / CM endpoints, module keys and status model are intact", () => {
     expect(cfgSrc).toMatch(
-      /PCV:\s*\{ endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS\.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED" \}/
+      // Phase 4E: + postedVoid (Void / Reverse of a Posted PCV)
+      /PCV:\s*\{ endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS\.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true \}/
     );
     expect(cfgSrc).toMatch(
       /DM:\s*\{ endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS\.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" \}/

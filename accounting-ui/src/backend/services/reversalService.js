@@ -14,7 +14,8 @@ const { HttpError } = require("../lib/httpError");
 // columns (same pattern as fxRevaluationService.reverse). No schema
 // change, no new permission (reuses TRANSACTIONS.{APV,CV}/VOID).
 
-const REVERSAL_SOURCE_MODULE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL" };
+// Phase 4E: Journal Vouchers and Petty Cash Vouchers use the same model.
+const REVERSAL_SOURCE_MODULE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PCV: "PCV_REVERSAL" };
 
 // Returns the linked Posted reversal JV for an original APV/CV, or null.
 // `db` may be a pool or an open connection (pass the txn conn inside a

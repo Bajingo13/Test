@@ -86,6 +86,21 @@ async function lockEligibleBookItem(conn, session, line, { sourceType, sourceId,
   if (sourceType === "JV" && doc.source_module === "CV_REVERSAL") {
     throw new HttpError(409, "A journal voucher that reverses a Check Voucher did not move money through the bank and cannot be matched.", "BOOK_DOCUMENT_NOT_ELIGIBLE");
   }
+  // Phase 4E: a reversed JV and its reversing JV cancel out - neither moved
+  // money through the bank.
+  if (sourceType === "JV" && (doc.source_module === "JV_REVERSAL" || doc.source_module === "PCV_REVERSAL")) {
+    throw new HttpError(409, "A journal voucher that reverses another voucher did not move money through the bank and cannot be matched.", "BOOK_DOCUMENT_NOT_ELIGIBLE");
+  }
+  if (sourceType === "JV" && !doc.source_module) {
+    const reversal = await findPostedReversalLocked(conn, { module: "JV", companyId: doc.company_id, id });
+    if (reversal) {
+      throw new HttpError(
+        409,
+        `JV #${id} was reversed by ${reversal.voucherNo}, so it never cleared the bank and cannot be reconciled.`,
+        "BOOK_DOCUMENT_REVERSED"
+      );
+    }
+  }
 
   const item = await loadBookItem(conn, session, { sourceType, sourceId: id, lineId });
   if (!item) throw new HttpError(404, "Book document not found");

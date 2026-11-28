@@ -240,19 +240,25 @@ async function beginEdit(conn, { module: key, id, user, finalStatus }) {
 // until the decision is made; the creator rule is always enforced.
 const REQUIRE_REVERSER_NOT_POSTER = false;
 
-async function assertCanReverse(conn, { module: key, id, user }) {
+// Phase 4E: forbidLastEditor (JV / PCV) also refuses the user who last edited
+// the content (updated_by - posting itself never changes it). APV / CV keep
+// the creator-only rule they already had.
+async function assertCanReverse(conn, { module: key, id, user, forbidLastEditor = false }) {
   if (!sodEnforced()) return;
   const m = moduleOf(key);
   if (!(await PermissionService.can(user.id, "POSTING", "POST"))) {
     throw new HttpError(403, "You are not authorized to void or reverse posted transactions.", "REVERSAL_NOT_PERMITTED");
   }
-  const [[row]] = await conn.query(`SELECT created_by, posted_by FROM ${m.table} WHERE id = ?`, [id]);
+  const [[row]] = await conn.query(`SELECT created_by, updated_by, posted_by FROM ${m.table} WHERE id = ?`, [id]);
   if (!row) return; // the route answers 404 itself
   if (row.created_by === null || row.created_by === undefined) {
     throw new HttpError(409, "This transaction's maker is not recorded, so it cannot be voided or reversed until a Super Admin establishes the maker.", "MAKER_UNKNOWN");
   }
   if (Number(row.created_by) === Number(user.id)) {
     throw new HttpError(403, "You prepared this transaction, so another authorized user must void or reverse it.", "SELF_REVERSAL_NOT_ALLOWED");
+  }
+  if (forbidLastEditor && row.updated_by !== null && row.updated_by !== undefined && Number(row.updated_by) === Number(user.id)) {
+    throw new HttpError(403, "You last edited this transaction, so another authorized user must void or reverse it.", "SELF_REVERSAL_NOT_ALLOWED");
   }
   if (REQUIRE_REVERSER_NOT_POSTER && row.posted_by !== null && Number(row.posted_by) === Number(user.id)) {
     throw new HttpError(403, "You posted this transaction, so another authorized user must void or reverse it.", "SELF_REVERSAL_NOT_ALLOWED");

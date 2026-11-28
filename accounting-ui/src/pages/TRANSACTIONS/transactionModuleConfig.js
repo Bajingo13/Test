@@ -30,10 +30,12 @@ export const TRANSACTION_MODULES = {
   APV: { endpoint: "apv", printModuleType: "apv", currencyEligible: true, moduleKey: "TRANSACTIONS.APV", delete: true, statusModel: "DRAFT_POSTED", cancelVoid: true },
   OR: { endpoint: "or", printModuleType: "or", currencyEligible: true, moduleKey: "TRANSACTIONS.OR", delete: false, statusModel: "DRAFT_POSTED", emailable: true },
   CV: { endpoint: "cv", printModuleType: "cv", currencyEligible: true, moduleKey: "TRANSACTIONS.CV", delete: false, statusModel: "DRAFT_POSTED", cancelVoid: true },
-  JV: { endpoint: "jv", printModuleType: "jv", currencyEligible: true, moduleKey: "TRANSACTIONS.JV", delete: true, statusModel: "DRAFT_POSTED" },
+  // Phase 4E: JV / PCV keep Delete for a Draft and gain Void / Reverse for a
+  // Posted document (postedVoid - no Cancel action).
+  JV: { endpoint: "jv", printModuleType: "jv", currencyEligible: true, moduleKey: "TRANSACTIONS.JV", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true },
   PO: { endpoint: "purchase-orders", printModuleType: "po", currencyEligible: true, moduleKey: "TRANSACTIONS.PURCHASE_ORDER", delete: true, statusModel: "OPEN_CLOSED" },
   // Checkpoint 6 - previously had no entry at all (fell through to apv).
-  PCV: { endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED" },
+  PCV: { endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true },
   DM: { endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" },
   CM: { endpoint: "credit-memos", printModuleType: "creditMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" },
 };

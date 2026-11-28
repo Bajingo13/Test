@@ -123,11 +123,27 @@ function reversedCvClause(scope) {
     params: asOf ? [asOf] : [],
   };
 }
+// Phase 4E: the same pairing for a reversed Journal Voucher - the original
+// JV's bank lines and its Posted reversing JV (source_module 'JV_REVERSAL')
+// leave together (from the reversal date for "asOf"). A JV with a CONFIRMED
+// line match cannot be reversed (reversalGuardService), so the pair is never
+// half-reconciled; the NOT CONFIRMED test only keeps legacy rows unchanged.
+// A Petty Cash reversal never carries a bank line (refused at reversal).
+const CONFIRMED_JV_MATCH = (jvIdExpr) =>
+  `EXISTS (SELECT 1 FROM bank_recon_matches rm WHERE rm.book_source_type = 'JV' AND rm.book_source_id = ${jvIdExpr} AND rm.status = 'CONFIRMED')`;
 function reversedJvClause(scope) {
-  if (!scope.excludeReversed) return "";
+  if (!scope.excludeReversed) return { sql: "", params: [] };
+  const asOf = scope.excludeReversed === "asOf" && scope.toDate ? scope.toDate : null;
   // COALESCE: an ordinary JV has source_module NULL - a bare comparison would
   // make NOT (...) NULL and silently drop every ordinary JV.
-  return ` AND NOT (COALESCE(jh.source_module, '') = 'CV_REVERSAL' AND NOT ${CONFIRMED_CV_MATCH("jh.source_reference_id")})`;
+  return {
+    sql: ` AND NOT (COALESCE(jh.source_module, '') = 'CV_REVERSAL' AND NOT ${CONFIRMED_CV_MATCH("jh.source_reference_id")})
+       AND NOT (COALESCE(jh.source_module, '') = 'JV_REVERSAL' AND NOT ${CONFIRMED_JV_MATCH("jh.source_reference_id")})
+       AND NOT (EXISTS (SELECT 1 FROM jv_headers rj WHERE rj.company_id <=> jh.company_id AND rj.source_module = 'JV_REVERSAL'
+                          AND rj.source_reference_id = jh.id AND UPPER(rj.status) = 'POSTED'${asOf ? " AND rj.transaction_date <= ?" : ""})
+                AND NOT ${CONFIRMED_JV_MATCH("jh.id")})`,
+    params: asOf ? [asOf] : [],
+  };
 }
 
 function dateRange(column, scope) {
@@ -275,14 +291,15 @@ async function loadBookItems(conn, session, range = {}) {
   if (session.bankCoaAccountId) {
     const dates = dateRange("jh.transaction_date", scope);
     const cleared = notClearedClause("JV", "jh.id", "jl.id", scope);
+    const reversedJv = reversedJvClause(scope); // Phase 4D.1 / 4E
     const co = companyClause("jh.", session.companyId);
     [jvRows] = await conn.execute(
       `${JV_LINE_SELECT}
        FROM jv_lines jl
        JOIN jv_headers jh ON jh.id = jl.jv_id
        WHERE jl.account_id = ? AND jh.status = 'Posted'${dates.sql}
-         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${reversedJvClause(scope)}${co.sql}`,
-      [session.bankCoaAccountId, ...dates.params, ...cleared.params, ...co.params]
+         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${reversedJv.sql}${co.sql}`,
+      [session.bankCoaAccountId, ...dates.params, ...cleared.params, ...reversedJv.params, ...co.params]
     );
   }
 

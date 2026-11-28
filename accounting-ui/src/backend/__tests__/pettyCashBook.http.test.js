@@ -398,28 +398,32 @@ describe("GET /api/reports/books/petty-cash", () => {
   });
 });
 
-describe("31. Petty Cash lifecycle matches the canonical ledger exactly - no void/cancel/reverse mechanism exists", () => {
+// Phase 4E: Petty Cash Vouchers gained Void (open period) and Reverse (a
+// separate Posted JV dated today) - section 31 now pins that lifecycle
+// against the Books instead of the absence of those routes.
+describe("31. Petty Cash lifecycle matches the canonical ledger exactly (Phase 4E Void / Reverse)", () => {
   let pcvId;
+  let voidId;
+  const TODAY = new Date().toISOString().slice(0, 10);
 
   beforeAll(async () => {
     pcvId = await makePettyCash(companyAId, null, "PCB-LIFECYCLE-1", "2026-08-18", "Posted", [
       { code: "PCB-EXP", title: "PCB Expense", debit: 77, credit: 0 },
       { code: "PCB-CASH", title: "PCB Cash", debit: 0, credit: 77 },
     ]);
+    voidId = await makePettyCash(companyAId, null, "PCB-LIFECYCLE-2", "2026-08-19", "Posted", [
+      { code: "PCB-EXP", title: "PCB Expense", debit: 33, credit: 0 },
+      { code: "PCB-CASH", title: "PCB Cash", debit: 0, credit: 33 },
+    ]);
   });
 
-  test("there is no POST /api/petty-cash/:id/void route (unlike CV/APV) - confirms no report-specific lifecycle rule is needed beyond postedOnlySql", async () => {
-    const res = await request(app).post(`/api/petty-cash/${pcvId}/void`).set(auth(adminToken)).send({ reason: "x" });
-    expect(res.status).toBe(404);
+  afterAll(async () => {
+    await pool.query("DELETE l FROM jv_lines l JOIN jv_headers h ON h.id = l.jv_id WHERE h.voucher_no LIKE 'JV-REV-PCV-PCB-%'");
+    await pool.query("DELETE FROM jv_headers WHERE voucher_no LIKE 'JV-REV-PCV-PCB-%'");
   });
 
-  test("there is no POST /api/petty-cash/:id/cancel route", async () => {
+  test("there is still no POST /api/petty-cash/:id/cancel route (a Draft is deleted, not cancelled)", async () => {
     const res = await request(app).post(`/api/petty-cash/${pcvId}/cancel`).set(auth(adminToken)).send({ reason: "x" });
-    expect(res.status).toBe(404);
-  });
-
-  test("there is no POST /api/petty-cash/:id/reverse route - a Posted PCV can never produce a second reversing entry of any kind", async () => {
-    const res = await request(app).post(`/api/petty-cash/${pcvId}/reverse`).set(auth(adminToken)).send({ reason: "x" });
     expect(res.status).toBe(404);
   });
 
@@ -444,16 +448,33 @@ describe("31. Petty Cash lifecycle matches the canonical ledger exactly - no voi
     expect(res.body.code).toBe("TRANSACTION_ALREADY_POSTED");
   });
 
-  test("consequently the Posted PCV still appears in the Book, unchanged, exactly once, with no reversing entry anywhere", async () => {
+  test("a reversed PCV still appears in the Book unchanged, exactly once; its one reversing JV is in the Journal Book with the opposite entry", async () => {
+    const r = await request(app).post(`/api/petty-cash/${pcvId}/reverse`).set(auth(adminToken)).send({ reason: "PCB lifecycle" });
+    expect(r.status).toBe(200);
+    expect(r.body.reversalVoucher).toBe("JV-REV-PCV-PCB-LIFECYCLE-1");
+    const again = await request(app).post(`/api/petty-cash/${pcvId}/reverse`).set(auth(adminToken)).send({ reason: "PCB lifecycle" });
+    expect([again.status, again.body.code]).toEqual([409, "TRANSACTION_ALREADY_REVERSED"]);
     const res = await request(app).get("/api/reports/books/petty-cash").set(auth(adminToken)).query(range());
-    const rows = res.body.filter((r) => r.reference_no === "PCB-LIFECYCLE-1");
-    expect(rows).toHaveLength(2);
-    expect(rows.map((r) => [r.account_code, Number(r.debit), Number(r.credit)]).sort()).toEqual([
+    const rows = res.body.filter((x) => x.reference_no === "PCB-LIFECYCLE-1");
+    expect(rows.map((x) => [x.account_code, Number(x.debit), Number(x.credit)]).sort()).toEqual([
       ["PCB-CASH", 0, 77],
       ["PCB-EXP", 77, 0],
     ]);
-    const jvRes = await request(app).get("/api/reports/books/journal").set(auth(adminToken)).query(range());
-    expect(jvRes.body.some((r) => String(r.reference_no || "").includes("PCB-LIFECYCLE-1"))).toBe(false);
+    const jvRes = await request(app).get("/api/reports/books/journal").set(auth(adminToken)).query({ from: TODAY, to: TODAY });
+    const rev = jvRes.body.filter((x) => String(x.reference_no || "").includes("PCB-LIFECYCLE-1"));
+    expect(rev.map((x) => [x.account_code, Number(x.debit), Number(x.credit)]).sort()).toEqual([
+      ["PCB-CASH", 77, 0],
+      ["PCB-EXP", 0, 77],
+    ]);
+  });
+
+  test("a voided PCV leaves the Book (Posted-only) and creates no reversing entry", async () => {
+    const v = await request(app).post(`/api/petty-cash/${voidId}/void`).set(auth(adminToken)).send({ reason: "PCB lifecycle" });
+    expect([v.status, v.body.status]).toEqual([200, "Void"]);
+    const res = await request(app).get("/api/reports/books/petty-cash").set(auth(adminToken)).query(range());
+    expect(res.body.filter((x) => x.reference_no === "PCB-LIFECYCLE-2")).toHaveLength(0);
+    const [[n]] = await pool.query("SELECT COUNT(*) n FROM jv_headers WHERE source_module = 'PCV_REVERSAL' AND source_reference_id = ?", [voidId]);
+    expect(Number(n.n)).toBe(0);
   });
 });
 

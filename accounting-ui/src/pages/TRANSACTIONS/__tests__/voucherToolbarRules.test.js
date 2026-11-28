@@ -310,3 +310,36 @@ describe("isEditableStatus", () => {
     expect(isEditableStatus("OPEN_CLOSED", "Posted")).toBe(false);
   });
 });
+
+// Phase 4E: JV / PCV (postedVoid) keep Delete for a Draft and gain Void /
+// Reverse for a Posted document; never for a system-generated JV, never once
+// reversed, never without the module's VOID permission.
+describe("Phase 4E JV / PCV posted Void", () => {
+  const JV_4E = { ...JV, postedVoid: true };
+  const PCV_4E = { ...PCV, postedVoid: true };
+  const only = (key, action) => (k, a) => k === key && a === action;
+  test.each([["JV", JV_4E], ["PCV", PCV_4E]])("%s Posted: Void shown with VOID permission; Cancel never; Delete stays Draft-only", (_n, mc) => {
+    const posted = getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: allowAll });
+    expect([posted.showVoid, posted.showCancel, posted.showDelete, posted.showEdit]).toEqual([true, false, false, false]);
+    expect(getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: allowAll, periodClosed: true }).showReverse).toBe(true);
+    const draft = getVoucherToolbarVisibility({ moduleConfig: mc, status: "Draft", can: allowAll });
+    expect([draft.showVoid, draft.showReverse, draft.showCancel, draft.showDelete]).toEqual([false, false, false, true]);
+  });
+  test.each([["JV", JV_4E], ["PCV", PCV_4E]])("%s: no VOID permission, already reversed, or system-generated -> no Void / Reverse", (_n, mc) => {
+    const noVoid = getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: (k, a) => a !== "VOID", periodClosed: true });
+    expect([noVoid.showVoid, noVoid.showReverse]).toEqual([false, false]);
+    const reversed = getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: allowAll, alreadyReversed: true, periodClosed: true });
+    expect([reversed.showVoid, reversed.showReverse, reversed.isReversed]).toEqual([false, false, true]);
+    const system = getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: allowAll, systemGenerated: true, periodClosed: true });
+    expect([system.showVoid, system.showReverse]).toEqual([false, false]);
+    expect(getVoucherToolbarVisibility({ moduleConfig: mc, status: "Posted", can: only(mc.moduleKey, "VOID") }).showVoid).toBe(true);
+  });
+  // transactionModuleConfig.js is ESM in a .js file (not importable here - see
+  // the fixture note above), so its source text is checked instead.
+  test("the real module config marks only JV and PCV postedVoid (APV / CV keep cancelVoid)", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "..", "transactionModuleConfig.js"), "utf8");
+    const flagged = src.split(/\r?\n/).filter((l) => /postedVoid: true/.test(l)).map((l) => l.trim().split(":")[0]).sort();
+    expect(flagged).toEqual(["JV", "PCV"]);
+    expect(src.split(/\r?\n/).filter((l) => /cancelVoid: true/.test(l)).map((l) => l.trim().split(":")[0]).sort()).toEqual(["APV", "CV"]);
+  });
+});

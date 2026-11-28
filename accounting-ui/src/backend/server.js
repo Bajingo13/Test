@@ -73,7 +73,7 @@ const TaxEntryService = require("./services/taxEntryService");
 const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = require("./services/apvCreateService");
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
-const { findPostedReversalJv, buildReversalLine, buildReversalTaxEntry, reversalVoucherNo } = require("./services/reversalService");
+const { findPostedReversalJv, buildReversalLine, buildReversalTaxEntry, reversalVoucherNo, REVERSAL_SOURCE_MODULE } = require("./services/reversalService");
 const ReversalGuard = require("./services/reversalGuardService"); // Phase 4D
 // Multi-Branch Foundation: same-branch payment application + branch-preserving reversal.
 const { assertSameBranchApplication } = require("./services/branchApplicationGuard");
@@ -3951,10 +3951,22 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
 // (no re-resolution). INPUT_VAT structured rows (APV only) are mirrored
 // with negated amounts and the SAME vat_code/treatment/entry_mode. EWT is
 // handled by report exclusion, not negative rows. Caller owns the txn.
+// Phase 4E: also JV / PCV originals (same model: separate Posted JV, original
+// untouched). Their currency snapshots are stored as "JV" / "PETTY_CASH".
+const REVERSAL_ORIGINAL = {
+  APV: { lineTable: "apv_lines", fkCol: "apv_id", snapshotType: "APV", taxType: "APV" },
+  CV: { lineTable: "cv_lines", fkCol: "cv_id", snapshotType: "CV", taxType: null },
+  JV: { lineTable: "jv_lines", fkCol: "jv_id", snapshotType: "JV", taxType: "JV" },
+  PCV: { lineTable: "petty_cash_lines", fkCol: "petty_cash_id", snapshotType: "PETTY_CASH", taxType: "PETTY_CASH" },
+};
+// Structured tax rows a reversal can mirror with negated amounts (EWT stays
+// report-excluded, never a negative row - Phase 7K.1 spec section 17).
+const MIRRORABLE_TAX_ENTRY_TYPES = new Set(["INPUT_VAT", "OUTPUT_VAT"]);
 async function performReversal(conn, { module, companyId, original, reason, user, reversalDate }) {
-  const lineTable = module === "APV" ? "apv_lines" : "cv_lines";
-  const fkCol = module === "APV" ? "apv_id" : "cv_id";
-  const sourceModule = module === "APV" ? "APV_REVERSAL" : "CV_REVERSAL";
+  const cfg = REVERSAL_ORIGINAL[module];
+  if (!cfg) throw new HttpError(500, `Unknown reversal module "${module}".`);
+  const { lineTable, fkCol } = cfg;
+  const sourceModule = REVERSAL_SOURCE_MODULE[module];
   const label = `Reversal of ${module} ${original.voucher_no}`;
 
   const [origLines] = await conn.execute(
@@ -3973,11 +3985,20 @@ async function performReversal(conn, { module, companyId, original, reason, user
     { allowNegative: true }
   );
 
-  const snapshot = await TransactionCurrencyService.getSnapshot(module, original.id);
-  const taxEntries =
-    module === "APV"
-      ? (await TaxEntryService.loadTaxEntries("APV", original.id)).filter((e) => e.entryType === "INPUT_VAT")
-      : [];
+  const snapshot = await TransactionCurrencyService.getSnapshot(cfg.snapshotType, original.id);
+  let taxEntries = [];
+  if (module === "APV") {
+    taxEntries = (await TaxEntryService.loadTaxEntries("APV", original.id)).filter((e) => e.entryType === "INPUT_VAT");
+  } else if (cfg.taxType) {
+    // Phase 4E: no JV / PCV route writes structured tax rows today; if one
+    // exists anyway it is mirrored (VAT) - or the reversal is refused rather
+    // than silently leaving a tax row without its opposite.
+    taxEntries = await TaxEntryService.loadTaxEntries(cfg.taxType, original.id);
+    const unsupported = taxEntries.find((e) => !MIRRORABLE_TAX_ENTRY_TYPES.has(e.entryType));
+    if (unsupported) {
+      throw new HttpError(409, `This ${module} carries a ${unsupported.entryType} tax entry that a reversal cannot mirror. Contact an administrator.`, "TAX_ENTRY_REVERSAL_UNSUPPORTED");
+    }
+  }
 
   const revVoucherNo = reversalVoucherNo(module, original.voucher_no);
   await assertVoucherNoUnique(conn, { module: "JV", companyId, voucherNo: revVoucherNo });
@@ -7082,7 +7103,9 @@ app.get("/api/jv/:id", authenticateToken, authorizePermission("TRANSACTIONS.JV",
         total_debit AS totalDebit,
         total_credit AS totalCredit,
         status,
-        currency_id AS currencyId
+        currency_id AS currencyId,
+        source_module AS sourceModule,
+        source_reference_id AS sourceReferenceId
       FROM jv_headers
       WHERE id = ? AND company_id = ?`,
       [id, companyId]
@@ -7113,11 +7136,16 @@ app.get("/api/jv/:id", authenticateToken, authorizePermission("TRANSACTIONS.JV",
     );
 
     const currencySnapshot = await TransactionCurrencyService.getSnapshot("JV", id);
+    const rev = await findPostedReversalJv(pool, { companyId, module: "JV", originalId: Number(id) }); // Phase 4E
+    const reversal = rev
+      ? { reversed: true, reversedByVoucher: rev.voucherNo, reversalJvId: rev.id, reversalDate: rev.reversalDate }
+      : { reversed: false };
 
     res.json({
       ...headers[0],
       lines,
       currency: currencySnapshot,
+      reversal,
     });
   } catch (err) {
     sendRouteError(res, err, "GET JV DETAILS ERROR", "Failed to load JV details"); // D1: a refusal keeps its 403/404
@@ -7543,8 +7571,12 @@ app.get("/api/petty-cash/:id", authenticateToken, authorizePermission("TRANSACTI
     );
 
     const currencySnapshot = await TransactionCurrencyService.getSnapshot("PETTY_CASH", id);
+    const rev = await findPostedReversalJv(pool, { companyId, module: "PCV", originalId: Number(id) }); // Phase 4E
+    const reversal = rev
+      ? { reversed: true, reversedByVoucher: rev.voucherNo, reversalJvId: rev.id, reversalDate: rev.reversalDate }
+      : { reversed: false };
 
-    res.json({ ...headers[0], lines, currency: currencySnapshot });
+    res.json({ ...headers[0], lines, currency: currencySnapshot, reversal });
   } catch (err) {
     console.error("GET PETTY CASH DETAILS ERROR:", err);
     res.status(500).json({ message: "Failed to load Petty Cash Voucher details" });
@@ -7719,6 +7751,168 @@ app.delete("/api/petty-cash/:id", authenticateToken, authorizePermission("TRANSA
     conn.release();
   }
 });
+
+// ===================== PHASE 4E: JV / PETTY CASH VOID + REVERSE =====================
+// Same model as APV / CV (Phase 7K / 7K.1 / 4D):
+//   Void    - Posted -> Void in place, only while the document's own
+//             accounting period is open (closed -> 409 REVERSAL_REQUIRED).
+//   Reverse - the original stays Posted; a separate Posted, balanced JV dated
+//             today (current open period - never a user-chosen date) carries
+//             the opposite entry, in the original's company and branch, linked
+//             by source_module JV_REVERSAL / PCV_REVERSAL + source_reference_id.
+// Both require the module's new VOID permission (ADMIN only - migration
+// phase4e_jv_pcv_void_permissions_migration.sql) AND the checker authority
+// (POSTING.POST, not the maker, not the last editor - enforced for
+// SUPER_ADMIN too). A system-generated JV (any source_module: reversal,
+// bank-reconciliation adjustment, FX revaluation) is never voided or reversed
+// here. Every refusal rolls back before anything is written or audited.
+const JOURNAL_CHANGE_DOCS = {
+  JV: {
+    title: "Journal Voucher", header: "jv_headers", auditModule: "JV", auditEntity: "JV",
+    select: "SELECT id, company_id, status, voucher_no, transaction_date, prepared_for AS party_name, currency_id, total_debit, total_credit, source_module FROM jv_headers WHERE id = ?",
+  },
+  PCV: {
+    title: "Petty Cash Voucher", header: "petty_cash_headers", auditModule: "PETTY_CASH", auditEntity: "PETTY_CASH",
+    select: "SELECT id, company_id, status, voucher_no, transaction_date, payee_name AS party_name, currency_id, total_debit, total_credit, NULL AS source_module FROM petty_cash_headers WHERE id = ?",
+  },
+};
+
+// Locks the header (NOWAIT -> 409 TRANSACTION_BUSY) and applies every rule
+// common to Void and Reverse. Caller owns the transaction.
+async function lockJournalForChange(conn, { module, id, companyId, user, operation }) {
+  const d = JOURNAL_CHANGE_DOCS[module];
+  const verb = operation === "REVERSE" ? "reversed" : "voided";
+  const rows = await ReversalGuard.lockDocumentForChange(conn, d.select, [id], module);
+  if (!rows.length || Number(rows[0].company_id) !== Number(companyId)) {
+    throw new HttpError(404, `${d.title} not found`);
+  }
+  const original = rows[0];
+  const statusUp = String(original.status || "").toUpperCase();
+  if (statusUp === "VOID") {
+    throw operation === "VOID"
+      ? new HttpError(409, `This ${d.title} is already void.`, "TRANSACTION_ALREADY_VOIDED")
+      : new HttpError(409, `A void ${d.title} cannot be reversed.`, "TRANSACTION_NOT_EDITABLE");
+  }
+  if (statusUp === "CANCELLED") throw new HttpError(409, `A cancelled ${d.title} cannot be ${verb}.`, "TRANSACTION_NOT_EDITABLE");
+  if (statusUp !== "POSTED") {
+    throw new HttpError(409, `Only a Posted ${d.title} can be ${verb}.${operation === "VOID" ? " Delete the Draft instead." : ""}`, "TRANSACTION_NOT_POSTED");
+  }
+  const sourceModule = original.source_module ? String(original.source_module) : "";
+  if (sourceModule) {
+    if (sourceModule.toUpperCase().endsWith("_REVERSAL")) {
+      throw new HttpError(409, `This journal voucher is itself a reversal, so it cannot be ${verb}.`, "TRANSACTION_IS_REVERSAL");
+    }
+    throw new HttpError(409, `This journal voucher was generated by the system (${sourceModule}), so it cannot be ${verb} here. Use the module that created it.`, "SYSTEM_GENERATED_JOURNAL");
+  }
+  await PostingControl.assertCanReverse(conn, { module, id, user, forbidLastEditor: true }); // maker / last editor / POSTING.POST
+  // Locking read: sees a reversal that committed after this snapshot began.
+  const existing = await ReversalGuard.findPostedReversalLocked(conn, { module, companyId, id });
+  if (existing) {
+    throw Object.assign(
+      new HttpError(409, operation === "VOID"
+        ? `This ${d.title} was already reversed by ${existing.voucherNo}, so it cannot also be voided.`
+        : `This ${d.title} was already reversed by ${existing.voucherNo}.`, "TRANSACTION_ALREADY_REVERSED"),
+      { reversalJvId: existing.id, reversalVoucher: existing.voucherNo }
+    );
+  }
+  return original;
+}
+
+function sendJournalChangeError(res, err, fallback) {
+  if (handleVoucherDupError(err, res)) return;
+  res.status(err.statusCode || 500).json({
+    message: err.statusCode ? err.message : fallback,
+    ...(err.statusCode && err.code ? { code: err.code } : {}),
+    ...(err.reversalVoucher ? { reversalJvId: err.reversalJvId, reversalVoucher: err.reversalVoucher } : {}),
+  });
+}
+
+function journalVoidHandler(module) {
+  const d = JOURNAL_CHANGE_DOCS[module];
+  return async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+      const id = Number(req.params.id);
+      const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId || req.body?.companyId);
+      const reason = assertReason(req.body?.reason);
+      await conn.beginTransaction();
+      const original = await lockJournalForChange(conn, { module, id, companyId, user: req.user, operation: "VOID" });
+      const dateISO = AccountingPeriodService.toDateOnly(original.transaction_date);
+      await assertVoidPeriodOrReversalRequired(conn, { companyId, transactionDate: dateISO, user: req.user });
+      // Never change a bank reconciliation: a matched JV line, or a bank GL
+      // line dated inside a finalized reconciliation period.
+      await ReversalGuard.assertBankReconciliationAllows(conn, { module, companyId, id, operation: "VOID", effectiveDate: dateISO });
+
+      const [upd] = await conn.execute(
+        `UPDATE ${d.header} SET status = ? WHERE id = ? AND company_id = ? AND status = 'Posted'`,
+        [VOID, id, companyId]
+      );
+      if (upd.affectedRows !== 1) throw new HttpError(409, `This ${d.title} changed while it was being voided. Refresh and try again.`, "TRANSACTION_BUSY");
+      await logAudit(conn, {
+        module: d.auditModule, entityType: d.auditEntity, entityId: id, companyId, action: "VOID",
+        description: `Voided ${module} ${original.voucher_no || id}. Reason: ${reason}`.slice(0, 500),
+        beforeData: { status: original.status }, afterData: { status: VOID, reason },
+        user: { ...req.user, ...requestMeta(req) },
+      });
+      await conn.commit();
+      res.json({ success: true, id, status: VOID });
+    } catch (err) {
+      await conn.rollback();
+      if (!err.statusCode) console.error(`VOID ${module} ERROR:`, err);
+      sendJournalChangeError(res, err, `Failed to void ${d.title}`);
+    } finally {
+      conn.release();
+    }
+  };
+}
+
+function journalReverseHandler(module) {
+  const d = JOURNAL_CHANGE_DOCS[module];
+  return async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+      const id = Number(req.params.id);
+      const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId || req.body?.companyId);
+      const reason = assertReason(req.body?.reason);
+      await conn.beginTransaction();
+      const original = await lockJournalForChange(conn, { module, id, companyId, user: req.user, operation: "REVERSE" });
+      const reversalDate = AccountingPeriodService.toDateOnly(new Date());
+      await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate: reversalDate, operation: "REVERSE", user: req.user }, conn);
+      if (module === "PCV") {
+        // The reconciliation book balance counts every Posted JV on a bank GL
+        // account but never a PCV line - a reversing JV of a PCV bank line
+        // would move a book balance the PCV itself never moved.
+        const banks = await ReversalGuard.bankAccountsTouched(conn, "PCV", id);
+        if (banks.length) {
+          throw new HttpError(409, "This Petty Cash Voucher has a line on a bank account, so it cannot be reversed by a journal voucher. Void it while its period is open, or record a correcting entry.", "PCV_BANK_LINE_REVERSAL_UNSUPPORTED");
+        }
+      }
+      await ReversalGuard.assertBankReconciliationAllows(conn, { module, companyId, id, operation: "REVERSE", effectiveDate: reversalDate });
+
+      const result = await performReversal(conn, { module, companyId, original, reason, user: req.user, reversalDate });
+      await logAudit(conn, {
+        module: d.auditModule, entityType: d.auditEntity, entityId: id, companyId, action: "REVERSE",
+        description: `Reversed ${module} ${original.voucher_no} via JV ${result.reversalVoucherNo} dated ${reversalDate}. Reason: ${reason}`.slice(0, 500),
+        beforeData: { status: "Posted" },
+        afterData: { status: "Posted", reversalJvId: result.reversalJvId, reversalVoucher: result.reversalVoucherNo, reversalDate, reason },
+        user: { ...req.user, ...requestMeta(req) },
+      });
+      await conn.commit();
+      res.json({ success: true, id, status: "Posted", reversalJvId: result.reversalJvId, reversalVoucher: result.reversalVoucherNo, reversalDate });
+    } catch (err) {
+      await conn.rollback();
+      if (!err.statusCode) console.error(`REVERSE ${module} ERROR:`, err);
+      sendJournalChangeError(res, err, `Failed to reverse ${d.title}`);
+    } finally {
+      conn.release();
+    }
+  };
+}
+
+app.post("/api/jv/:id/void", authenticateToken, authorizePermission("TRANSACTIONS.JV", "VOID"), journalVoidHandler("JV"));
+app.post("/api/jv/:id/reverse", authenticateToken, authorizePermission("TRANSACTIONS.JV", "VOID"), journalReverseHandler("JV"));
+app.post("/api/petty-cash/:id/void", authenticateToken, authorizePermission("TRANSACTIONS.PETTY_CASH", "VOID"), journalVoidHandler("PCV"));
+app.post("/api/petty-cash/:id/reverse", authenticateToken, authorizePermission("TRANSACTIONS.PETTY_CASH", "VOID"), journalReverseHandler("PCV"));
 
 // ===================== DEBIT MEMO / CREDIT MEMO API =====================
 // Checkpoint 6: previously fell through TransactionFormLayout's default

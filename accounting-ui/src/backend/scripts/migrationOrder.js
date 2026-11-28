@@ -279,6 +279,11 @@ const MIGRATION_ORDER = [
   // lock). New table + triggers only - no general_libraries row changes. Must
   // run after genlib_branch_code_scope_migration.sql.
   "genlib_code_registry_migration.sql",
+  // Phase 4E: TRANSACTIONS.JV / TRANSACTIONS.PETTY_CASH VOID permissions
+  // (Void / Reverse of Posted JV / PCV), granted to ADMIN only. Permission
+  // catalog rows only - no DDL, no transaction rows. Must run after
+  // user_access_control_migration.sql.
+  "phase4e_jv_pcv_void_permissions_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

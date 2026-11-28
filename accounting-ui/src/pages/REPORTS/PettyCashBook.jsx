@@ -12,12 +12,11 @@ import BookReport from "./BookReport.jsx";
 // those are authoritative fields on the canonical union; they are not
 // independently joined here. Document as a future enhancement if useful.
 //
-// Petty Cash lifecycle needs no special handling: the repository has no
-// void/cancel/reverse route for Petty Cash Vouchers at all - only Draft
-// (freely editable/deletable) and Posted (immutable once Posted). A Posted
-// PCV is already excluded from this Book if it somehow were not Posted, via
-// the canonical union's Posted-only filter, and there is no reversing entry
-// of any kind to account for.
+// Petty Cash lifecycle needs no special handling here. Draft is freely
+// editable/deletable and Posted is immutable. Phase 4E added Void (Posted ->
+// Void: the canonical union's Posted-only filter drops it from this Book)
+// and Reverse (the PCV stays Posted and listed here; its separate reversing
+// JV, source_module PCV_REVERSAL, appears in the Journal Book).
 export default function PettyCashBook() {
   return (
     <BookReport

@@ -571,13 +571,15 @@ async function getTransactionDocument(transactionType, id, { withEntries, compan
   // logically reversed by a linked Posted JV - surface it so the document
   // can show a "REVERSED BY <voucher>" banner. Header status is unchanged.
   let reversal = { reversed: false };
-  if (cfg.currencyTxnType === "APV" || cfg.currencyTxnType === "CV") {
+  // Phase 4E: + JV / Petty Cash (linked by JV_REVERSAL / PCV_REVERSAL).
+  const REVERSAL_SOURCE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PETTY_CASH: "PCV_REVERSAL" };
+  if (REVERSAL_SOURCE[cfg.currencyTxnType]) {
     const [[revRow]] = await pool.execute(
       `SELECT voucher_no AS voucherNo, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS reversalDate
          FROM jv_headers
         WHERE company_id = ? AND source_module = ? AND source_reference_id = ? AND UPPER(status) = 'POSTED'
         ORDER BY id DESC LIMIT 1`,
-      [companyId, `${cfg.currencyTxnType}_REVERSAL`, id]
+      [companyId, REVERSAL_SOURCE[cfg.currencyTxnType], id]
     );
     if (revRow) {
       reversal = { reversed: true, reversedByVoucher: revRow.voucherNo, reversalDate: revRow.reversalDate };

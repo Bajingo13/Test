@@ -30,7 +30,10 @@ export function isEditableStatus(statusModel, status) {
 
 // can(moduleKey, action) is hooks/usePermissions.js's lookup - passed in
 // rather than imported so this stays a pure function of its inputs.
-export function getVoucherToolbarVisibility({ moduleConfig, status, can, alreadyReversed = false, periodClosed = false }) {
+// Phase 4E: systemGenerated - a JV created by the system (reversal, bank
+// reconciliation adjustment, FX revaluation); the server refuses Void /
+// Reverse of it, so neither is offered.
+export function getVoucherToolbarVisibility({ moduleConfig, status, can, alreadyReversed = false, periodClosed = false, systemGenerated = false }) {
   const moduleKey = moduleConfig?.moduleKey ?? null;
   const editable = isEditableStatus(moduleConfig?.statusModel, status);
   const statusUp = String(status || "Draft").toUpperCase();
@@ -43,6 +46,7 @@ export function getVoucherToolbarVisibility({ moduleConfig, status, can, already
   const canPrint = !!moduleKey && can(moduleKey, "PRINT");
   const canEmail = !!moduleKey && can(moduleKey, "EMAIL");
   const cancelVoid = !!moduleConfig?.cancelVoid;
+  const voidable = (cancelVoid || !!moduleConfig?.postedVoid) && !systemGenerated;
 
   return {
     showEdit: editable && canEdit && !alreadyReversed,
@@ -59,17 +63,17 @@ export function getVoucherToolbarVisibility({ moduleConfig, status, can, already
     showCancel: cancelVoid && isDraft && canDelete,
     // Phase 7K.1: Void is for an OPEN original period. Once the document has
     // a linked Posted reversal JV it is logically reversed - hide Void.
-    showVoid: cancelVoid && isPosted && canVoid && !alreadyReversed,
+    showVoid: voidable && isPosted && canVoid && !alreadyReversed,
     // Reverse (closed-period path) is only shown when the frontend has
     // positively determined the original period is closed; otherwise the
     // Void -> 409 REVERSAL_REQUIRED flow drives it. Never both for the same
     // document.
-    showReverse: cancelVoid && isPosted && canVoid && !alreadyReversed && !!periodClosed,
+    showReverse: voidable && isPosted && canVoid && !alreadyReversed && !!periodClosed,
     showPrint: canPrint,
     // Batch 8: Email the customer-facing document. OR only (moduleConfig.
     // emailable), Posted only (BD-1: no new lifecycle state - a Draft OR is
     // not a real receipt yet), gated by the module's EMAIL permission.
     showEmail: !!moduleConfig?.emailable && isPosted && canEmail,
-    isReversed: cancelVoid && isPosted && alreadyReversed,
+    isReversed: (cancelVoid || !!moduleConfig?.postedVoid) && isPosted && alreadyReversed,
   };
 }

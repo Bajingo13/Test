@@ -1530,6 +1530,7 @@ setError("");
   const alreadyReversed = !!selectedTransaction?.reversal?.reversed;
   const toolbarVisibility = getVoucherToolbarVisibility({
     moduleConfig, status: form.status, can, alreadyReversed,
+    systemGenerated: !!selectedTransaction?.sourceModule, // Phase 4E (JV only)
   });
 
   // Maker-Checker Release 1: who may post THIS Draft is decided by the server
@@ -1597,6 +1598,14 @@ setError("");
       const data = await res.json();
 
       if (res.ok) {
+        // Phase 4E: list rows carry no reversal / origin - take them from the
+        // detail response (REVERSED banner; Void hidden once reversed or for a
+        // system-generated JV). The server enforces both regardless.
+        setSelectedTransaction((prev) =>
+          prev && prev.id === transaction.id
+            ? { ...prev, reversal: data.reversal || null, sourceModule: data.sourceModule || null }
+            : prev
+        );
         setForm({
   date: data.transactionDate,
   ...apvNumberFields(data), // P1 TC1-086: every module - number = voucher_no, supporting reference = reference_no

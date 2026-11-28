@@ -15,6 +15,11 @@ const { findPostedReversalJv } = require("./reversalService");
 const DOCS = {
   APV: { lines: "apv_lines", fk: "apv_id", header: "apv_headers", bankColumn: null, matchType: null, slipColumn: null },
   CV: { lines: "cv_lines", fk: "cv_id", header: "cv_headers", bankColumn: "bank_account_id", matchType: "CV", slipColumn: "cv_id" },
+  // Phase 4E: a JV is reconciled per line (bank_recon_matches.book_source_type
+  // JV, book_source_id = the JV) - any CONFIRMED line match protects the whole
+  // JV. A PCV is never a reconciliation book source and never on a deposit slip.
+  JV: { lines: "jv_lines", fk: "jv_id", header: "jv_headers", bankColumn: null, matchType: "JV", slipColumn: null },
+  PCV: { lines: "petty_cash_lines", fk: "petty_cash_id", header: "petty_cash_headers", bankColumn: null, matchType: null, slipColumn: null },
 };
 
 function docOf(module) {
