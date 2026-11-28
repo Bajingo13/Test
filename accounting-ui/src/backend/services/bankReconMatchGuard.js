@@ -1,5 +1,6 @@
 const { HttpError } = require("../lib/httpError");
 const { loadBookItem } = require("./BankMatchingService");
+const { findPostedReversalLocked } = require("./reversalGuardService"); // Phase 4D.1
 const { round2, bookKey } = require("./ConfidenceScoringService");
 
 // Server-side gate for every way a statement line becomes MATCHED to a book
@@ -60,11 +61,30 @@ async function lockEligibleBookItem(conn, session, line, { sourceType, sourceId,
   const id = Number(sourceId);
   if (!table || !Number.isInteger(id) || id <= 0) throw new HttpError(404, "Book document not found");
 
-  const [locked] = await conn.execute(`SELECT id, company_id FROM ${table} WHERE id = ? FOR UPDATE`, [id]);
+  const [locked] = await conn.execute(`SELECT id, company_id, status${sourceType === "JV" ? ", source_module" : ""} FROM ${table} WHERE id = ? FOR UPDATE`, [id]);
   const doc = locked[0];
   // Another company's document answers exactly like a missing one.
   if (!doc || (session.companyId && Number(doc.company_id) !== Number(session.companyId))) {
     throw new HttpError(404, "Book document not found");
+  }
+  // Phase 4D.1: decided on the LOCKED row (a locking read sees a Void /
+  // Reverse that committed while this request waited for the lock - the
+  // snapshot read below may predate it).
+  if (String(doc.status || "").toUpperCase() !== "POSTED") {
+    throw new HttpError(409, `${sourceType} #${id} is not Posted, so it cannot be reconciled.`, "BOOK_DOCUMENT_NOT_POSTED");
+  }
+  if (sourceType === "CV") {
+    const reversal = await findPostedReversalLocked(conn, { module: "CV", companyId: doc.company_id, id });
+    if (reversal) {
+      throw new HttpError(
+        409,
+        `CV #${id} was reversed by ${reversal.voucherNo}, so it never cleared the bank and cannot be reconciled.`,
+        "BOOK_DOCUMENT_REVERSED"
+      );
+    }
+  }
+  if (sourceType === "JV" && doc.source_module === "CV_REVERSAL") {
+    throw new HttpError(409, "A journal voucher that reverses a Check Voucher did not move money through the bank and cannot be matched.", "BOOK_DOCUMENT_NOT_ELIGIBLE");
   }
 
   const item = await loadBookItem(conn, session, { sourceType, sourceId: id, lineId });

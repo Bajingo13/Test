@@ -99,6 +99,37 @@ function notClearedClause(type, idExpr, lineExpr, scope) {
   };
 }
 
+// Phase 4D.1: a REVERSED, never-reconciled CV and its Posted reversing JV
+// (source_module 'CV_REVERSAL') cancel each other out: neither ever moved
+// money through the bank, so neither is an outstanding item nor something a
+// new statement line may be matched to. scope.excludeReversed:
+//   "asOf"   - only once the reversal is dated on or before scope.toDate (the
+//              session summary: before its reversal date the CV really was
+//              outstanding, so earlier periods' figures never change);
+//   "always" - whenever a Posted reversal exists (matching candidates and
+//              deposit-slip eligibility - nothing new may use a reversed CV).
+// A CV that WAS reconciled (CONFIRMED match - legacy, before Phase 4D refused
+// reversing it) keeps both sides exactly as before. Period activity (the
+// book-balance movement) never uses this, so the book balance is unchanged.
+const CONFIRMED_CV_MATCH = (cvIdExpr) =>
+  `EXISTS (SELECT 1 FROM bank_recon_matches rm WHERE rm.book_source_type = 'CV' AND rm.book_source_id = ${cvIdExpr} AND rm.status = 'CONFIRMED')`;
+function reversedCvClause(scope) {
+  if (!scope.excludeReversed) return { sql: "", params: [] };
+  const asOf = scope.excludeReversed === "asOf" && scope.toDate ? scope.toDate : null;
+  return {
+    sql: ` AND NOT (EXISTS (SELECT 1 FROM jv_headers rj WHERE rj.company_id = h.company_id AND rj.source_module = 'CV_REVERSAL'
+                          AND rj.source_reference_id = h.id AND UPPER(rj.status) = 'POSTED'${asOf ? " AND rj.transaction_date <= ?" : ""})
+                  AND NOT ${CONFIRMED_CV_MATCH("h.id")})`,
+    params: asOf ? [asOf] : [],
+  };
+}
+function reversedJvClause(scope) {
+  if (!scope.excludeReversed) return "";
+  // COALESCE: an ordinary JV has source_module NULL - a bare comparison would
+  // make NOT (...) NULL and silently drop every ordinary JV.
+  return ` AND NOT (COALESCE(jh.source_module, '') = 'CV_REVERSAL' AND NOT ${CONFIRMED_CV_MATCH("jh.source_reference_id")})`;
+}
+
 function dateRange(column, scope) {
   const parts = [];
   const params = [];
@@ -134,8 +165,9 @@ async function queryVoucherMovements(conn, type, scope) {
   } else {
     const range = dateRange("h.transaction_date", scope);
     const cleared = notClearedClause(type, "h.id", "NULL", scope);
-    where = `h.bank_account_id = ? AND h.status = 'Posted'${range.sql}${cleared.sql}`;
-    whereParams = [scope.bankAccountId, ...range.params, ...cleared.params];
+    const reversed = isCv ? reversedCvClause(scope) : { sql: "", params: [] }; // Phase 4D.1
+    where = `h.bank_account_id = ? AND h.status = 'Posted'${range.sql}${cleared.sql}${reversed.sql}`;
+    whereParams = [scope.bankAccountId, ...range.params, ...cleared.params, ...reversed.params];
   }
   const co = companyClause("h.", companyId);
   const [rows] = await conn.execute(
@@ -249,7 +281,7 @@ async function loadBookItems(conn, session, range = {}) {
        FROM jv_lines jl
        JOIN jv_headers jh ON jh.id = jl.jv_id
        WHERE jl.account_id = ? AND jh.status = 'Posted'${dates.sql}
-         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${co.sql}`,
+         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${reversedJvClause(scope)}${co.sql}`,
       [session.bankCoaAccountId, ...dates.params, ...cleared.params, ...co.params]
     );
   }
@@ -267,6 +299,7 @@ async function loadBookTransactions(conn, bankAccountId, bankCoaAccountId, perio
   return loadBookItems(conn, { bankAccountId, bankCoaAccountId, companyId }, {
     fromDate: shiftDate(periodStart, -widenDays),
     toDate: shiftDate(periodEnd, widenDays),
+    excludeReversed: "always", // Phase 4D.1: matching never offers a reversed CV
   });
 }
 
@@ -276,8 +309,9 @@ async function loadBookTransactions(conn, bankAccountId, bankCoaAccountId, perio
 async function loadCandidatePool(conn, session) {
   const widenDays = (Number(session.dateToleranceDays) || 0) * 2;
   const windowStart = shiftDate(session.periodStart, -widenDays);
-  const inWindow = await loadBookItems(conn, session, { fromDate: windowStart, toDate: shiftDate(session.periodEnd, widenDays) });
-  const older = await loadBookItems(conn, session, { toDate: shiftDate(windowStart, -1), excludeCleared: true });
+  // Phase 4D.1: a reversed CV and its reversing JV are never match candidates
+  const inWindow = await loadBookItems(conn, session, { fromDate: windowStart, toDate: shiftDate(session.periodEnd, widenDays), excludeReversed: "always" });
+  const older = await loadBookItems(conn, session, { toDate: shiftDate(windowStart, -1), excludeCleared: true, excludeReversed: "always" });
   return [...older, ...inWindow];
 }
 
@@ -355,8 +389,11 @@ async function computeSessionSummary(conn, session) {
   const start = session.periodStart;
   const end = session.periodEnd;
 
-  const carried = await loadBookItems(conn, session, { toDate: shiftDate(start, -1), excludeCleared: true, clearedBefore: start });
-  const outstanding = await loadBookItems(conn, session, { toDate: end, excludeCleared: true, clearedBefore: shiftDate(end, 1) });
+  // Phase 4D.1: a reversed CV / its reversing JV stop being outstanding from
+  // the reversal date on (excludeReversed "asOf") - both leave together, and
+  // earlier periods' outstanding lists are unchanged.
+  const carried = await loadBookItems(conn, session, { toDate: shiftDate(start, -1), excludeCleared: true, clearedBefore: start, excludeReversed: "asOf" });
+  const outstanding = await loadBookItems(conn, session, { toDate: end, excludeCleared: true, clearedBefore: shiftDate(end, 1), excludeReversed: "asOf" });
   const outstandingChecks = outstanding.filter((t) => t.direction === "OUT");
   const depositsInTransit = outstanding.filter((t) => t.direction === "IN");
   const outstandingChecksTotal = outstandingChecks.reduce((sum, t) => sum + t.amount, 0);

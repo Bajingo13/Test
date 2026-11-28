@@ -1,5 +1,6 @@
 const pool = require("../db");
 const { HttpError } = require("../lib/httpError");
+const { findPostedReversalLocked } = require("./reversalGuardService"); // Phase 4D.1
 const { logAudit } = require("../lib/audit");
 const { loadBookItems } = require("./BankMatchingService");
 const { resolveCompanyForNewSession, canSeeCompany } = require("./bankReconAccessService");
@@ -117,7 +118,7 @@ async function eligibleDocuments(conn, { companyId, bankAccountId, depositDate, 
   const items = await loadBookItems(
     conn,
     { companyId, bankAccountId, bankCoaAccountId: bank.coaAccountId },
-    { toDate: depositDate, excludeCleared: true }
+    { toDate: depositDate, excludeCleared: true, excludeReversed: "always" } // Phase 4D.1: never a reversed CV
   );
   const [taken] = await conn.execute(
     `SELECT l.source_type AS sourceType, COALESCE(l.or_id, l.cv_id) AS sourceId, s.deposit_no AS depositNo
@@ -184,6 +185,14 @@ async function lockAndResolve(conn, items, ctx) {
     const [[doc]] = await conn.execute(`SELECT id, company_id FROM ${it.type === "OR" ? "or_headers" : "cv_headers"} WHERE id = ? FOR UPDATE`, [it.id]);
     if (!doc || Number(doc.company_id) !== Number(ctx.companyId)) {
       throw new HttpError(404, `${it.type} #${it.id} not found.`, "DEPOSIT_ITEM_NOT_FOUND");
+    }
+    // Phase 4D.1: decided under the document's row lock with a locking read, so
+    // a reversal that committed while this request waited is always seen.
+    if (it.type === "CV") {
+      const reversal = await findPostedReversalLocked(conn, { module: "CV", companyId: ctx.companyId, id: it.id });
+      if (reversal) {
+        throw new HttpError(409, `CV #${it.id} was reversed by ${reversal.voucherNo}, so it cannot be deposited.`, "DEPOSIT_ITEM_REVERSED");
+      }
     }
   }
   const { eligible, inOtherSlip, bank, base } = await eligibleDocuments(conn, ctx);

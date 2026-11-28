@@ -51,6 +51,19 @@ async function assertNotReversed(conn, { module, companyId, id }) {
   }
 }
 
+// Phase 4D.1: the Posted reversing JV of a document, read with a LOCKING read
+// so it is seen even when the caller's transaction snapshot predates a
+// reversal that committed while it waited on the document's row lock.
+async function findPostedReversalLocked(conn, { module, companyId, id }) {
+  const [rows] = await conn.execute(
+    `SELECT id, voucher_no AS voucherNo FROM jv_headers
+      WHERE company_id <=> ? AND source_module = ? AND source_reference_id = ? AND UPPER(status) = 'POSTED'
+      ORDER BY id LIMIT 1 FOR SHARE`,
+    [companyId ?? null, `${module}_REVERSAL`, Number(id)]
+  );
+  return rows[0] || null;
+}
+
 // Bank accounts (bank_codes ids) the document moves money through: its own
 // bank_account_id (CV) plus every line posted to a bank-linked GL account.
 async function bankAccountsTouched(conn, module, id) {
@@ -155,4 +168,4 @@ async function assertBankReconciliationAllows(conn, { module, companyId, id, ope
   }
 }
 
-module.exports = { lockDocumentForChange, assertNotReversed, assertBankReconciliationAllows, bankAccountsTouched };
+module.exports = { lockDocumentForChange, assertNotReversed, assertBankReconciliationAllows, bankAccountsTouched, findPostedReversalLocked };

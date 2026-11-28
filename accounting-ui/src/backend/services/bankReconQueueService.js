@@ -43,6 +43,7 @@ const MatchService = require("./bankReconMatchService");
 const MIN_ID = 3;
 const EXCEPTION = {
   NOT_POSTED: "NOT_POSTED",
+  REVERSED: "REVERSED", // Phase 4D.1
   OTHER_BANK_ACCOUNT: "OTHER_BANK_ACCOUNT",
   ALREADY_RECONCILED: "ALREADY_RECONCILED",
   WRONG_DIRECTION: "WRONG_DIRECTION",
@@ -103,6 +104,7 @@ async function documentsByIdentifier(conn, companyId, keys) {
               DATE_FORMAT(h.transaction_date, '%Y-%m-%d') AS txnDate, h.payment_method AS paymentMethod,
               h.payment_reference AS paymentReference,
               h.total_debit AS grossAmount, h.tax_withheld_amount AS withholdingAmount,
+              ${isCv ? "(SELECT COUNT(*) FROM jv_headers rj WHERE rj.company_id = h.company_id AND rj.source_module = 'CV_REVERSAL' AND rj.source_reference_id = h.id AND UPPER(rj.status) = 'POSTED')" : "0"} AS reversedCount,
               (SELECT COUNT(*) FROM ${lt} l WHERE l.${fk} = h.id AND l.account_id = bc.coa_account_id) AS bankLineCount,
               (SELECT COALESCE(SUM(${net}), 0) FROM ${lt} l WHERE l.${fk} = h.id AND l.account_id = bc.coa_account_id) AS bankLineNet
        FROM ${h} h LEFT JOIN bank_codes bc ON bc.id = h.bank_account_id
@@ -117,6 +119,7 @@ async function documentsByIdentifier(conn, companyId, keys) {
         id: r.id,
         voucherNo: r.voucherNo,
         status: r.status,
+        reversed: Number(r.reversedCount) > 0, // Phase 4D.1
         bankAccountId: r.bankAccountId,
         txnDate: r.txnDate,
         checkIds: strongIds(r.checkNo),
@@ -263,6 +266,7 @@ async function buildQueue({ sessionId, user }) {
         const amt = lineAmount(l);
         let reason = null;
         if (String(d.status || "").toUpperCase() !== "POSTED") reason = EXCEPTION.NOT_POSTED;
+        else if (d.reversed && !confirmed.has(bookKey({ sourceType: d.type, sourceId: d.id, lineId: null }))) reason = EXCEPTION.REVERSED;
         else if (Number(d.bankAccountId) !== Number(session.bankAccountId)) reason = EXCEPTION.OTHER_BANK_ACCOUNT;
         else if (confirmed.has(bookKey({ sourceType: d.type, sourceId: d.id, lineId: null }))) reason = EXCEPTION.ALREADY_RECONCILED;
         else if (d.direction !== lineDirection(l)) reason = EXCEPTION.WRONG_DIRECTION;
@@ -273,6 +277,7 @@ async function buildQueue({ sessionId, user }) {
         const doc = `${d.type} ${d.voucherNo || `#${d.id}`}`;
         const message = {
           NOT_POSTED: `Statement ${what} names ${doc}, which is ${d.status || "not posted"} - post it before it can be reconciled.`,
+          REVERSED: `Statement ${what} names ${doc}, which was reversed - it cannot be reconciled. If the bank did clear it, record a new payment instead.`,
           OTHER_BANK_ACCOUNT: `Statement ${what} names ${doc}, which was recorded on a different bank account.`,
           ALREADY_RECONCILED: `Statement ${what} names ${doc}, which is already reconciled - this may be a duplicate bank line.`,
           WRONG_DIRECTION: `Statement ${what} is money ${lineDirection(l) === "OUT" ? "out" : "in"}, but ${doc} is money ${d.direction === "OUT" ? "out" : "in"}.`,
