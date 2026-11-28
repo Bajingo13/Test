@@ -20,6 +20,10 @@ const DOCS = {
   // JV. A PCV is never a reconciliation book source and never on a deposit slip.
   JV: { lines: "jv_lines", fk: "jv_id", header: "jv_headers", bankColumn: null, matchType: "JV", slipColumn: null },
   PCV: { lines: "petty_cash_lines", fk: "petty_cash_id", header: "petty_cash_headers", bankColumn: null, matchType: null, slipColumn: null },
+  // Phase 4F: a Debit / Credit Memo is never a reconciliation book source and
+  // never on a deposit slip (its bank lines, if any, only meet the
+  // finalized-period check).
+  MEMO: { lines: "memo_lines", fk: "memo_id", header: "memo_headers", bankColumn: null, matchType: null, slipColumn: null },
 };
 
 function docOf(module) {

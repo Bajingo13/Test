@@ -140,7 +140,7 @@ const CONFIRMED_JV_MATCH = (jvIdExpr) =>
 // except a line that already carries a CONFIRMED match (legacy, before the
 // match guard refused it): that one keeps reconciling exactly as before, so
 // no past reconciliation changes.
-const NEVER_RECONCILED_REVERSALS = "'APV_REVERSAL', 'PCV_REVERSAL'";
+const NEVER_RECONCILED_REVERSALS = "'APV_REVERSAL', 'PCV_REVERSAL', 'MEMO_REVERSAL'"; // Phase 4F: + memos
 const invisibleReversalJvSql = () =>
   ` AND NOT (COALESCE(jh.source_module, '') IN (${NEVER_RECONCILED_REVERSALS}) AND NOT ${CONFIRMED_JV_MATCH("jh.id")})`;
 function reversedJvClause(scope) {

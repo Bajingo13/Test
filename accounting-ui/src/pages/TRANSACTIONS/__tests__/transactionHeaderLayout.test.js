@@ -138,10 +138,11 @@ describe("standardized header - transactionModuleConfig unchanged for PCV/DM/CM"
       /PCV:\s*\{ endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS\.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true \}/
     );
     expect(cfgSrc).toMatch(
-      /DM:\s*\{ endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS\.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" \}/
+      // Phase 4F: + postedVoid (Void / Reverse of a Posted DM / CM)
+      /DM:\s*\{ endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS\.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true \}/
     );
     expect(cfgSrc).toMatch(
-      /CM:\s*\{ endpoint: "credit-memos", printModuleType: "creditMemo", currencyEligible: true, moduleKey: "TRANSACTIONS\.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" \}/
+      /CM:\s*\{ endpoint: "credit-memos", printModuleType: "creditMemo", currencyEligible: true, moduleKey: "TRANSACTIONS\.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true \}/
     );
     // None of these gained a tax / cancelVoid / emailable flag.
     expect(cfgSrc).not.toMatch(/PCV:.*(cancelVoid|emailable)/);

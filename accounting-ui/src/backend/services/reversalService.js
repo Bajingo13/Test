@@ -15,7 +15,9 @@ const { HttpError } = require("../lib/httpError");
 // change, no new permission (reuses TRANSACTIONS.{APV,CV}/VOID).
 
 // Phase 4E: Journal Vouchers and Petty Cash Vouchers use the same model.
-const REVERSAL_SOURCE_MODULE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PCV: "PCV_REVERSAL" };
+// Phase 4F: + Debit / Credit Memo (one shared memo_headers table - one
+// source module; the voucher number carries DM / CM, see reversalVoucherNo).
+const REVERSAL_SOURCE_MODULE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PCV: "PCV_REVERSAL", MEMO: "MEMO_REVERSAL" };
 
 // Returns the linked Posted reversal JV for an original APV/CV, or null.
 // `db` may be a pool or an open connection (pass the txn conn inside a

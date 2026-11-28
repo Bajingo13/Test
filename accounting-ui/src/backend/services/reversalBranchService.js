@@ -14,7 +14,7 @@
 const { HttpError } = require("../lib/httpError");
 const BranchResolution = require("../lib/branchResolution");
 
-const ORIGINAL_HEADER = { APV: "apv_headers", CV: "cv_headers", JV: "jv_headers", PCV: "petty_cash_headers" }; // Phase 4E: + JV / PCV
+const ORIGINAL_HEADER = { APV: "apv_headers", CV: "cv_headers", JV: "jv_headers", PCV: "petty_cash_headers", MEMO: "memo_headers" }; // Phase 4E: + JV / PCV; 4F: + MEMO
 
 async function applyOriginalBranch(conn, { module, originalId, reversalJvId, companyId, user }) {
   const table = ORIGINAL_HEADER[module];

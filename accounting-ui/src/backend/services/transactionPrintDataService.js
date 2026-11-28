@@ -572,7 +572,7 @@ async function getTransactionDocument(transactionType, id, { withEntries, compan
   // can show a "REVERSED BY <voucher>" banner. Header status is unchanged.
   let reversal = { reversed: false };
   // Phase 4E: + JV / Petty Cash (linked by JV_REVERSAL / PCV_REVERSAL).
-  const REVERSAL_SOURCE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PETTY_CASH: "PCV_REVERSAL" };
+  const REVERSAL_SOURCE = { APV: "APV_REVERSAL", CV: "CV_REVERSAL", JV: "JV_REVERSAL", PETTY_CASH: "PCV_REVERSAL", MEMO_DEBIT: "MEMO_REVERSAL", MEMO_CREDIT: "MEMO_REVERSAL" }; // 4F: + memos
   if (REVERSAL_SOURCE[cfg.currencyTxnType]) {
     const [[revRow]] = await pool.execute(
       `SELECT voucher_no AS voucherNo, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS reversalDate

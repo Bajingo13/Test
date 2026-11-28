@@ -15,12 +15,10 @@ const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
 // buildTransactionUnionSql as CONCAT(h.memo_type, ' MEMO') computed from
 // memo_headers.memo_type (ENUM('DEBIT','CREDIT')) - one shared memo_headers/
 // memo_lines table pair, not two physical tables. No memo creation/editing/
-// posting/currency workflow touched anywhere. Like Petty Cash, this
-// repository has NO /void, /cancel, or /reverse route for either Debit or
-// Credit Memo (verified by direct grep of server.js) - the entire lifecycle
-// is Draft (freely PUT-editable/DELETE-able) -> Posted (both blocked with
-// 409 once Posted, Phase 7A.1 immutability), with no reversal mechanism of
-// any kind. This suite additionally proves the one genuine shared-UI
+// posting/currency workflow touched anywhere. Lifecycle: Draft (freely
+// PUT-editable/DELETE-able) -> Posted (edit / delete blocked with 409, Phase
+// 7A.1 immutability); Phase 4F added Void (drops it from this Book) and
+// Reverse (it stays here; its reversing JV is in the Journal Book). This suite additionally proves the one genuine shared-UI
 // addition this phase required: getBookRows now also selects tx.source_type
 // (inert for the other six single-source Books, which never read it), and
 // BookReport.jsx gained an optional, default-off `typeColumn` prop that only
@@ -495,8 +493,12 @@ describe("GET /api/reports/books/debit-credit-memo", () => {
   });
 });
 
-describe("32. Memo lifecycle matches the canonical ledger exactly - no void/cancel/reverse mechanism exists", () => {
+// Phase 4F: Debit / Credit Memos gained Void (open period) and Reverse (a
+// separate Posted JV dated today) - section 32 now pins that lifecycle
+// against the Books instead of the absence of those routes.
+describe("32. Memo lifecycle matches the canonical ledger exactly (Phase 4F Void / Reverse)", () => {
   let dmId, cmId;
+  const TODAY = new Date().toISOString().slice(0, 10);
 
   beforeAll(async () => {
     dmId = await makeMemo(companyAId, "DEBIT", "MB-LIFECYCLE-DM", "2026-08-21", "Posted", [
@@ -509,26 +511,14 @@ describe("32. Memo lifecycle matches the canonical ledger exactly - no void/canc
     ]);
   });
 
-  test("there is no POST /api/debit-memos/:id/void route", async () => {
-    const res = await request(app).post(`/api/debit-memos/${dmId}/void`).set(auth(adminToken)).send({ reason: "x" });
-    expect(res.status).toBe(404);
+  afterAll(async () => {
+    await pool.query("DELETE l FROM jv_lines l JOIN jv_headers h ON h.id = l.jv_id WHERE h.voucher_no LIKE 'JV-REV-_M-MB-%'");
+    await pool.query("DELETE FROM jv_headers WHERE voucher_no LIKE 'JV-REV-_M-MB-%'");
   });
 
-  test("there is no POST /api/credit-memos/:id/void route", async () => {
-    const res = await request(app).post(`/api/credit-memos/${cmId}/void`).set(auth(adminToken)).send({ reason: "x" });
-    expect(res.status).toBe(404);
-  });
-
-  test("there is no POST /api/debit-memos/:id/cancel or /api/credit-memos/:id/cancel route", async () => {
+  test("there is still no POST /api/debit-memos/:id/cancel or /api/credit-memos/:id/cancel route", async () => {
     const dm = await request(app).post(`/api/debit-memos/${dmId}/cancel`).set(auth(adminToken)).send({ reason: "x" });
     const cm = await request(app).post(`/api/credit-memos/${cmId}/cancel`).set(auth(adminToken)).send({ reason: "x" });
-    expect(dm.status).toBe(404);
-    expect(cm.status).toBe(404);
-  });
-
-  test("there is no POST /api/debit-memos/:id/reverse or /api/credit-memos/:id/reverse route - a Posted Memo can never produce a reversing entry of any kind", async () => {
-    const dm = await request(app).post(`/api/debit-memos/${dmId}/reverse`).set(auth(adminToken)).send({ reason: "x" });
-    const cm = await request(app).post(`/api/credit-memos/${cmId}/reverse`).set(auth(adminToken)).send({ reason: "x" });
     expect(dm.status).toBe(404);
     expect(cm.status).toBe(404);
   });
@@ -571,17 +561,35 @@ describe("32. Memo lifecycle matches the canonical ledger exactly - no void/canc
     expect(delRes.body.code).toBe("TRANSACTION_ALREADY_POSTED");
   });
 
-  test("consequently both Posted Memos still appear in the Book, unchanged, exactly once each, with no reversing entry anywhere", async () => {
+  test("a reversed Debit Memo stays in the Book unchanged, exactly once; its one reversing JV is in the Journal Book with the opposite entry; a DM route never touches a CM", async () => {
+    const wrong = await request(app).post(`/api/debit-memos/${cmId}/reverse`).set(auth(adminToken)).send({ reason: "MB lifecycle" });
+    expect(wrong.status).toBe(404); // a Credit Memo id on the Debit Memo route
+    const r = await request(app).post(`/api/debit-memos/${dmId}/reverse`).set(auth(adminToken)).send({ reason: "MB lifecycle" });
+    expect(r.status).toBe(200);
+    expect(r.body.reversalVoucher).toBe("JV-REV-DM-MB-LIFECYCLE-DM");
+    const again = await request(app).post(`/api/debit-memos/${dmId}/reverse`).set(auth(adminToken)).send({ reason: "MB lifecycle" });
+    expect([again.status, again.body.code]).toEqual([409, "TRANSACTION_ALREADY_REVERSED"]);
     const res = await request(app).get("/api/reports/books/debit-credit-memo").set(auth(adminToken)).query(range());
-    const dmRows = res.body.filter((r) => r.reference_no === "MB-LIFECYCLE-DM");
-    const cmRows = res.body.filter((r) => r.reference_no === "MB-LIFECYCLE-CM");
+    const dmRows = res.body.filter((x) => x.reference_no === "MB-LIFECYCLE-DM");
     expect(dmRows).toHaveLength(2);
-    expect(cmRows).toHaveLength(2);
-    expect(dmRows.every((r) => r.source_type === "DEBIT MEMO")).toBe(true);
-    expect(cmRows.every((r) => r.source_type === "CREDIT MEMO")).toBe(true);
+    expect(dmRows.every((x) => x.source_type === "DEBIT MEMO")).toBe(true);
+    const jvRes = await request(app).get("/api/reports/books/journal").set(auth(adminToken)).query({ from: TODAY, to: TODAY });
+    const rev = jvRes.body.filter((x) => String(x.reference_no || "").includes("MB-LIFECYCLE-DM"));
+    expect(rev.map((x) => [x.account_code, Number(x.debit), Number(x.credit)]).sort()).toEqual([
+      ["MB-AR", 0, 77],
+      ["MB-REV", 77, 0],
+    ]);
+  });
 
-    const jvRes = await request(app).get("/api/reports/books/journal").set(auth(adminToken)).query(range());
-    expect(jvRes.body.some((r) => String(r.reference_no || "").includes("MB-LIFECYCLE"))).toBe(false);
+  test("a voided Credit Memo leaves the Book (Posted-only), creates no reversing entry, and can no longer be reversed", async () => {
+    const v = await request(app).post(`/api/credit-memos/${cmId}/void`).set(auth(adminToken)).send({ reason: "MB lifecycle" });
+    expect([v.status, v.body.status]).toEqual([200, "Void"]);
+    const res = await request(app).get("/api/reports/books/debit-credit-memo").set(auth(adminToken)).query(range());
+    expect(res.body.filter((x) => x.reference_no === "MB-LIFECYCLE-CM")).toHaveLength(0);
+    const [[n]] = await pool.query("SELECT COUNT(*) n FROM jv_headers WHERE source_module = 'MEMO_REVERSAL' AND source_reference_id = ?", [cmId]);
+    expect(Number(n.n)).toBe(0);
+    const r = await request(app).post(`/api/credit-memos/${cmId}/reverse`).set(auth(adminToken)).send({ reason: "MB lifecycle" });
+    expect([r.status, r.body.code]).toEqual([409, "TRANSACTION_NOT_EDITABLE"]);
   });
 });
 

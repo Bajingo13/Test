@@ -1,6 +1,7 @@
 const pool = require("../db");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
+const MemoReversal = require("./memoReversalSql"); // Phase 4F
 
 // AP List of Payables and Payments - a period, multi-supplier summary, the
 // AP structural mirror of AR Billings & Collections (ArBillingsCollections
@@ -147,8 +148,19 @@ async function fetchSupplierMemos(companyId, to) {
     FROM memo_headers h
     LEFT JOIN ${ControlAmount.memoAggregateSql("AP")} ma ON ma.doc_id = h.id
     WHERE h.party_type = 'SUPPLIER' AND h.transaction_date <= ? AND h.company_id = ? AND ${postedOnlySql("h")}
+
+    UNION ALL
+
+    -- Phase 4F: a reversed memo's reversal on the reversal date, the opposite
+    -- of the memo's own columns (memoReversalSql.js) - periods before the
+    -- reversal keep the memo, later ones net it out.
+    SELECT memo.id, memo.party_id, memo.memo_type,
+      DATE_FORMAT(mrj.transaction_date, '%Y-%m-%d') AS transaction_date,
+      CASE WHEN memo.memo_type = 'DEBIT' THEN ${MemoReversal.memoSignedSql("AP")} ELSE 0 END AS total_debit,
+      CASE WHEN memo.memo_type = 'CREDIT' THEN -${MemoReversal.memoSignedSql("AP")} ELSE 0 END AS total_credit
+    ${MemoReversal.reversalFromWhereSql("AP", { dateSql: "<= ?", partyTypeSql: "'SUPPLIER'", partyFilter: false })}
     `,
-    [to, companyId]
+    [to, companyId, to, companyId]
   );
   return rows;
 }

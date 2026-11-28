@@ -2,6 +2,7 @@ const pool = require("../db");
 const { filterByDocumentPeriod } = require("../lib/reportPeriod");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
+const MemoReversal = require("./memoReversalSql"); // Phase 4F
 
 // Checkpoint 3E - Multi-Currency AR/AP Aging Reporting.
 //
@@ -70,7 +71,9 @@ function memoBranchSql(ledger) {
       LEFT JOIN transaction_currency_snapshots msnap ON msnap.transaction_type = CONCAT('MEMO_', h.memo_type) AND msnap.transaction_id = h.id
       LEFT JOIN ${ControlAmount.memoAggregateSql(ledger)} ma ON ma.doc_id = h.id
       WHERE h.party_type = '${ledger === "AR" ? "CUSTOMER" : "SUPPLIER"}'
-        AND h.transaction_date <= ? AND h.company_id = ? AND ${postedOnlySql("h")}`;
+        AND h.transaction_date <= ? AND h.company_id = ? AND ${postedOnlySql("h")}${MemoReversal.notReversedAsOfSql("h")}`;
+  // Phase 4F: a memo reversed on or before the as-of date is no longer an open
+  // item (binds one more asOfDate); before its reversal date it still is.
 }
 
 async function fetchRawRows(type, asOfDate, companyId) {
@@ -135,7 +138,7 @@ async function fetchRawRows(type, asOfDate, companyId) {
       ) agg
       ORDER BY party_name ASC, due_date ASC
       `,
-      [asOfDate, asOfDate, companyId, asOfDate, asOfDate, companyId, asOfDate, companyId]
+      [asOfDate, asOfDate, companyId, asOfDate, asOfDate, companyId, asOfDate, companyId, asOfDate]
     );
     return rows;
   }
@@ -213,7 +216,7 @@ async function fetchRawRows(type, asOfDate, companyId) {
     ORDER BY party_name ASC, due_date ASC
     `,
     // pmt, APV date, company, reversal-JV date, pmt2, beginning-balance date, company, memo date, company
-    [asOfDate, asOfDate, companyId, asOfDate, asOfDate, asOfDate, companyId, asOfDate, companyId]
+    [asOfDate, asOfDate, companyId, asOfDate, asOfDate, asOfDate, companyId, asOfDate, companyId, asOfDate]
   );
   return rows;
 }

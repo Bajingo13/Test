@@ -1,6 +1,7 @@
 const pool = require("../db");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
+const MemoReversal = require("./memoReversalSql"); // Phase 4F
 
 // AR Statement of Accounts - a customer-level (party-scoped) statement,
 // distinct from LedgerReportService.js's account-level (account_code-scoped)
@@ -81,11 +82,25 @@ const arUnionSql = () => `
   FROM memo_headers
   LEFT JOIN ${ControlAmount.memoAggregateSql("AR")} ma ON ma.doc_id = memo_headers.id
   WHERE party_id = ? AND party_type = 'CUSTOMER' AND transaction_date {DATE_FILTER} AND company_id = ? AND ${postedOnlySql("memo_headers")}
+
+  UNION ALL
+
+  -- Phase 4F: a reversed memo's reversal, on the reversal date (memoReversalSql.js).
+  SELECT
+    mrj.id, DATE_FORMAT(mrj.transaction_date, '%Y-%m-%d') AS transaction_date,
+    CONCAT(memo.memo_type, ' MEMO REVERSAL') AS source_type, mrj.voucher_no AS reference_no, mrj.id AS transaction_id,
+    CONCAT('Reversal of ', memo.voucher_no) AS particulars,
+    NULL AS due_date,
+    GREATEST(-${MemoReversal.memoSignedSql("AR")}, 0) AS debit,
+    GREATEST(${MemoReversal.memoSignedSql("AR")}, 0) AS credit,
+    3 AS sort_order
+  ${MemoReversal.reversalFromWhereSql("AR", { dateSql: "{DATE_FILTER}", partyTypeSql: "'CUSTOMER'" })}
 `;
 
 function paramsFor(partyId, companyId, dateParams) {
-  // 4 branches, each needing (partyId, ...dateParams, companyId).
+  // 5 branches (Phase 4F: + memo reversals), each needing (partyId, ...dateParams, companyId).
   return [
+    partyId, ...dateParams, companyId,
     partyId, ...dateParams, companyId,
     partyId, ...dateParams, companyId,
     partyId, ...dateParams, companyId,

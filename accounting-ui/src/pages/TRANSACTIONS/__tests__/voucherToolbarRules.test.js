@@ -336,10 +336,10 @@ describe("Phase 4E JV / PCV posted Void", () => {
   });
   // transactionModuleConfig.js is ESM in a .js file (not importable here - see
   // the fixture note above), so its source text is checked instead.
-  test("the real module config marks only JV and PCV postedVoid (APV / CV keep cancelVoid)", () => {
+  test("the real module config marks only JV, PCV, DM and CM postedVoid (APV / CV keep cancelVoid)", () => {
     const src = require("fs").readFileSync(require("path").join(__dirname, "..", "transactionModuleConfig.js"), "utf8");
     const flagged = src.split(/\r?\n/).filter((l) => /postedVoid: true/.test(l)).map((l) => l.trim().split(":")[0]).sort();
-    expect(flagged).toEqual(["JV", "PCV"]);
+    expect(flagged).toEqual(["CM", "DM", "JV", "PCV"]); // Phase 4F: + DM / CM
     expect(src.split(/\r?\n/).filter((l) => /cancelVoid: true/.test(l)).map((l) => l.trim().split(":")[0]).sort()).toEqual(["APV", "CV"]);
   });
 });

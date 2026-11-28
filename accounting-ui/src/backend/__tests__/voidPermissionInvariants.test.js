@@ -27,7 +27,9 @@ jest.setTimeout(300000);
 const P = "UAT-VPI-";
 const REPO_ROOT = path.join(__dirname, "..", "..", "..", "..");
 const PHASE4E = "phase4e_jv_pcv_void_permissions_migration.sql";
-const KEYS = ["TRANSACTIONS.JV", "TRANSACTIONS.PETTY_CASH"];
+const PHASE4F = "phase4f_memo_void_permission_migration.sql";
+// Phase 4F: + the Debit / Credit Memo VOID permission (same invariants).
+const KEYS = ["TRANSACTIONS.DEBIT_CREDIT_MEMO", "TRANSACTIONS.JV", "TRANSACTIONS.PETTY_CASH"];
 const usr = {}, tok = {}, ids = { users: [], templates: [] };
 const role = {};
 const perm = {};
@@ -51,7 +53,10 @@ async function voidGrants() {
   }
   return out;
 }
-const DEFAULT = { ADMIN: { "TRANSACTIONS.JV": 1, "TRANSACTIONS.PETTY_CASH": 1 }, ACCOUNTANT: { "TRANSACTIONS.JV": 0, "TRANSACTIONS.PETTY_CASH": 0 } };
+const DEFAULT = {
+  ADMIN: Object.fromEntries(KEYS.map((k) => [k, 1])),
+  ACCOUNTANT: Object.fromEntries(KEYS.map((k) => [k, 0])),
+};
 // The migrations that write role grants (asserted below to include the older
 // blanket grants). A replay re-executes the WHOLE chain in order - the grant
 // files depend on schema the chain builds around them, exactly as a real
@@ -112,7 +117,7 @@ describe("effective grants", () => {
     const me = await request(app).get("/api/me/permissions").set({ Authorization: `Bearer ${tok.acct}` });
     expect(me.status).toBe(200);
     const mine = me.body.permissions.filter((p) => KEYS.includes(p.moduleKey) && p.action === "VOID");
-    expect(mine.map((p) => [p.moduleKey, p.granted])).toEqual([["TRANSACTIONS.JV", false], ["TRANSACTIONS.PETTY_CASH", false]]);
+    expect(mine.map((p) => [p.moduleKey, p.granted]).sort()).toEqual(KEYS.map((k) => [k, false]));
     // APV / CV VOID (Phase 7K) are unchanged: both roles hold them
     for (const k of ["TRANSACTIONS.APV", "TRANSACTIONS.CV"]) {
       expect([k, await PermissionService.can(usr.acct.id, k, "VOID"), await PermissionService.can(usr.admin.id, k, "VOID")]).toEqual([k, true, true]);
@@ -122,7 +127,7 @@ describe("effective grants", () => {
 
 describe("replaying the older permission migrations", () => {
   test("VPI-2 re-executing every role-grant migration (twice) never elevates ACCOUNTANT and adds no row", async () => {
-    expect(GRANT_MIGRATIONS).toEqual(expect.arrayContaining(["user_access_control_migration.sql", "phase7k_void_cancel_permissions_migration.sql", PHASE4E]));
+    expect(GRANT_MIGRATIONS).toEqual(expect.arrayContaining(["user_access_control_migration.sql", "phase7k_void_cancel_permissions_migration.sql", PHASE4E, PHASE4F]));
     const [[before]] = await pool.query("SELECT COUNT(*) n FROM role_permissions");
     await replayMigrationChain();
     await replayMigrationChain();
@@ -173,6 +178,7 @@ describe("migration ordering", () => {
     const at = (f) => MIGRATION_ORDER.indexOf(f);
     expect(at(PHASE4E)).toBeGreaterThan(at("user_access_control_migration.sql"));
     expect(at(PHASE4E)).toBeGreaterThan(at("phase7k_void_cancel_permissions_migration.sql"));
+    expect(at(PHASE4F)).toBeGreaterThan(at("user_access_control_migration.sql"));
     const later = MIGRATION_ORDER.slice(at(PHASE4E) + 1).filter((f) => /LIKE\s+'TRANSACTIONS\.%'/i.test(fs.readFileSync(path.join(REPO_ROOT, f), "utf8")));
     expect(later).toEqual([]);
     // the only blanket ACCOUNTANT grant is the one the explicit row defends against

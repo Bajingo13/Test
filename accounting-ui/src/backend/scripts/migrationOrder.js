@@ -284,6 +284,10 @@ const MIGRATION_ORDER = [
   // catalog rows only - no DDL, no transaction rows. Must run after
   // user_access_control_migration.sql.
   "phase4e_jv_pcv_void_permissions_migration.sql",
+  // Phase 4F: TRANSACTIONS.DEBIT_CREDIT_MEMO VOID (Void / Reverse of Posted
+  // Debit / Credit Memos), ADMIN granted, ACCOUNTANT explicitly denied.
+  // Permission catalog rows only. Must run after user_access_control_migration.sql.
+  "phase4f_memo_void_permission_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

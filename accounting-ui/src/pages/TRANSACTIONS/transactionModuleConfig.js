@@ -36,8 +36,9 @@ export const TRANSACTION_MODULES = {
   PO: { endpoint: "purchase-orders", printModuleType: "po", currencyEligible: true, moduleKey: "TRANSACTIONS.PURCHASE_ORDER", delete: true, statusModel: "OPEN_CLOSED" },
   // Checkpoint 6 - previously had no entry at all (fell through to apv).
   PCV: { endpoint: "petty-cash", printModuleType: "pettyCash", currencyEligible: true, moduleKey: "TRANSACTIONS.PETTY_CASH", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true },
-  DM: { endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" },
-  CM: { endpoint: "credit-memos", printModuleType: "creditMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED" },
+  // Phase 4F: Debit / Credit Memo also gain Void / Reverse of a Posted document.
+  DM: { endpoint: "debit-memos", printModuleType: "debitMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true },
+  CM: { endpoint: "credit-memos", printModuleType: "creditMemo", currencyEligible: true, moduleKey: "TRANSACTIONS.DEBIT_CREDIT_MEMO", delete: true, statusModel: "DRAFT_POSTED", postedVoid: true },
 };
 
 export function getTransactionModuleConfig(code) {

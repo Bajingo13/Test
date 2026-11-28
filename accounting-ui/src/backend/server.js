@@ -73,6 +73,7 @@ const TaxEntryService = require("./services/taxEntryService");
 const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = require("./services/apvCreateService");
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
+const MemoReversal = require("./services/memoReversalSql"); // Phase 4F
 const { findPostedReversalJv, buildReversalLine, buildReversalTaxEntry, reversalVoucherNo, REVERSAL_SOURCE_MODULE } = require("./services/reversalService");
 const ReversalGuard = require("./services/reversalGuardService"); // Phase 4D
 // Multi-Branch Foundation: same-branch payment application + branch-preserving reversal.
@@ -3958,16 +3959,26 @@ const REVERSAL_ORIGINAL = {
   CV: { lineTable: "cv_lines", fkCol: "cv_id", snapshotType: "CV", taxType: null },
   JV: { lineTable: "jv_lines", fkCol: "jv_id", snapshotType: "JV", taxType: "JV" },
   PCV: { lineTable: "petty_cash_lines", fkCol: "petty_cash_id", snapshotType: "PETTY_CASH", taxType: "PETTY_CASH" },
+  // Phase 4F: a memo's snapshot / tax type is per memo_type (MEMO_DEBIT /
+  // MEMO_CREDIT) - passed by the caller as docType.
+  MEMO: { lineTable: "memo_lines", fkCol: "memo_id", snapshotType: null, taxType: null },
 };
 // Structured tax rows a reversal can mirror with negated amounts (EWT stays
 // report-excluded, never a negative row - Phase 7K.1 spec section 17).
 const MIRRORABLE_TAX_ENTRY_TYPES = new Set(["INPUT_VAT", "OUTPUT_VAT"]);
-async function performReversal(conn, { module, companyId, original, reason, user, reversalDate }) {
+// docType (Phase 4F, memos): the document's own transaction type for its
+// currency snapshot / tax rows (MEMO_DEBIT / MEMO_CREDIT); voucherModule: the
+// short code in the reversal voucher number and label (DM / CM - Debit and
+// Credit Memo numbers are unique only per memo type).
+async function performReversal(conn, { module, companyId, original, reason, user, reversalDate, docType = null, voucherModule = null }) {
   const cfg = REVERSAL_ORIGINAL[module];
   if (!cfg) throw new HttpError(500, `Unknown reversal module "${module}".`);
   const { lineTable, fkCol } = cfg;
   const sourceModule = REVERSAL_SOURCE_MODULE[module];
-  const label = `Reversal of ${module} ${original.voucher_no}`;
+  const code = voucherModule || module;
+  const label = `Reversal of ${code} ${original.voucher_no}`;
+  const snapshotType = docType || cfg.snapshotType;
+  const taxType = docType || cfg.taxType;
 
   const [origLines] = await conn.execute(
     `SELECT id, account_id, account_code, account_title, particulars, gen_ref, gen_name,
@@ -3985,22 +3996,22 @@ async function performReversal(conn, { module, companyId, original, reason, user
     { allowNegative: true }
   );
 
-  const snapshot = await TransactionCurrencyService.getSnapshot(cfg.snapshotType, original.id);
+  const snapshot = await TransactionCurrencyService.getSnapshot(snapshotType, original.id);
   let taxEntries = [];
   if (module === "APV") {
     taxEntries = (await TaxEntryService.loadTaxEntries("APV", original.id)).filter((e) => e.entryType === "INPUT_VAT");
-  } else if (cfg.taxType) {
+  } else if (taxType) {
     // Phase 4E: no JV / PCV route writes structured tax rows today; if one
     // exists anyway it is mirrored (VAT) - or the reversal is refused rather
     // than silently leaving a tax row without its opposite.
-    taxEntries = await TaxEntryService.loadTaxEntries(cfg.taxType, original.id);
+    taxEntries = await TaxEntryService.loadTaxEntries(taxType, original.id);
     const unsupported = taxEntries.find((e) => !MIRRORABLE_TAX_ENTRY_TYPES.has(e.entryType));
     if (unsupported) {
       throw new HttpError(409, `This ${module} carries a ${unsupported.entryType} tax entry that a reversal cannot mirror. Contact an administrator.`, "TAX_ENTRY_REVERSAL_UNSUPPORTED");
     }
   }
 
-  const revVoucherNo = reversalVoucherNo(module, original.voucher_no);
+  const revVoucherNo = reversalVoucherNo(code, original.voucher_no);
   await assertVoucherNoUnique(conn, { module: "JV", companyId, voucherNo: revVoucherNo });
 
   const [hdr] = await conn.execute(
@@ -7775,14 +7786,28 @@ const JOURNAL_CHANGE_DOCS = {
     title: "Petty Cash Voucher", header: "petty_cash_headers", auditModule: "PETTY_CASH", auditEntity: "PETTY_CASH",
     select: "SELECT id, company_id, status, voucher_no, transaction_date, payee_name AS party_name, currency_id, total_debit, total_credit, NULL AS source_module FROM petty_cash_headers WHERE id = ?",
   },
+  // Phase 4F: Debit / Credit Memo - one shared memo_headers table, guarded as
+  // posting module MEMO; memo_type is a server constant per route (a DM route
+  // can never lock, void or reverse a CM row).
+  DM: {
+    module: "MEMO", title: "Debit Memo", header: "memo_headers", auditModule: "MEMO_DEBIT", auditEntity: "MEMO_DEBIT",
+    docType: "MEMO_DEBIT", voucherModule: "DM", extraWhere: " AND memo_type = 'DEBIT'",
+    select: "SELECT id, company_id, status, voucher_no, transaction_date, party_name, currency_id, total_debit, total_credit, NULL AS source_module FROM memo_headers WHERE id = ? AND memo_type = 'DEBIT'",
+  },
+  CM: {
+    module: "MEMO", title: "Credit Memo", header: "memo_headers", auditModule: "MEMO_CREDIT", auditEntity: "MEMO_CREDIT",
+    docType: "MEMO_CREDIT", voucherModule: "CM", extraWhere: " AND memo_type = 'CREDIT'",
+    select: "SELECT id, company_id, status, voucher_no, transaction_date, party_name, currency_id, total_debit, total_credit, NULL AS source_module FROM memo_headers WHERE id = ? AND memo_type = 'CREDIT'",
+  },
 };
 
 // Locks the header (NOWAIT -> 409 TRANSACTION_BUSY) and applies every rule
 // common to Void and Reverse. Caller owns the transaction.
-async function lockJournalForChange(conn, { module, id, companyId, user, operation }) {
-  const d = JOURNAL_CHANGE_DOCS[module];
+async function lockJournalForChange(conn, { module: key, id, companyId, user, operation }) {
+  const d = JOURNAL_CHANGE_DOCS[key];
+  const module = d.module || key; // posting / reversal-guard module (MEMO for DM / CM)
   const verb = operation === "REVERSE" ? "reversed" : "voided";
-  const rows = await ReversalGuard.lockDocumentForChange(conn, d.select, [id], module);
+  const rows = await ReversalGuard.lockDocumentForChange(conn, d.select, [id], d.title);
   if (!rows.length || Number(rows[0].company_id) !== Number(companyId)) {
     throw new HttpError(404, `${d.title} not found`);
   }
@@ -7827,8 +7852,9 @@ function sendJournalChangeError(res, err, fallback) {
   });
 }
 
-function journalVoidHandler(module) {
-  const d = JOURNAL_CHANGE_DOCS[module];
+function journalVoidHandler(key) {
+  const d = JOURNAL_CHANGE_DOCS[key];
+  const module = d.module || key;
   return async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -7836,7 +7862,7 @@ function journalVoidHandler(module) {
       const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId || req.body?.companyId);
       const reason = assertReason(req.body?.reason);
       await conn.beginTransaction();
-      const original = await lockJournalForChange(conn, { module, id, companyId, user: req.user, operation: "VOID" });
+      const original = await lockJournalForChange(conn, { module: key, id, companyId, user: req.user, operation: "VOID" });
       const dateISO = AccountingPeriodService.toDateOnly(original.transaction_date);
       await assertVoidPeriodOrReversalRequired(conn, { companyId, transactionDate: dateISO, user: req.user });
       // Never change a bank reconciliation: a matched JV line, or a bank GL
@@ -7844,13 +7870,13 @@ function journalVoidHandler(module) {
       await ReversalGuard.assertBankReconciliationAllows(conn, { module, companyId, id, operation: "VOID", effectiveDate: dateISO });
 
       const [upd] = await conn.execute(
-        `UPDATE ${d.header} SET status = ? WHERE id = ? AND company_id = ? AND status = 'Posted'`,
+        `UPDATE ${d.header} SET status = ? WHERE id = ? AND company_id = ? AND status = 'Posted'${d.extraWhere || ""}`,
         [VOID, id, companyId]
       );
       if (upd.affectedRows !== 1) throw new HttpError(409, `This ${d.title} changed while it was being voided. Refresh and try again.`, "TRANSACTION_BUSY");
       await logAudit(conn, {
         module: d.auditModule, entityType: d.auditEntity, entityId: id, companyId, action: "VOID",
-        description: `Voided ${module} ${original.voucher_no || id}. Reason: ${reason}`.slice(0, 500),
+        description: `Voided ${key} ${original.voucher_no || id}. Reason: ${reason}`.slice(0, 500),
         beforeData: { status: original.status }, afterData: { status: VOID, reason },
         user: { ...req.user, ...requestMeta(req) },
       });
@@ -7858,7 +7884,7 @@ function journalVoidHandler(module) {
       res.json({ success: true, id, status: VOID });
     } catch (err) {
       await conn.rollback();
-      if (!err.statusCode) console.error(`VOID ${module} ERROR:`, err);
+      if (!err.statusCode) console.error(`VOID ${key} ERROR:`, err);
       sendJournalChangeError(res, err, `Failed to void ${d.title}`);
     } finally {
       conn.release();
@@ -7866,8 +7892,9 @@ function journalVoidHandler(module) {
   };
 }
 
-function journalReverseHandler(module) {
-  const d = JOURNAL_CHANGE_DOCS[module];
+function journalReverseHandler(key) {
+  const d = JOURNAL_CHANGE_DOCS[key];
+  const module = d.module || key;
   return async (req, res) => {
     const conn = await pool.getConnection();
     try {
@@ -7875,7 +7902,7 @@ function journalReverseHandler(module) {
       const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId || req.body?.companyId);
       const reason = assertReason(req.body?.reason);
       await conn.beginTransaction();
-      const original = await lockJournalForChange(conn, { module, id, companyId, user: req.user, operation: "REVERSE" });
+      const original = await lockJournalForChange(conn, { module: key, id, companyId, user: req.user, operation: "REVERSE" });
       const reversalDate = AccountingPeriodService.toDateOnly(new Date());
       await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate: reversalDate, operation: "REVERSE", user: req.user }, conn);
       if (module === "PCV") {
@@ -7889,10 +7916,10 @@ function journalReverseHandler(module) {
       }
       await ReversalGuard.assertBankReconciliationAllows(conn, { module, companyId, id, operation: "REVERSE", effectiveDate: reversalDate });
 
-      const result = await performReversal(conn, { module, companyId, original, reason, user: req.user, reversalDate });
+      const result = await performReversal(conn, { module, companyId, original, reason, user: req.user, reversalDate, docType: d.docType || null, voucherModule: d.voucherModule || null });
       await logAudit(conn, {
         module: d.auditModule, entityType: d.auditEntity, entityId: id, companyId, action: "REVERSE",
-        description: `Reversed ${module} ${original.voucher_no} via JV ${result.reversalVoucherNo} dated ${reversalDate}. Reason: ${reason}`.slice(0, 500),
+        description: `Reversed ${key} ${original.voucher_no} via JV ${result.reversalVoucherNo} dated ${reversalDate}. Reason: ${reason}`.slice(0, 500),
         beforeData: { status: "Posted" },
         afterData: { status: "Posted", reversalJvId: result.reversalJvId, reversalVoucher: result.reversalVoucherNo, reversalDate, reason },
         user: { ...req.user, ...requestMeta(req) },
@@ -7901,7 +7928,7 @@ function journalReverseHandler(module) {
       res.json({ success: true, id, status: "Posted", reversalJvId: result.reversalJvId, reversalVoucher: result.reversalVoucherNo, reversalDate });
     } catch (err) {
       await conn.rollback();
-      if (!err.statusCode) console.error(`REVERSE ${module} ERROR:`, err);
+      if (!err.statusCode) console.error(`REVERSE ${key} ERROR:`, err);
       sendJournalChangeError(res, err, `Failed to reverse ${d.title}`);
     } finally {
       conn.release();
@@ -8113,8 +8140,12 @@ function registerMemoRoutes(memoType, urlPrefix, permissionModule, label) {
       );
 
       const currencySnapshot = await TransactionCurrencyService.getSnapshot(`MEMO_${memoType}`, id);
+      const rev = await findPostedReversalJv(pool, { companyId, module: "MEMO", originalId: Number(id) }); // Phase 4F
+      const reversal = rev
+        ? { reversed: true, reversedByVoucher: rev.voucherNo, reversalJvId: rev.id, reversalDate: rev.reversalDate }
+        : { reversed: false };
 
-      res.json({ ...headers[0], lines, currency: currencySnapshot });
+      res.json({ ...headers[0], lines, currency: currencySnapshot, reversal });
     } catch (err) {
       console.error(`GET ${label} DETAILS ERROR:`, err);
       res.status(500).json({ message: `Failed to load ${label} details` });
@@ -8310,6 +8341,14 @@ function registerMemoRoutes(memoType, urlPrefix, permissionModule, label) {
 
 registerMemoRoutes("DEBIT", "debit-memos", "TRANSACTIONS.DEBIT_CREDIT_MEMO", "Debit Memo");
 registerMemoRoutes("CREDIT", "credit-memos", "TRANSACTIONS.DEBIT_CREDIT_MEMO", "Credit Memo");
+// Phase 4F: Void / Reverse of a Posted Debit / Credit Memo - the same guarded
+// workflow as JV / PCV (Phase 4E), new TRANSACTIONS.DEBIT_CREDIT_MEMO VOID
+// permission (ADMIN only). The party ledgers recognise the reversal through
+// services/memoReversalSql.js (as of its date), the GL through the JV.
+app.post("/api/debit-memos/:id/void", authenticateToken, authorizePermission("TRANSACTIONS.DEBIT_CREDIT_MEMO", "VOID"), journalVoidHandler("DM"));
+app.post("/api/debit-memos/:id/reverse", authenticateToken, authorizePermission("TRANSACTIONS.DEBIT_CREDIT_MEMO", "VOID"), journalReverseHandler("DM"));
+app.post("/api/credit-memos/:id/void", authenticateToken, authorizePermission("TRANSACTIONS.DEBIT_CREDIT_MEMO", "VOID"), journalVoidHandler("CM"));
+app.post("/api/credit-memos/:id/reverse", authenticateToken, authorizePermission("TRANSACTIONS.DEBIT_CREDIT_MEMO", "VOID"), journalReverseHandler("CM"));
 
 // ===================== AUDIT LOG API =====================
 // List / detail / CSV export with company scoping (company events: users of
@@ -10421,6 +10460,18 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
         FROM memo_headers
         LEFT JOIN ${ControlAmountService.memoAggregateSql("AR")} ma ON ma.doc_id = memo_headers.id
         WHERE party_id = ? AND party_type = ? AND transaction_date BETWEEN ? AND ? AND company_id = ? AND ${postedOnlySql("memo_headers")}
+
+        UNION ALL
+
+        -- Phase 4F: a reversed memo's reversal on the reversal date (memoReversalSql.js).
+        SELECT
+          mrj.id, DATE_FORMAT(mrj.transaction_date, '%Y-%m-%d') AS transaction_date,
+          CONCAT(memo.memo_type, ' MEMO REVERSAL') AS source_type, mrj.voucher_no AS reference_no, mrj.id AS transaction_id,
+          CONCAT('Reversal of ', memo.voucher_no) AS particulars,
+          GREATEST(-${MemoReversal.memoSignedSql("AR")}, 0) AS debit,
+          GREATEST(${MemoReversal.memoSignedSql("AR")}, 0) AS credit,
+          3 AS sort_order
+        ${MemoReversal.reversalFromWhereSql("AR", { dateSql: "BETWEEN ? AND ?", partyTypeSql: "'CUSTOMER'" })}
       ) sl
       ORDER BY transaction_date, sort_order, id
       `
@@ -10475,6 +10526,18 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
         FROM memo_headers
         LEFT JOIN ${ControlAmountService.memoAggregateSql("AP")} ma ON ma.doc_id = memo_headers.id
         WHERE party_id = ? AND party_type = ? AND transaction_date BETWEEN ? AND ? AND company_id = ? AND ${postedOnlySql("memo_headers")}
+
+        UNION ALL
+
+        -- Phase 4F: a reversed memo's reversal on the reversal date (memoReversalSql.js).
+        SELECT
+          mrj.id, DATE_FORMAT(mrj.transaction_date, '%Y-%m-%d') AS transaction_date,
+          CONCAT(memo.memo_type, ' MEMO REVERSAL') AS source_type, mrj.voucher_no AS reference_no, mrj.id AS transaction_id,
+          CONCAT('Reversal of ', memo.voucher_no) AS particulars,
+          GREATEST(${MemoReversal.memoSignedSql("AP")}, 0) AS debit,
+          GREATEST(-${MemoReversal.memoSignedSql("AP")}, 0) AS credit,
+          3 AS sort_order
+        ${MemoReversal.reversalFromWhereSql("AP", { dateSql: "BETWEEN ? AND ?", partyTypeSql: "'SUPPLIER'" })}
       ) sl
       ORDER BY transaction_date, sort_order, id
       `;
@@ -10492,8 +10555,8 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
     // aimed at the other party type can never leak into this one.
     const paramsFor = (f, t) =>
       type === "AR"
-        ? [partyId, f, t, companyId, partyId, f, t, companyId, "AR", partyId, f, t, companyId, partyId, "CUSTOMER", f, t, companyId]
-        : [partyId, f, t, companyId, partyId, f, t, companyId, "AP", partyId, f, t, companyId, partyId, "SUPPLIER", f, t, companyId];
+        ? [partyId, f, t, companyId, partyId, f, t, companyId, "AR", partyId, f, t, companyId, partyId, "CUSTOMER", f, t, companyId, partyId, f, t, companyId]
+        : [partyId, f, t, companyId, partyId, f, t, companyId, "AP", partyId, f, t, companyId, partyId, "SUPPLIER", f, t, companyId, partyId, f, t, companyId]; // Phase 4F: + memo reversals
 
     const [rows] = await pool.execute(query, paramsFor(from, to));
 

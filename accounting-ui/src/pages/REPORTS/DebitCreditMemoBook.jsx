@@ -22,12 +22,11 @@ import BookReport from "./BookReport.jsx";
 // place; the six single-source Books never opt into it and are completely
 // unaffected (see BookReport.jsx).
 //
-// Lifecycle needs no special handling here either: like Petty Cash, the
-// repository has no void/cancel/reverse route for either Debit or Credit
-// Memo at all - only Draft (freely editable/deletable) and Posted
-// (immutable once Posted). A Posted Memo is already excluded from this Book
-// if it somehow were not Posted, via the canonical union's Posted-only
-// filter, and there is no reversing entry of any kind to account for.
+// Lifecycle needs no special handling here either. Draft is freely
+// editable/deletable and Posted is immutable. Phase 4F added Void (Posted ->
+// Void: the canonical union's Posted-only filter drops it from this Book)
+// and Reverse (the memo stays Posted and listed here; its separate
+// reversing JV, source_module MEMO_REVERSAL, appears in the Journal Book).
 export default function DebitCreditMemoBook() {
   return (
     <BookReport
