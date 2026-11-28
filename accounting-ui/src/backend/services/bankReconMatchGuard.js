@@ -87,8 +87,9 @@ async function lockEligibleBookItem(conn, session, line, { sourceType, sourceId,
     throw new HttpError(409, "A journal voucher that reverses a Check Voucher did not move money through the bank and cannot be matched.", "BOOK_DOCUMENT_NOT_ELIGIBLE");
   }
   // Phase 4E: a reversed JV and its reversing JV cancel out - neither moved
-  // money through the bank.
-  if (sourceType === "JV" && (doc.source_module === "JV_REVERSAL" || doc.source_module === "PCV_REVERSAL")) {
+  // money through the bank. Phase 4E.1: nor does the reversing JV of an APV
+  // (an APV is never a reconciliation book source).
+  if (sourceType === "JV" && ["JV_REVERSAL", "PCV_REVERSAL", "APV_REVERSAL"].includes(doc.source_module)) {
     throw new HttpError(409, "A journal voucher that reverses another voucher did not move money through the bank and cannot be matched.", "BOOK_DOCUMENT_NOT_ELIGIBLE");
   }
   if (sourceType === "JV" && !doc.source_module) {

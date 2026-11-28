@@ -131,6 +131,18 @@ function reversedCvClause(scope) {
 // A Petty Cash reversal never carries a bank line (refused at reversal).
 const CONFIRMED_JV_MATCH = (jvIdExpr) =>
   `EXISTS (SELECT 1 FROM bank_recon_matches rm WHERE rm.book_source_type = 'JV' AND rm.book_source_id = ${jvIdExpr} AND rm.status = 'CONFIRMED')`;
+// Phase 4E.1: the reversing JV of a document the reconciliation never sees
+// (an APV or a Petty Cash Voucher - not reconciliation book sources: their
+// bank-account lines are in the GL but never in the book side below) is not
+// a bank movement either. Counting it put a phantom deposit / check into the
+// book balance, the outstanding lists and the match candidates of every
+// period from its date on. Excluded ALWAYS - period activity included -
+// except a line that already carries a CONFIRMED match (legacy, before the
+// match guard refused it): that one keeps reconciling exactly as before, so
+// no past reconciliation changes.
+const NEVER_RECONCILED_REVERSALS = "'APV_REVERSAL', 'PCV_REVERSAL'";
+const invisibleReversalJvSql = () =>
+  ` AND NOT (COALESCE(jh.source_module, '') IN (${NEVER_RECONCILED_REVERSALS}) AND NOT ${CONFIRMED_JV_MATCH("jh.id")})`;
 function reversedJvClause(scope) {
   if (!scope.excludeReversed) return { sql: "", params: [] };
   const asOf = scope.excludeReversed === "asOf" && scope.toDate ? scope.toDate : null;
@@ -298,7 +310,7 @@ async function loadBookItems(conn, session, range = {}) {
        FROM jv_lines jl
        JOIN jv_headers jh ON jh.id = jl.jv_id
        WHERE jl.account_id = ? AND jh.status = 'Posted'${dates.sql}
-         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${reversedJv.sql}${co.sql}`,
+         AND (jh.source_module IS NULL OR jh.source_module != 'BANK_RECON')${cleared.sql}${reversedJv.sql}${invisibleReversalJvSql()}${co.sql}`,
       [session.bankCoaAccountId, ...dates.params, ...cleared.params, ...reversedJv.params, ...co.params]
     );
   }
@@ -427,7 +439,7 @@ async function computeSessionSummary(conn, session) {
     const [jvSum] = await conn.execute(
       `SELECT COALESCE(SUM(jl.debit), 0) AS debitTotal, COALESCE(SUM(jl.credit), 0) AS creditTotal
        FROM jv_lines jl JOIN jv_headers jh ON jh.id = jl.jv_id
-       WHERE jl.account_id = ? AND jh.status = 'Posted' AND jh.transaction_date BETWEEN ? AND ?${companyClause("jh.", session.companyId).sql}`,
+       WHERE jl.account_id = ? AND jh.status = 'Posted' AND jh.transaction_date BETWEEN ? AND ?${invisibleReversalJvSql()}${companyClause("jh.", session.companyId).sql}`,
       [session.bankCoaAccountId, start, end, ...companyClause("jh.", session.companyId).params]
     );
     jvNet = Number(jvSum[0].debitTotal) - Number(jvSum[0].creditTotal);
