@@ -1318,21 +1318,49 @@ exports.finalizeSession = async (req, res) => {
     const { id } = req.params;
     const { overrideReason } = req.body;
 
+    // Phase 4D: the session row is locked and its status and summary are read
+    // INSIDE the finalize transaction. A concurrent APV / CV Void or Reverse
+    // holds a shared lock on the session rows of its bank accounts
+    // (reversalGuardService), so either it finishes first and this summary
+    // already reflects it, or it waits and then sees FINALIZED. (Previously the
+    // summary was computed before the transaction - and two simultaneous
+    // finalizations could both pass the status check.)
+    // The bank account never changes, so it is read before the transaction (an
+    // autocommit read - no snapshot is held). Inside it, that bank account's
+    // bank_codes row is locked FIRST - the per-bank mutex session creation
+    // already uses and the Void / Reverse guard takes FOR SHARE - so the two
+    // serialize without deadlocking and every read below sees the latest
+    // commits.
+    const [[owner]] = await conn.execute("SELECT bank_account_id AS bankAccountId FROM bank_recon_sessions WHERE id = ?", [id]);
+    if (!owner) {
+      return res.status(404).json({ message: "Reconciliation session not found" });
+    }
+    await conn.beginTransaction();
+    await conn.execute("SELECT id FROM bank_codes WHERE id = ? FOR UPDATE", [owner.bankAccountId]);
+    const [lockedRows] = await conn.execute("SELECT id FROM bank_recon_sessions WHERE id = ? FOR UPDATE", [id]);
+    if (lockedRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: "Reconciliation session not found" });
+    }
+
     const [sessionRows] = await conn.execute(`${BANK_RECON_SESSION_SELECT} WHERE s.id = ?`, [id]);
 
     if (sessionRows.length === 0) {
+      await conn.rollback();
       return res.status(404).json({ message: "Reconciliation session not found" });
     }
 
     const session = sessionRows[0];
 
     if (session.status === "FINALIZED") {
+      await conn.rollback();
       return res.status(400).json({ message: "Session is already finalized" });
     }
 
     const summary = await computeSessionSummary(conn, session);
 
     if (!summary.canFinalizeCleanly && !String(overrideReason || "").trim()) {
+      await conn.rollback();
       return res.status(400).json({
         message:
           "Cannot finalize: unresolved items remain. Provide an override reason to finalize anyway.",
@@ -1343,8 +1371,6 @@ exports.finalizeSession = async (req, res) => {
     }
 
     const userId = req.user?.id || null;
-
-    await conn.beginTransaction();
 
     await conn.execute(
       "UPDATE bank_recon_sessions SET status = 'FINALIZED', finalized_by = ?, finalized_at = NOW() WHERE id = ?",

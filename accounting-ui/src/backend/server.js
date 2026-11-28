@@ -74,6 +74,7 @@ const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = req
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
 const { findPostedReversalJv, buildReversalLine, buildReversalTaxEntry, reversalVoucherNo } = require("./services/reversalService");
+const ReversalGuard = require("./services/reversalGuardService"); // Phase 4D
 // Multi-Branch Foundation: same-branch payment application + branch-preserving reversal.
 const { assertSameBranchApplication } = require("./services/branchApplicationGuard");
 const ReversalBranchService = require("./services/reversalBranchService");
@@ -3880,10 +3881,8 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
     const reason = assertReason(req.body?.reason);
 
     await conn.beginTransaction();
-    const [rows] = await conn.execute(
-      "SELECT company_id, status, voucher_no, transaction_date FROM apv_headers WHERE id = ? FOR UPDATE",
-      [id]
-    );
+    // Phase 4D: claim the document without queueing (concurrent Void / Reverse -> 409 TRANSACTION_BUSY)
+    const rows = await ReversalGuard.lockDocumentForChange(conn, "SELECT company_id, status, voucher_no, transaction_date FROM apv_headers WHERE id = ?", [id], "APV");
     if (!rows.length || rows[0].company_id !== companyId) {
       await conn.rollback();
       return res.status(404).json({ message: "APV not found" });
@@ -3903,6 +3902,8 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
       return res.status(409).json({ message: "Only a Posted APV can be voided. Cancel the Draft instead.", code: "TRANSACTION_NOT_POSTED" });
     }
     await PostingControl.assertCanReverse(conn, { module: "APV", id, user: req.user }); // Maker-Checker R1
+    // Phase 4D: a reversed APV stays Posted - voiding it too would remove its effect twice.
+    await ReversalGuard.assertNotReversed(conn, { module: "APV", companyId, id });
 
     // APV settlement protection - do NOT cascade-void the CV.
     const [[appRow]] = await conn.execute(
@@ -3923,6 +3924,8 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
 
     const dateISO = AccountingPeriodService.toDateOnly(rows[0].transaction_date);
     await assertVoidPeriodOrReversalRequired(conn, { companyId, transactionDate: dateISO, user: req.user });
+    // Phase 4D: never change a finalized bank reconciliation (an APV line on a bank GL account)
+    await ReversalGuard.assertBankReconciliationAllows(conn, { module: "APV", companyId, id: Number(id), operation: "VOID", effectiveDate: dateISO });
 
     await conn.execute("UPDATE apv_headers SET status = ? WHERE id = ? AND company_id = ?", [VOID, id, companyId]);
     await logAudit(conn, {
@@ -4063,10 +4066,8 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
     const reason = assertReason(req.body?.reason);
 
     await conn.beginTransaction();
-    const [rows] = await conn.execute(
-      "SELECT id, company_id, status, voucher_no, transaction_date, supplier_name AS party_name, currency_id, total_debit, total_credit FROM apv_headers WHERE id = ? FOR UPDATE",
-      [id]
-    );
+    // Phase 4D: claim the document without queueing (concurrent Void / Reverse -> 409 TRANSACTION_BUSY)
+    const rows = await ReversalGuard.lockDocumentForChange(conn, "SELECT id, company_id, status, voucher_no, transaction_date, supplier_name AS party_name, currency_id, total_debit, total_credit FROM apv_headers WHERE id = ?", [id], "APV");
     if (!rows.length || rows[0].company_id !== companyId) {
       await conn.rollback();
       return res.status(404).json({ message: "APV not found" });
@@ -4108,6 +4109,8 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
 
     const reversalDate = AccountingPeriodService.toDateOnly(new Date());
     await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate: reversalDate, operation: "REVERSE", user: req.user }, conn);
+    // Phase 4D: the reversing JV must not land inside a finalized bank reconciliation
+    await ReversalGuard.assertBankReconciliationAllows(conn, { module: "APV", companyId, id: Number(id), operation: "REVERSE", effectiveDate: reversalDate });
 
     const result = await performReversal(conn, { module: "APV", companyId, original, reason, user: req.user, reversalDate });
 
@@ -6754,10 +6757,8 @@ app.post("/api/cv/:id/void", authenticateToken, authorizePermission("TRANSACTION
     const reason = assertReason(req.body?.reason);
 
     await conn.beginTransaction();
-    const [rows] = await conn.execute(
-      "SELECT company_id, status, voucher_no, transaction_date FROM cv_headers WHERE id = ? FOR UPDATE",
-      [id]
-    );
+    // Phase 4D: claim the document without queueing (concurrent Void / Reverse -> 409 TRANSACTION_BUSY)
+    const rows = await ReversalGuard.lockDocumentForChange(conn, "SELECT company_id, status, voucher_no, transaction_date FROM cv_headers WHERE id = ?", [id], "CV");
     if (!rows.length || rows[0].company_id !== companyId) {
       await conn.rollback();
       return res.status(404).json({ message: "CV not found" });
@@ -6777,9 +6778,13 @@ app.post("/api/cv/:id/void", authenticateToken, authorizePermission("TRANSACTION
       return res.status(409).json({ message: "Only a Posted CV can be voided. Cancel the Draft instead.", code: "TRANSACTION_NOT_POSTED" });
     }
     await PostingControl.assertCanReverse(conn, { module: "CV", id, user: req.user }); // Maker-Checker R1
+    // Phase 4D: a reversed CV stays Posted - voiding it too would remove its effect twice.
+    await ReversalGuard.assertNotReversed(conn, { module: "CV", companyId, id });
 
     const dateISO = AccountingPeriodService.toDateOnly(rows[0].transaction_date);
     await assertVoidPeriodOrReversalRequired(conn, { companyId, transactionDate: dateISO, user: req.user });
+    // Phase 4D: never change a deposit slip or a bank reconciliation that records this CV
+    await ReversalGuard.assertBankReconciliationAllows(conn, { module: "CV", companyId, id: Number(id), operation: "VOID", effectiveDate: dateISO });
 
     const unwind = await unwindCvApplications(conn, Number(id));
     await conn.execute("UPDATE cv_headers SET status = ? WHERE id = ? AND company_id = ?", [VOID, id, companyId]);
@@ -6812,10 +6817,8 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
     const reason = assertReason(req.body?.reason);
 
     await conn.beginTransaction();
-    const [rows] = await conn.execute(
-      "SELECT id, company_id, status, voucher_no, transaction_date, payee_name AS party_name, currency_id, total_debit, total_credit FROM cv_headers WHERE id = ? FOR UPDATE",
-      [id]
-    );
+    // Phase 4D: claim the document without queueing (concurrent Void / Reverse -> 409 TRANSACTION_BUSY)
+    const rows = await ReversalGuard.lockDocumentForChange(conn, "SELECT id, company_id, status, voucher_no, transaction_date, payee_name AS party_name, currency_id, total_debit, total_credit FROM cv_headers WHERE id = ?", [id], "CV");
     if (!rows.length || rows[0].company_id !== companyId) {
       await conn.rollback();
       return res.status(404).json({ message: "CV not found" });
@@ -6842,6 +6845,8 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
 
     const reversalDate = AccountingPeriodService.toDateOnly(new Date());
     await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate: reversalDate, operation: "REVERSE", user: req.user }, conn);
+    // Phase 4D: never change a deposit slip or a bank reconciliation that records this CV
+    await ReversalGuard.assertBankReconciliationAllows(conn, { module: "CV", companyId, id: Number(id), operation: "REVERSE", effectiveDate: reversalDate });
 
     const unwind = await unwindCvApplications(conn, Number(id));
 
