@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import useModalA11y from "./useModalA11y";
 
 // Transaction-entry UI standardization: this is header/payment metadata
 // (payment_method/bank_account_id/check_no/check_date/payment_reference/
@@ -49,6 +50,9 @@ export default function CashCheckDetailsModal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+  // R3 Phase 4: keep Tab inside the dialog and return focus to the opener on
+  // close. Escape and the initial focus stay with the effect above.
+  const dialogRef = useModalA11y(open, onClose, { escape: false, initialFocus: false });
 
   if (!open) return null;
 
@@ -59,7 +63,7 @@ export default function CashCheckDetailsModal({
 
   return (
     <div className="apv-modal-overlay">
-      <div className="apv-modal confirm-dialog tax-entry-modal" role="dialog" aria-modal="true" aria-labelledby="payment-details-title">
+      <div className="apv-modal confirm-dialog tax-entry-modal" role="dialog" aria-modal="true" aria-labelledby="payment-details-title" ref={dialogRef}>
         <div className="apv-modal-header">
           <div>
             <h2 id="payment-details-title">Payment Details</h2>

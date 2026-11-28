@@ -93,7 +93,8 @@
 
 .posting-empty {
   text-align: center;
-  color: var(--text-muted);
+  /* --text-muted was 2.6:1 */
+  color: var(--text-secondary);
   padding: 24px !important;
 }
 

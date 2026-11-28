@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import useModalA11y from "./useModalA11y";
 import {
   APV_NO_MAX,
   CONVERT_DIALOG,
@@ -17,6 +18,8 @@ import {
 // Server errors (409 already converted / duplicate APV number / closed
 // period, 403, 404) stay inside the dialog.
 export default function RfpConvertDialog({ rfp, accounts, accountsStatus, accountsError, busy, error, onConfirm, onClose }) {
+  // R3 Phase 4: Tab stays inside the dialog; focus returns to the opener.
+  const dialogRef = useModalA11y(true, onClose, { escape: false, initialFocus: false });
   const [form, setForm] = useState(() => initialConvertForm({ rfp, accounts }));
   const [attempted, setAttempted] = useState(false);
   const firstRef = useRef(null);
@@ -53,7 +56,7 @@ export default function RfpConvertDialog({ rfp, accounts, accountsStatus, accoun
 
   return (
     <div className="rfp-overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <form className="rfp-dialog rfp-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="rfp-convert-title" onSubmit={submit} noValidate>
+      <form className="rfp-dialog rfp-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="rfp-convert-title" onSubmit={submit} noValidate ref={dialogRef}>
         <div className="rfp-dialog-header">
           <h2 id="rfp-convert-title">{CONVERT_DIALOG.title}</h2>
           <span className="rfp-dialog-ref">{rfp.rfpNo}</span>

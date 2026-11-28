@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useId } from "react";
 import ViewField from "./ViewField";
+import useModalA11y from "./useModalA11y";
 import { formatMoney } from "./transactionFormUtils";
 
 // Phase 7C spec section 26: a small read-only "View Tax Details" popup for
@@ -7,6 +8,9 @@ import { formatMoney } from "./transactionFormUtils";
 // mode (section 24/25), never Edit/Remove. Keeps the main voucher/grid
 // free of a giant tax block.
 export default function TaxDetailsViewModal({ open, onClose, entry }) {
+  // R3 Phase 4: modal dialog semantics, Escape, focus kept inside and returned
+  const titleId = useId();
+  const dialogRef = useModalA11y(Boolean(open && entry), onClose);
   if (!open || !entry) return null;
 
   const isVat = entry.entryType === "INPUT_VAT" || entry.entryType === "OUTPUT_VAT";
@@ -16,9 +20,9 @@ export default function TaxDetailsViewModal({ open, onClose, entry }) {
 
   return (
     <div className="apv-modal-overlay">
-      <div className="apv-modal confirm-dialog tax-entry-modal">
+      <div className="apv-modal confirm-dialog tax-entry-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialogRef} tabIndex={-1}>
         <div className="apv-modal-header">
-          <div><h2>{title}</h2></div>
+          <div><h2 id={titleId}>{title}</h2></div>
           <button type="button" className="apv-modal-close" onClick={onClose} aria-label="Close">×</button>
         </div>
 

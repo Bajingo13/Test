@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import useModalA11y from "./useModalA11y";
 import { LIMITS, normalizeNote } from "../../utils/rfpPage.mjs";
 
 // In-app confirmation dialog for RFP workflow actions and delete (never
@@ -7,6 +8,8 @@ import { LIMITS, normalizeNote } from "../../utils/rfpPage.mjs";
 // Server errors (e.g. a 409 because the RFP changed) are shown inside the
 // dialog so the user can read them before closing.
 export default function RfpActionDialog({ config, rfpNo, busy, error, onConfirm, onClose }) {
+  // R3 Phase 4: Tab stays inside the dialog; focus returns to the opener.
+  const dialogRef = useModalA11y(true, onClose, { escape: false, initialFocus: false });
   const [note, setNote] = useState("");
   const textRef = useRef(null);
   const confirmRef = useRef(null);
@@ -35,7 +38,7 @@ export default function RfpActionDialog({ config, rfpNo, busy, error, onConfirm,
 
   return (
     <div className="rfp-overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <form className="rfp-dialog" role="dialog" aria-modal="true" aria-labelledby="rfp-dialog-title" onSubmit={submit}>
+      <form className="rfp-dialog" role="dialog" aria-modal="true" aria-labelledby="rfp-dialog-title" onSubmit={submit} ref={dialogRef}>
         <div className="rfp-dialog-header">
           <h2 id="rfp-dialog-title">{config.title}</h2>
           {rfpNo ? <span className="rfp-dialog-ref">{rfpNo}</span> : null}

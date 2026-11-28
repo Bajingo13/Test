@@ -171,7 +171,8 @@
 
 .rfp-counter {
   align-self: flex-end;
-  color: var(--text-muted);
+  /* --text-muted was 2.6:1 */
+  color: var(--text-secondary);
   font-size: 11px;
 }
 

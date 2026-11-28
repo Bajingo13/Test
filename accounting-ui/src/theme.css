@@ -46,6 +46,8 @@
   --danger-hover: #b91c1c;
   /* Danger as TEXT on a surface (text-style "Remove" buttons / links) */
   --danger-on-surface: #dc2626;
+  /* Danger status text on a tinted / muted panel (e.g. "Not Balanced") */
+  --danger-text-strong: #991b1b;
 
   /* Dark utility button (used across report/form toolbars for "Export/Print" etc.) */
   --dark-btn-bg: #0f172a;
@@ -116,6 +118,8 @@
   --danger-hover: #f87171;
   /* #ef4444 as text on --bg-surface was 4.1:1 */
   --danger-on-surface: #f87171;
+  /* #f87171 on --danger-bg over the muted summary panel was 4.4:1 */
+  --danger-text-strong: #fca5a5;
 
   /* Lighter than --bg-page/--bg-surface on purpose - this token backs
      primary action buttons (Generate/Save/Export), so it must stay

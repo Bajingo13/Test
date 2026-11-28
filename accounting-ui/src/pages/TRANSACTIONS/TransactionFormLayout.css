@@ -3,6 +3,9 @@
   background: var(--bg-page);
   padding: 24px;
   font-family: Arial, sans-serif;
+  /* same rule as .fs-page / the report pages: the form never widens the
+     shell's <main> on phones (was +6px at 360-414px) */
+  contain: inline-size;
 }
 
 .transaction-wrapper {
@@ -337,7 +340,8 @@
 
 .transaction-balance-badge.not-balanced {
   background: var(--danger-bg);
-  color: var(--danger-text);
+  /* on the summary panel --danger-text was 4.4:1 in dark mode */
+  color: var(--danger-text-strong, var(--danger-text));
 }
 
 .transaction-error-box {
@@ -518,7 +522,8 @@
 .transaction-view-button {
   border: none;
   background: var(--info-bg);
-  color: var(--accent-blue);
+  /* the info pair: --accent-blue on --info-bg was 4.2:1 (light) / 3.4:1 (dark) */
+  color: var(--info-text);
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
@@ -1280,6 +1285,9 @@
 
 .transaction-summary-panel {
   width: 100%;
+  /* width:100% + 20px padding + border overran its column by 42px (past the
+     other cards on desktop, a page scroll on phones) */
+  box-sizing: border-box;
 }
 
 /* minmax(0, 1fr): a plain 1fr track keeps an automatic minimum, so the
@@ -1316,4 +1324,13 @@
   .transaction-summary-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* R3 Phase 4: a failed list load is an error, never an empty list */
+.transaction-empty.transaction-list-error {
+  color: var(--danger-text);
+}
+
+.transaction-list-error .transaction-secondary-button {
+  margin-left: 8px;
 }

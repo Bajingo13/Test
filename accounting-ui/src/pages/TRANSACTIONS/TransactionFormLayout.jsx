@@ -136,6 +136,10 @@ export default function TransactionFormLayout({
   // editable form. Only meaningful while mode === "form".
   const [formMode, setFormMode] = useState("view");
   const [transactions, setTransactions] = useState([]);
+  // R3 Phase 4: the list's own load state - "loading" on the first load,
+  // "error" with a message when it fails (was silently shown as an empty
+  // list: "No transactions yet"), "ready" once the rows are in.
+  const [listState, setListState] = useState({ status: "loading", message: "" });
   const [selectedTransaction, setSelectedTransaction] = useState(null);
   const [showPrintOptionsModal, setShowPrintOptionsModal] = useState(false);
   const [showOrEmailModal, setShowOrEmailModal] = useState(false);
@@ -614,6 +618,7 @@ export default function TransactionFormLayout({
 
   async function loadTransactions() {
     if (moduleConfigError) return;
+    setListState((prev) => (prev.status === "ready" ? prev : { status: "loading", message: "" }));
     try {
       const endpoint = moduleConfig.endpoint;
       const res = await fetch(`${API_BASE}/api/${endpoint}`, {
@@ -621,10 +626,15 @@ export default function TransactionFormLayout({
         headers: authHeaders(),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
-      if (!res.ok) {
-        handleAuthError(res.status);
+      if (!res.ok || !Array.isArray(data)) {
+        if (!handleAuthError(res.status)) {
+          setListState({
+            status: "error",
+            message: (data && data.message) || `Unable to load ${moduleConfig.title || code} transactions (HTTP ${res.status}).`,
+          });
+        }
         return;
       }
 
@@ -846,8 +856,10 @@ if (code === "OR") {
           }))
         );
       }
+      setListState({ status: "ready", message: "" });
     } catch (err) {
       console.error("LOAD TRANSACTIONS ERROR:", err);
+      setListState({ status: "error", message: "Unable to connect to the server. Check your connection and try again." });
     }
   }
 
@@ -2811,7 +2823,22 @@ if (code === "OR") {
                   </thead>
 
                   <tbody>
-                    {transactions.length === 0 ? (
+                    {listState.status === "loading" && transactions.length === 0 ? (
+                      <tr>
+                        <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty" role="status">
+                          Loading transactions...
+                        </td>
+                      </tr>
+                    ) : listState.status === "error" ? (
+                      <tr>
+                        <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty transaction-list-error" role="alert">
+                          {listState.message}{" "}
+                          <button type="button" className="transaction-secondary-button" onClick={() => loadTransactions()}>
+                            Retry
+                          </button>
+                        </td>
+                      </tr>
+                    ) : transactions.length === 0 ? (
                       <tr>
                         <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty">
                           No transactions yet. Click Add {code} to create one.

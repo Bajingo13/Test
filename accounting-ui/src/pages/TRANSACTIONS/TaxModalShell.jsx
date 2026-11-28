@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useId } from "react";
+import useModalA11y from "./useModalA11y";
 import "./TransactionFormLayout.css";
 
 // Phase 7L: one lightweight shell for every tax-entry modal so the modern
@@ -14,6 +15,10 @@ import "./TransactionFormLayout.css";
 // .apv-modal-close / .tax-entry-modal-body / .apv-modal-footer) so no CSS
 // changes are needed and any modal still rendering its own markup stays
 // pixel-identical - this is a de-duplication, not a restyle.
+//
+// R3 Phase 4: announced as a modal dialog (role / aria-modal / labelled by
+// its title); Escape closes it like the x button; focus moves into it, stays
+// there while it is open and returns to the opener on close.
 export default function TaxModalShell({
   open,
   onClose,
@@ -23,13 +28,15 @@ export default function TaxModalShell({
   footer,
   contentClassName = "",
 }) {
+  const titleId = useId();
+  const dialogRef = useModalA11y(open, onClose);
   if (!open) return null;
   return (
     <div className="apv-modal-overlay">
-      <div className="apv-modal confirm-dialog tax-entry-modal">
+      <div className="apv-modal confirm-dialog tax-entry-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialogRef} tabIndex={-1}>
         <div className="apv-modal-header">
           <div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {subtitle ? <p>{subtitle}</p> : null}
           </div>
           <button type="button" className="apv-modal-close" onClick={onClose} aria-label="Close">
