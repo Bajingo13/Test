@@ -18,7 +18,8 @@
 
   /* Text */
   --text-primary: #0f172a;
-  --text-secondary: #64748b;
+  /* #64748b was 4.4:1 on --bg-page (below WCAG AA 4.5:1 for body text) */
+  --text-secondary: #5f6f86;
   --text-muted: #94a3b8;
 
   /* Borders */
@@ -43,6 +44,8 @@
   /* Danger action (buttons/links, distinct from the danger status pair) */
   --danger: #dc2626;
   --danger-hover: #b91c1c;
+  /* Danger as TEXT on a surface (text-style "Remove" buttons / links) */
+  --danger-on-surface: #dc2626;
 
   /* Dark utility button (used across report/form toolbars for "Export/Print" etc.) */
   --dark-btn-bg: #0f172a;
@@ -56,7 +59,10 @@
   --accent-indigo-border: #c7d2fe;
   --accent-blue: #2563eb;
   --accent-blue-hover: #1d4ed8;
-  --accent-teal: #0b7fab;
+  /* Blue as a FILL behind white text (primary buttons, badges) */
+  --accent-blue-fill: #2563eb;
+  /* #0b7fab was 4.2:1 on --bg-page as text */
+  --accent-teal: #0a6f96;
   --accent-teal-light: #13b5c8;
   --accent-teal-bg: #eaf8fb;
   --accent-text: #ffffff;
@@ -108,6 +114,8 @@
 
   --danger: #ef4444;
   --danger-hover: #f87171;
+  /* #ef4444 as text on --bg-surface was 4.1:1 */
+  --danger-on-surface: #f87171;
 
   /* Lighter than --bg-page/--bg-surface on purpose - this token backs
      primary action buttons (Generate/Save/Export), so it must stay
@@ -122,6 +130,8 @@
   --accent-indigo-border: rgba(99, 102, 241, 0.4);
   --accent-blue: #3b82f6;
   --accent-blue-hover: #60a5fa;
+  /* white on #3b82f6 was 3.7:1; #2563eb is 5.2:1 */
+  --accent-blue-fill: #2563eb;
   --accent-teal: #13b5c8;
   --accent-teal-light: #5fd8e6;
   --accent-teal-bg: rgba(19, 181, 200, 0.16);
@@ -142,4 +152,33 @@
   --sidebar-danger-text: #fca5a5;
   --sidebar-danger-hover-bg: #3b1c1c;
   --sidebar-danger-hover-text: #fecaca;
+
+  /* Native controls (date pickers, select pop-ups, scrollbars, any form
+     control a page leaves unstyled) render in their dark variant. */
+  color-scheme: dark;
+}
+
+/* Form-control BASELINE. :where() has zero specificity, so every page's own
+   input / select / textarea rule still wins; this only fills what a page left
+   unset - which otherwise falls back to the browser's white box with black
+   text in dark mode (File Setup / beginning-balance forms) or a monospace
+   textarea font. */
+:where(textarea) {
+  font-family: inherit;
+}
+
+:where([data-theme="dark"]) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"], [type="submit"], [type="button"], [type="reset"]), select, textarea) {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-color-strong);
+}
+
+:where([data-theme="dark"]) :where(input, textarea)::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+:where([data-theme="dark"]) :where(input, select, textarea):disabled {
+  background-color: var(--bg-disabled);
+  color: var(--text-secondary);
 }

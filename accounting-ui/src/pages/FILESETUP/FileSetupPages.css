@@ -48,6 +48,12 @@
   font-size: 14px;
 }
 
+/* a textarea's intrinsic width (cols + padding) overran its field on phones */
+.fs-field textarea {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .fs-toolbar input {
   width: 320px;
 }
@@ -63,7 +69,7 @@
 }
 
 .fs-btn.primary {
-  background: var(--accent-blue);
+  background: var(--accent-blue-fill, var(--accent-blue));
   color: white;
 }
 

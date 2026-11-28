@@ -42,6 +42,13 @@ describe("Pending Invitations: the table scrolls inside its wrapper, never the p
   });
   test("the shared App layout is not changed by this fix (no global min-width rule needed)", () => {
     const app = fs.readFileSync(path.join(__dirname, "../../App.jsx"), "utf8");
-    expect(app).toMatch(/<main\s+style=\{\{[\s\S]*?flex: 1,/);
+    // <main> is still the flex: 1 sibling of the sidebar (Phase 3 moved only
+    // its rail offset / padding into Sidebar.css classes for phones) ...
+    const main = app.match(/<main\b[\s\S]*?>/)[0];
+    expect(main).toMatch(/style=\{\{[\s\S]*?flex: 1,/);
+    // ... and no global min-width rule was added to it, in App.jsx or the shell CSS
+    expect(main).not.toMatch(/min-?width/i);
+    const shell = fs.readFileSync(path.join(__dirname, "../../components/sidebar/Sidebar.css"), "utf8");
+    expect(shell).not.toMatch(/\.app-main[^{]*\{[^}]*min-width/);
   });
 });

@@ -399,7 +399,7 @@
 }
 
 button.danger {
-  color: var(--danger);
+  color: var(--danger-on-surface, var(--danger));
 }
 
 .brc-match-badge {

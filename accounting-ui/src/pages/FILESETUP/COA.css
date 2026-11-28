@@ -211,11 +211,15 @@ textarea {
   background: var(--bg-surface-muted);
   color: var(--text-secondary);
   font-weight: 700;
+  /* phones: headers wrapped letter by letter ("Gro up Cod e"); keep words
+     whole - the table scrolls inside .table-wrap instead */
+  white-space: nowrap;
 }
 
 .empty-cell {
   text-align: center;
-  color: var(--text-muted);
+  /* --text-muted is 2.6:1 on white */
+  color: var(--text-secondary);
 }
 
 .coa-actions {

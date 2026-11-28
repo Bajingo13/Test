@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import NavTree from "./NavTree";
 import { REPORTS_MENU } from "./reportsMenuConfig";
 import { FILE_SETUP_MENU } from "./fileSetupMenuConfig";
@@ -9,6 +9,9 @@ import usePermissions from "../../hooks/usePermissions";
 import ThemeToggle from "../ThemeToggle";
 import ActiveBranchSelector from "../ActiveBranchSelector";
 import "./Sidebar.css";
+
+const PHONE_QUERY = "(max-width: 640px)";
+const isPhone = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
 
 export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
   const location = useLocation();
@@ -42,6 +45,20 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
     });
   };
 
+  // Phones (<= 640px, see Sidebar.css): the open menu overlays the page, so
+  // it closes after navigating to a page and on Escape. Desktop is unchanged.
+  useEffect(() => {
+    if (isPhone()) setSidebarOpen(false);
+  }, [location.pathname, setSidebarOpen]);
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape" && isPhone()) setSidebarOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidebarOpen, setSidebarOpen]);
+
   const toggleFileSetup = () => {
     setOpenFileSetup((prev) => !prev);
     setOpenTransactions(false);
@@ -71,8 +88,27 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
   };
 
   return (
+    <>
+    {/* Phones only (shown by Sidebar.css): tap outside the overlay menu to close it. */}
+    {sidebarOpen && (
+      <button type="button" className="sidebar-backdrop" aria-label="Close navigation menu" tabIndex={-1} onClick={toggleSidebar} />
+    )}
     <aside className={`sidebar ${sidebarOpen ? "expanded" : "collapsed"}`}>
-      <div className="sidebar-logo-box" onClick={toggleSidebar}>
+      {/* The logo is the menu toggle - reachable and operable by keyboard. */}
+      <div
+        className="sidebar-logo-box"
+        role="button"
+        tabIndex={0}
+        aria-label={sidebarOpen ? "Close navigation menu" : "Open navigation menu"}
+        aria-expanded={sidebarOpen}
+        onClick={toggleSidebar}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleSidebar();
+          }
+        }}
+      >
         <img
           src="/all_image/astrea-logo.png"
           alt="AstreaBlue"
@@ -159,5 +195,6 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
         </nav>
       )}
     </aside>
+    </>
   );
 }

@@ -55,7 +55,7 @@
 }
 
 .cs-badge-base {
-  background: var(--accent-blue);
+  background: var(--accent-blue-fill, var(--accent-blue));
   color: white;
 }
 

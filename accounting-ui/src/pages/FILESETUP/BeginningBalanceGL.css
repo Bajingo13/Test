@@ -3,6 +3,8 @@
   background: var(--bg-page);
   padding: 24px;
   font-family: Arial, sans-serif;
+  /* same rule as .fs-page / .arap-page: never widen the shell's <main> */
+  contain: inline-size;
 }
 
 .glbb-card {
@@ -58,7 +60,7 @@ button.primary {
 }
 
 button.danger {
-  color: var(--danger);
+  color: var(--danger-on-surface, var(--danger));
 }
 
 .glbb-info-grid,

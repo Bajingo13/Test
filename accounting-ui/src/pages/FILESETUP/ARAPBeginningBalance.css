@@ -197,7 +197,7 @@
 }
 
 button.danger {
-  color: var(--danger);
+  color: var(--danger-on-surface, var(--danger));
   margin-left: 6px;
 }
 

@@ -351,3 +351,89 @@
 .rt-children-inner {
   overflow: hidden;
 }
+/* ---------------------------------------------------------------------
+   App shell offset (the <main> next to the sidebar, see App.jsx).
+   Desktop / tablet: exactly the previous inline values.
+   --------------------------------------------------------------------- */
+.app-main--sidebar-collapsed {
+  margin-left: 110px;
+  padding: 24px;
+}
+
+.app-main--sidebar-open {
+  margin-left: 270px;
+  padding: 24px;
+}
+
+/* The backdrop exists only while the menu is open; it is shown on phones. */
+.sidebar-backdrop {
+  display: none;
+}
+
+/* Phones: a 110px rail left ~280px for the page at 390px, and the open
+   270px menu pushed the page into ~120px. Here the rail is 60px and the
+   open menu OVERLAYS the page (tap outside / Escape / navigating closes it). */
+@media (max-width: 640px) {
+  .app-main--sidebar-collapsed,
+  .app-main--sidebar-open {
+    margin-left: 60px;
+    padding: 12px;
+  }
+
+  .sidebar.collapsed {
+    width: 60px;
+    padding: 16px 6px;
+  }
+
+  .sidebar.collapsed .sidebar-logo-image {
+    width: 46px;
+  }
+
+  .sidebar.collapsed .theme-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sidebar.collapsed .abs-collapsed {
+    max-width: 52px;
+    padding: 3px 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidebar.expanded {
+    width: min(270px, 86vw);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 999; /* just under .sidebar (1000) */
+    border: none;
+    padding: 0;
+    background: rgba(2, 6, 23, 0.5);
+    cursor: pointer;
+  }
+}
+
+/* keyboard focus on the logo (menu toggle) */
+.sidebar-logo-box:focus-visible {
+  outline: 3px solid var(--sidebar-focus-ring);
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+
+/* The collapsed rail has no background (it sits on the page), so its theme
+   toggle uses PAGE colours - the sidebar's white icon was nearly invisible on
+   the light page. The open (navy) sidebar keeps the sidebar colours. */
+.sidebar.collapsed .theme-toggle {
+  color: var(--text-primary);
+  border-color: var(--border-color-strong);
+}
+
+.sidebar.collapsed .theme-toggle:hover {
+  background: var(--bg-hover);
+}

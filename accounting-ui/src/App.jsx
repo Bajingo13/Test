@@ -153,9 +153,11 @@ function AppLayout() {
       {!isLoginPage && !isPrintPage && !isVerifyPage && <SessionKeepAlive />}
 
       <main
+        // App pages: the rail offset and padding come from Sidebar.css
+        // (.app-main--sidebar-*), so phones can use a narrow rail / overlay menu.
+        className={isLoginPage || isPrintPage || isVerifyPage ? undefined : `app-main ${sidebarOpen ? "app-main--sidebar-open" : "app-main--sidebar-collapsed"}`}
         style={{
-          marginLeft: isLoginPage || isPrintPage || isVerifyPage ? "0" : sidebarOpen ? "270px" : "110px",
-          padding: isLoginPage || isPrintPage || isVerifyPage ? "0" : "24px",
+          ...(isLoginPage || isPrintPage || isVerifyPage ? { marginLeft: "0", padding: "0" } : {}),
           flex: 1,
           background: isLoginPage || isPrintPage || isVerifyPage ? "transparent" : "var(--bg-page)",
           boxSizing: "border-box",

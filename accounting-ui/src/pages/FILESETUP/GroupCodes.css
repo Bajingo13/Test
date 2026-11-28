@@ -2,6 +2,8 @@
   min-height: 100vh;
   background: var(--bg-page);
   padding: 26px;
+  /* same rule as .fs-page / .arap-page: never widen the shell's <main> */
+  contain: inline-size;
 }
 
 .group-main {
@@ -146,7 +148,8 @@
   margin: 6px 0 0;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--text-muted, var(--text-secondary));
+  /* --text-muted was 2.6:1 (light) / 4.2:1 (dark) for this help text */
+  color: var(--text-secondary);
 }
 
 /* Phase M.1: Report Section dropdown + "+" quick-add button, same
