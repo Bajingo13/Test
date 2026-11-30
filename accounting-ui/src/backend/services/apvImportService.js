@@ -17,12 +17,22 @@
 // NOT importable in Phase 5B.1 (refused with a clear message, never guessed):
 // VAT and withholding tax. A tax-bearing APV needs its structured tax entries
 // (Input VAT schedule, EWT / ATC / BIR 2307) built by the APV form's tax
-// popups; a line on an Input / Output VAT account, or a filled ATC / EWT / VAT
-// / TIN column, is refused - see the Phase 5B.1 report.
+// popups; a filled ATC / EWT / VAT / TIN column is refused, and so is a line on
+// a tax-control account.
+// Phase 5B.1A: tax-control accounts are identified ONLY by their Chart of
+// Accounts validation (coa_validations) - the same four flags the transaction
+// grid keeps off ordinary journal lines (pages/TRANSACTIONS/taxAccountRules.mjs
+// PROTECTED_TAX_VALIDATIONS) and the RFP -> APV conversion refuses
+// (rfpService TAX_CONTROL_VALIDATIONS): INPUT VAT / OUTPUT VAT (VAT) and
+// EXPANDED TAX / FINAL TAX (withholding). Never by account title or code. The
+// flags are re-read at commit, so a flag added after the preview still blocks.
 const Engine = require("./transactionImportEngine");
 const { createApvRecord } = require("./apvCreateService");
 
 const TAX_MESSAGE = "VAT and withholding tax (EWT) cannot be imported yet - enter tax-bearing APVs in the APV form, where the tax is recorded for the VAT and BIR reports. Remove this value.";
+const VAT_CONTROL_VALIDATIONS = ["INPUT VAT", "OUTPUT VAT"];
+const WITHHOLDING_CONTROL_VALIDATIONS = ["EXPANDED TAX", "FINAL TAX"];
+const TAX_CONTROL_VALIDATIONS = [...VAT_CONTROL_VALIDATIONS, ...WITHHOLDING_CONTROL_VALIDATIONS];
 
 const COLUMNS = [
   { key: "voucherNo", header: "Voucher No", required: true, aliases: ["voucher no", "voucher number", "apv no", "apv number"], width: 18,
@@ -59,12 +69,18 @@ async function loadExtraContext(db, { companyId }) {
     suppliersByCode.get(k).push(s);
   }
   const [flags] = await db.query(
-    "SELECT coa_id AS id, UPPER(TRIM(validation_name)) AS flag FROM coa_validations WHERE UPPER(TRIM(validation_name)) IN ('AP CODE', 'INPUT VAT', 'OUTPUT VAT')"
+    "SELECT coa_id AS id, UPPER(TRIM(validation_name)) AS flag FROM coa_validations WHERE UPPER(TRIM(validation_name)) IN (?)",
+    [["AP CODE", ...TAX_CONTROL_VALIDATIONS]]
   );
+  const taxControl = new Map(); // account id -> "VAT" | "EWT"
+  for (const f of flags) {
+    if (VAT_CONTROL_VALIDATIONS.includes(f.flag)) taxControl.set(Number(f.id), "VAT");
+    else if (WITHHOLDING_CONTROL_VALIDATIONS.includes(f.flag) && !taxControl.has(Number(f.id))) taxControl.set(Number(f.id), "EWT");
+  }
   return {
     suppliersByCode,
     apControlIds: new Set(flags.filter((f) => f.flag === "AP CODE").map((f) => Number(f.id))),
-    vatAccountIds: new Set(flags.filter((f) => f.flag !== "AP CODE").map((f) => Number(f.id))),
+    taxControl,
   };
 }
 
@@ -89,11 +105,20 @@ function validateDocument(doc, ctx, derr, { lineErrors }) {
     }
   }
 
-  // tax-bearing lines are not importable yet
-  for (const l of doc.lines) {
-    if (l.accountId && ctx.vatAccountIds.has(Number(l.accountId))) {
-      doc.errors.push({ row: l.row, column: "Account Code", message: `Account ${l.accountCode} is a VAT account. ${TAX_MESSAGE}` });
-    }
+  // tax-bearing lines are not importable yet (row-level + one voucher-level message)
+  const taxLines = doc.lines.filter((l) => l.accountId && ctx.taxControl.has(Number(l.accountId)));
+  for (const l of taxLines) {
+    const kind = ctx.taxControl.get(Number(l.accountId));
+    doc.errors.push({
+      row: l.row, column: "Account Code",
+      message: kind === "VAT"
+        ? `Account ${l.accountCode} is a VAT account (Input / Output VAT). ${TAX_MESSAGE}`
+        : `Account ${l.accountCode} is a withholding tax account (Expanded / Final Tax). ${TAX_MESSAGE}`,
+    });
+  }
+  if (taxLines.length) {
+    const kinds = [...new Set(taxLines.map((l) => ctx.taxControl.get(Number(l.accountId))))].join(" and ");
+    derr("Voucher No", `APV ${doc.voucherNo || "(no number)"} has ${kinds} line(s), so it cannot be imported - create it in the APV form, whose tax entry records the VAT / withholding for the reports.`);
   }
 
   // the payable: a net credit to an Accounts Payable (AP CODE) account

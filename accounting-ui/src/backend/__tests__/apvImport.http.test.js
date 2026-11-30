@@ -134,6 +134,19 @@ beforeAll(async () => {
   await mkAccount("ACCRUED", "LIABILITY"); // a liability that is NOT the AP control account
   await mkAccount("VAT", "ASSET", { flag: "INPUT VAT" });
   await mkAccount("A2ONLY", "EXPENSE", { branchId: br.A2 });
+  // Phase 5B.1A: tax-control accounts (by COA validation only) and ordinary look-alikes
+  await mkAccount("EWT", "LIABILITY", { flag: "EXPANDED TAX" });
+  await mkAccount("FWT", "LIABILITY", { flag: "FINAL TAX" });
+  await mkAccount("OUTVAT", "LIABILITY", { flag: "OUTPUT VAT" });
+  await mkAccount("EWTLOWER", "LIABILITY", { flag: "  expanded tax " }); // stored with odd case / spaces
+  await mkAccount("EWTA2", "LIABILITY", { flag: "EXPANDED TAX", branchId: br.A2 });
+  await mkAccount("FLAGEXP", "EXPENSE", { flag: "EXPENSE" });
+  await mkAccount("FLAGOTHER", "LIABILITY", { flag: "OTHER ACCOUNTS" });
+  await mkAccount("FLAGPREPAY", "ASSET", { flag: "PREPAYMENT" });
+  await mkAccount("LATER", "LIABILITY"); // gets a tax flag between preview and commit
+  // titled like tax accounts, but with no tax validation -> ordinary
+  { const [r] = await pool.query("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, '2020-01-01', 'Withholding Tax Payable - Expanded', 'LIABILITY')", [`${P}NAMEDEWT`]); acc.NAMEDEWT = { id: r.insertId, code: `${P}NAMEDEWT` }; }
+  { const [r] = await pool.query("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, '2020-01-01', 'Input VAT', 'ASSET')", [`${P}NAMEDVAT`]); acc.NAMEDVAT = { id: r.insertId, code: `${P}NAMEDVAT` }; }
   await mkParty("SUP", "A", { tin: "123-456-789-000" });
   await mkParty("SUP2", "A");
   await mkParty("SUPA2", "A", { branchId: br.A2 });
@@ -246,7 +259,7 @@ describe("preview validation (nothing is created)", () => {
     const t1 = allErrors({ documents: [byV[v1]] }).map((e) => e.message).join(" | ");
     expect(t1).toMatch(/Account UAT-APVI-MISSING does not exist or is not available in branch UAT-APVI-A1/);
     expect(t1).toMatch(/Account UAT-APVI-A2ONLY does not exist or is not available in branch UAT-APVI-A1/);
-    expect(allErrors({ documents: [byV[v2]] }).map((e) => [e.row, e.message])).toEqual(expect.arrayContaining([[expect.any(Number), expect.stringMatching(/UAT-APVI-VAT is a VAT account\. VAT and withholding tax \(EWT\) cannot be imported yet/)]]));
+    expect(allErrors({ documents: [byV[v2]] }).map((e) => [e.row, e.message])).toEqual(expect.arrayContaining([[expect.any(Number), expect.stringMatching(/UAT-APVI-VAT is a VAT account \(Input \/ Output VAT\)\. VAT and withholding tax \(EWT\) cannot be imported yet/)]]));
     expect(allErrors({ documents: [byV[v3]] })[0].message).toMatch(/An APV must credit an Accounts Payable account \(an account flagged AP CODE/);
     const v4 = vno("AC");
     const debitAp = await previewOk("importer", csv([{ v: v4, d: D, s: sup.SUP.code, a: acc.AP.code, dr: 30 }, { v: v4, a: acc.ACCRUED.code, cr: 30 }]), "dap.csv");
@@ -473,5 +486,99 @@ describe("commit", () => {
     const a2 = await request(app).get("/api/transaction-import/apv/batches").set(as("importerA2"));
     expect(a2.body.batches.length).toBeGreaterThan(0);
     expect(a2.body.batches.every((b) => b.branchId === br.A2)).toBe(true);
+  });
+});
+
+describe("Phase 5B.1A - tax-control accounts are refused (by COA validation, never by name)", () => {
+  test("TAX-1 EXPANDED TAX, FINAL TAX, OUTPUT VAT and INPUT VAT lines are refused with row- and voucher-level messages pointing to the APV form", async () => {
+    const before = await apvCount();
+    const vE = vno("TX"), vF = vno("TX"), vO = vno("TX"), vM = vno("TX");
+    const p = await previewOk("importer", csv([
+      { v: vE, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 100 }, { v: vE, a: acc.EWT.code, cr: 2 }, { v: vE, a: acc.AP.code, cr: 98 },
+      { v: vF, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 100 }, { v: vF, a: acc.FWT.code, cr: 20 }, { v: vF, a: acc.AP.code, cr: 80 },
+      { v: vO, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 100 }, { v: vO, a: acc.OUTVAT.code, cr: 12 }, { v: vO, a: acc.AP.code, cr: 88 },
+      { v: vM, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 100 }, { v: vM, a: acc.VAT.code, dr: 12 }, { v: vM, a: acc.EWT.code, cr: 1 }, { v: vM, a: acc.AP.code, cr: 111 },
+    ]), "tax.csv");
+    expect([p.canCommit, p.summary.invalidDocuments]).toEqual([false, 4]);
+    const byV = Object.fromEntries(p.documents.map((d) => [d.voucherNo, d]));
+    const rows = (v) => byV[v].errors.map((e) => [e.row, e.column, e.message]);
+    expect(rows(vE)).toEqual(expect.arrayContaining([
+      [3, "Account Code", expect.stringMatching(/UAT-APVI-EWT is a withholding tax account \(Expanded \/ Final Tax\)\. VAT and withholding tax \(EWT\) cannot be imported yet - enter tax-bearing APVs in the APV form/)],
+      [2, "Voucher No", expect.stringMatching(new RegExp(`APV ${vE} has EWT line\\(s\\), so it cannot be imported - create it in the APV form`))],
+    ]));
+    expect(rows(vF).some(([, , m]) => /UAT-APVI-FWT is a withholding tax account/.test(m))).toBe(true);
+    expect(rows(vO).some(([, , m]) => /UAT-APVI-OUTVAT is a VAT account/.test(m))).toBe(true);
+    expect(rows(vM).some(([, , m]) => /has VAT and EWT line\(s\)/.test(m))).toBe(true);
+    expect(rows(vM).filter(([, c]) => c === "Account Code")).toHaveLength(2);
+    expect((await commitReq("importer", p.batchId)).status).toBe(422);
+    expect(await apvCount()).toBe(before);
+    expect(Number((await one("SELECT COUNT(*) n FROM transaction_tax_entries WHERE company_id = ?", [co.A])).n)).toBe(0);
+  });
+
+  test("TAX-2 a validation stored with different case / spaces is still recognised", async () => {
+    const v = vno("TL");
+    const p = await previewOk("importer", csv([{ v, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 10 }, { v, a: acc.EWTLOWER.code, cr: 1 }, { v, a: acc.AP.code, cr: 9 }]), "tl.csv");
+    expect(errText(p)).toMatch(/UAT-APVI-EWTLOWER is a withholding tax account/);
+  });
+
+  test("TAX-3 no false rejection: ordinary flagged accounts, and accounts merely TITLED like tax accounts, import normally", async () => {
+    const v1 = vno("OK"), v2 = vno("OK");
+    const p = await previewOk("importer", csv([
+      { v: v1, d: D, s: sup.SUP.code, a: acc.FLAGEXP.code, dr: 60 }, { v: v1, a: acc.FLAGPREPAY.code, dr: 40 }, { v: v1, a: acc.FLAGOTHER.code, cr: 30 }, { v: v1, a: acc.AP.code, cr: 70 },
+      { v: v2, d: D, s: sup.SUP.code, a: acc.NAMEDVAT.code, dr: 12 }, { v: v2, a: acc.NAMEDEWT.code, cr: 2 }, { v: v2, a: acc.AP.code, cr: 10 },
+    ]), "ok.csv");
+    expect([p.canCommit, errText(p)]).toEqual([true, ""]);
+    const c = await commitReq("importer", p.batchId);
+    expect([c.status, c.body.createdCount]).toEqual([200, 2]);
+    const apvs = await batchApvs(p.batchId);
+    expect(apvs.map((a) => [a.voucher_no, a.status, round(a.balance_amount)])).toEqual([[v1, "Draft", 70], [v2, "Draft", 10]]);
+  });
+
+  test("TAX-4 a tax flag added to an account between preview and commit blocks the commit (re-read from the database); nothing is created", async () => {
+    const v = vno("LT");
+    const p = await previewOk("importer", csv([{ v, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 50 }, { v, a: acc.LATER.code, cr: 5 }, { v, a: acc.AP.code, cr: 45 }]), "lt.csv");
+    expect(p.canCommit).toBe(true);
+    await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [acc.LATER.id]);
+    try {
+      const c = await commitReq("importer", p.batchId);
+      expect([c.status, c.body.code]).toEqual([422, "IMPORT_VALIDATION_FAILED"]);
+      expect(JSON.stringify(c.body.details)).toMatch(/UAT-APVI-LATER is a withholding tax account/);
+      expect(await batchApvs(p.batchId)).toHaveLength(0);
+      expect(Number((await one("SELECT COUNT(*) n FROM apv_headers WHERE company_id = ? AND voucher_no = ?", [co.A, v])).n)).toBe(0);
+    } finally {
+      await pool.query("DELETE FROM coa_validations WHERE coa_id = ? AND validation_name = 'EXPANDED TAX'", [acc.LATER.id]);
+    }
+  });
+
+  test("TAX-5 a tampered staged batch (rows edited behind the preview) is re-validated at commit - the API cannot bypass the rule", async () => {
+    const v = vno("TP");
+    const p = await previewOk("importer", csv(apv2(v, 30)), "tp.csv");
+    expect(p.canCommit).toBe(true);
+    const [rows] = await pool.query("SELECT id, raw_data FROM transaction_import_rows WHERE batch_id = ? ORDER BY row_num", [p.batchId]);
+    const first = typeof rows[0].raw_data === "string" ? JSON.parse(rows[0].raw_data) : rows[0].raw_data;
+    first.data.accountCode = acc.EWT.code; // simulate a direct edit of the staged data
+    await pool.query("UPDATE transaction_import_rows SET raw_data = ? WHERE id = ?", [JSON.stringify(first), rows[0].id]);
+    const c = await commitReq("importer", p.batchId);
+    expect([c.status, c.body.code]).toEqual([422, "IMPORT_VALIDATION_FAILED"]);
+    expect(await batchApvs(p.batchId)).toHaveLength(0);
+  });
+
+  test("TAX-6 branch isolation: another branch's EWT account is simply unavailable; in its own branch it is refused as a tax account", async () => {
+    const v1 = vno("BI"), v2 = vno("BI");
+    const inA1 = await previewOk("importer", csv([{ v: v1, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 10 }, { v: v1, a: acc.EWTA2.code, cr: 1 }, { v: v1, a: acc.AP.code, cr: 9 }]), "a1.csv");
+    expect(errText(inA1)).toMatch(/Account UAT-APVI-EWTA2 does not exist or is not available in branch UAT-APVI-A1/);
+    const inA2 = await previewOk("importer", csv([{ v: v2, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 10 }, { v: v2, a: acc.EWTA2.code, cr: 1 }, { v: v2, a: acc.AP.code, cr: 9 }]), "a2.csv", { branchId: br.A2 });
+    expect(errText(inA2)).toMatch(/UAT-APVI-EWTA2 is a withholding tax account/);
+  });
+
+  test("TAX-7 tax columns (ATC Code, EWT, VAT, Payee TIN / TIN) are refused when filled, ignored when blank", async () => {
+    const v1 = vno("TC"), v2 = vno("TC");
+    const p = await previewOk("importer", csv([
+      { v: v1, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 10, x: ["", "123-456-789-000"] }, { v: v1, a: acc.AP.code, cr: 10, x: ["", ""] },
+      { v: v2, d: D, s: sup.SUP.code, a: acc.EXP.code, dr: 10, x: ["", ""] }, { v: v2, a: acc.AP.code, cr: 10, x: ["", ""] },
+    ], { extraHead: ["ATC Code", "Payee TIN"], extra: (r) => r.x }), "tc.csv");
+    const byV = Object.fromEntries(p.documents.map((d) => [d.voucherNo, d]));
+    expect(allErrors({ documents: [byV[v1]] }).map((e) => e.column)).toEqual(["Payee TIN"]);
+    expect(byV[v2].status).toBe("VALID");
   });
 });
