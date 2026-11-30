@@ -374,10 +374,13 @@ describe("Source guards - other implementations and protected files untouched", 
     expect(src).toContain("await assertApvPayable(conn, sourceId, apvRows[0]);");
   });
 
-  test("unwindCvApplications is unchanged", () => {
+  // Phase 4F.2B (Commit A): extended with an optional REVERSE-only archive;
+  // the unwind itself (delete, AP beginning restore, APV status) is unchanged.
+  test("unwindCvApplications keeps its unwind; archive is optional and REVERSE-only", () => {
     const src = fs.readFileSync(require.resolve("../services/voidCancelService.js"), "utf8");
-    expect(src).toContain("async function unwindCvApplications(conn, cvId) {");
-    expect(src).toContain("return { unwoundApplications: oldApplications.length, affectedApvIds };");
+    expect(src).toContain("async function unwindCvApplications(conn, cvId, archive = null) {");
+    expect(src).toContain("DELETE FROM transaction_applications WHERE applied_type = 'CV' AND applied_id = ?");
+    expect(src).toContain("unwoundApplications: oldApplications.length,");
   });
 
   test("Phase 1 DELETE audit code remains intact", () => {

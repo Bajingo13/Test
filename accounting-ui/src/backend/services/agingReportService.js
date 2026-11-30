@@ -28,18 +28,36 @@ const MONEY_EPSILON = 0.01;
 // the receivable/payable either (Demo UAT 2026-11-11). OR and CV are the only
 // applied_type values written (POST/PUT /api/or, /api/cv and the CV-only
 // legacy /api/apply-payment); Cancel/Void of a CV deletes its applications.
+//
+// Phase 4F.2B (Commit A): a CV REVERSAL also deletes its applications, but
+// first archives each one in transaction_application_history with the
+// reversal date (effective_until). That archived payment still counts as of
+// any date BEFORE the reversal (application_date <= as-of < effective_until)
+// and never on or after it - so current-date figures are exactly what they
+// were, and earlier as-of dates are no longer rewritten. A row is either live
+// or archived (moved in one transaction, UNIQUE original id), never both.
+// Still exactly ONE placeholder (the as-of date, bound once per use): every
+// caller's parameter list is unchanged.
 function buildPaymentAggregateSql() {
   return `(
-    SELECT ta.source_type, ta.source_id,
-      SUM(ta.amount) AS paid_base,
-      SUM(ta.foreign_amount_applied) AS paid_foreign
-    FROM transaction_applications ta
-    LEFT JOIN or_headers pay_or ON ta.applied_type = 'OR' AND pay_or.id = ta.applied_id
-    LEFT JOIN cv_headers pay_cv ON ta.applied_type = 'CV' AND pay_cv.id = ta.applied_id
-    WHERE ta.application_date <= ?
-      AND ((ta.applied_type = 'OR' AND ${postedOnlySql("pay_or")})
-        OR (ta.applied_type = 'CV' AND ${postedOnlySql("pay_cv")}))
-    GROUP BY ta.source_type, ta.source_id
+    SELECT p.source_type, p.source_id,
+      SUM(p.amount) AS paid_base,
+      SUM(p.foreign_amount_applied) AS paid_foreign
+    FROM (SELECT CAST(? AS DATE) AS as_of) d
+    JOIN (
+      SELECT ta.source_type, ta.source_id, ta.amount, ta.foreign_amount_applied, ta.application_date, NULL AS effective_until
+      FROM transaction_applications ta
+      LEFT JOIN or_headers pay_or ON ta.applied_type = 'OR' AND pay_or.id = ta.applied_id
+      LEFT JOIN cv_headers pay_cv ON ta.applied_type = 'CV' AND pay_cv.id = ta.applied_id
+      WHERE (ta.applied_type = 'OR' AND ${postedOnlySql("pay_or")})
+         OR (ta.applied_type = 'CV' AND ${postedOnlySql("pay_cv")})
+      UNION ALL
+      SELECT th.source_type, th.source_id, th.amount, th.foreign_amount_applied, th.application_date, th.effective_until
+      FROM transaction_application_history th
+      JOIN cv_headers hist_cv ON hist_cv.id = th.applied_id
+      WHERE th.applied_type = 'CV' AND th.unwind_type = 'REVERSE' AND ${postedOnlySql("hist_cv")}
+    ) p ON p.application_date <= d.as_of AND (p.effective_until IS NULL OR p.effective_until > d.as_of)
+    GROUP BY p.source_type, p.source_id
   )`;
 }
 

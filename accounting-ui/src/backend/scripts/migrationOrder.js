@@ -288,6 +288,12 @@ const MIGRATION_ORDER = [
   // Debit / Credit Memos), ADMIN granted, ACCOUNTANT explicitly denied.
   // Permission catalog rows only. Must run after user_access_control_migration.sql.
   "phase4f_memo_void_permission_migration.sql",
+  // Phase 4F.2B (Commit A): transaction_application_history - immutable copy
+  // of each payment application a CV REVERSAL removes, so AP aging as of a
+  // date before the reversal keeps the payment. New table only (no change to
+  // any existing table or row). Must run after the baseline creates
+  // transaction_applications.
+  "phase4f2b_transaction_application_history_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

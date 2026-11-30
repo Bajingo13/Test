@@ -661,10 +661,16 @@ describe("Source guards - payment/application internals and protected files unto
     expect(src).not.toContain("logAudit");
   });
 
-  test("unwindCvApplications is unchanged", () => {
+  // Phase 4F.2B (Commit A) deliberately extended unwindCvApplications with an
+  // optional `archive` (CV REVERSE only - Cancel / Void pass none and behave
+  // exactly as before); it still writes no payment audit events.
+  test("unwindCvApplications: optional REVERSE-only archive, no payment audit events", () => {
     const src = fs.readFileSync(require.resolve("../services/voidCancelService.js"), "utf8");
-    expect(src).toContain("async function unwindCvApplications(conn, cvId) {");
-    expect(src).toContain("return { unwoundApplications: oldApplications.length, affectedApvIds };");
+    const server = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    expect(src).toContain("async function unwindCvApplications(conn, cvId, archive = null) {");
+    expect(src).toContain("unwoundApplications: oldApplications.length,");
+    expect((server.match(/unwindCvApplications\(conn, Number\(id\)\)/g) || []).length).toBe(2); // Cancel + Void: no archive
+    expect((server.match(/unwindCvApplications\(conn, Number\(id\), \{/g) || []).length).toBe(1); // Reverse: archive
     expect(src).not.toContain("PAYMENT_APPLIED");
     expect(src).not.toContain("PAYMENT_UNAPPLIED");
   });

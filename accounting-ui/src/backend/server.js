@@ -6881,9 +6881,14 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
     // Phase 4D: never change a deposit slip or a bank reconciliation that records this CV
     await ReversalGuard.assertBankReconciliationAllows(conn, { module: "CV", companyId, id: Number(id), operation: "REVERSE", effectiveDate: reversalDate });
 
-    const unwind = await unwindCvApplications(conn, Number(id));
-
     const result = await performReversal(conn, { module: "CV", companyId, original, reason, user: req.user, reversalDate });
+
+    // Phase 4F.2B (Commit A): unwind AFTER the reversing JV exists (same
+    // transaction, the CV row still locked) so each removed application is
+    // archived with the reversing JV and its effective (reversal) date.
+    const unwind = await unwindCvApplications(conn, Number(id), {
+      effectiveUntil: reversalDate, reversalJvId: result.reversalJvId, userId: req.user?.id ?? null,
+    });
 
     await logAudit(conn, {
       module: "TRANSACTIONS", entityType: "CV", entityId: Number(id), companyId, action: "REVERSE",
