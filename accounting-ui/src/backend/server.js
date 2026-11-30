@@ -143,6 +143,7 @@ const {
   settleApBeginning, // Phase 4F.2B
   unsettleApBeginning, // Phase 4F.2B
   ownPendingAllocation, // Phase 4F.2B
+  stripRealizedFxLines, // Phase 4F.2C
 } = require("./services/paymentApplicationService");
 
 // Checkpoint 3FX (section 26): one audit entry per OR/CV that actually
@@ -6105,13 +6106,17 @@ app.post("/api/cv", authenticateToken, authorizePermission("TRANSACTIONS.CV", "C
       paymentMethod,
       bankAccountId,
       checkDate,
-      lines = [],
+      lines: rawLines = [], // Phase 4F.2C: see stripRealizedFxLines below
       apvApplications = [],
       atcCode,
       taxWithheldAmount,
       payeeTin,
       currency,
     } = req.body;
+    // Phase 4F.2C: realized-FX lines are system-generated from the allocations
+    // (applyForeignSettlementToLines below) - a re-sent Draft's stored FX lines
+    // are dropped here and regenerated, never taken from the client.
+    const lines = stripRealizedFxLines(rawLines);
 
     const finalPayeeId = payeeId ?? req.body.supplierId ?? null;
     const finalPayeeName = payeeName || req.body.supplierName || "";
@@ -6256,17 +6261,20 @@ app.post("/api/cv", authenticateToken, authorizePermission("TRANSACTIONS.CV", "C
         })
       );
     }
-    // Phase 4F.2B (Commit B): realized FX is a POSTING effect. A Draft keeps its
-    // lines as entered (its FX account was never resolved - adjusting them
-    // crashed with a 500); posting re-applies the allocations and computes the
-    // realized FX here, with a clear 422 when the FX account is not configured.
-    const cvFxResult = !isPosting ? { totalGainAmount: 0, totalLossAmount: 0 } : await applyForeignSettlementToLines(conn, {
+    // Phase 4F.2C: realized FX is computed when the Draft is saved too, by the
+    // same code, so the content the checker posts is the content the maker
+    // prepared (and fingerprinted). Posting recomputes it from the same inputs:
+    // unchanged -> identical; changed -> 409 POSTING_CONTENT_CHANGED. A Draft
+    // whose FX account is not configured keeps its lines as entered; posting
+    // it is refused with the clear 422 (applyApvPayment).
+    const cvFxResult = await applyForeignSettlementToLines(conn, {
       headerTable: "cv_headers", lineTable: "cv_lines", lineIdCol: "cv_id",
       transactionId: cvId, applications: cvApplications, perspective: "PAYABLE",
+      deferWhenAccountMissing: !isPosting,
     });
     await logFxSettlementAudit(conn, {
       req, moduleKey: "TRANSACTIONS.CV", appliedType: "CV", appliedId: cvId, companyId,
-      applications: cvApplications, fxResult: cvFxResult,
+      applications: cvApplications, fxResult: isPosting ? cvFxResult : null, // Phase 4F.2C: a posting event only
     });
 
     await TransactionCurrencyService.saveSnapshot(conn, {
@@ -6468,13 +6476,17 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
       paymentMethod,
       bankAccountId,
       checkDate,
-      lines = [],
+      lines: rawLines = [], // Phase 4F.2C: see stripRealizedFxLines below
       apvApplications = [],
       atcCode,
       taxWithheldAmount,
       payeeTin,
       currency,
     } = req.body;
+    // Phase 4F.2C: realized-FX lines are system-generated from the allocations
+    // (applyForeignSettlementToLines below) - a re-sent Draft's stored FX lines
+    // are dropped here and regenerated, never taken from the client.
+    const lines = stripRealizedFxLines(rawLines);
 
     const finalPayeeId = payeeId ?? req.body.supplierId ?? null;
     const finalPayeeName = payeeName || req.body.supplierName || "";
@@ -6708,17 +6720,20 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
         })
       );
     }
-    // Phase 4F.2B (Commit B): realized FX is a POSTING effect. A Draft keeps its
-    // lines as entered (its FX account was never resolved - adjusting them
-    // crashed with a 500); posting re-applies the allocations and computes the
-    // realized FX here, with a clear 422 when the FX account is not configured.
-    const cvFxResult = !isPosting ? { totalGainAmount: 0, totalLossAmount: 0 } : await applyForeignSettlementToLines(conn, {
+    // Phase 4F.2C: realized FX is computed when the Draft is saved too, by the
+    // same code, so the content the checker posts is the content the maker
+    // prepared (and fingerprinted). Posting recomputes it from the same inputs:
+    // unchanged -> identical; changed -> 409 POSTING_CONTENT_CHANGED. A Draft
+    // whose FX account is not configured keeps its lines as entered; posting
+    // it is refused with the clear 422 (applyApvPayment).
+    const cvFxResult = await applyForeignSettlementToLines(conn, {
       headerTable: "cv_headers", lineTable: "cv_lines", lineIdCol: "cv_id",
       transactionId: Number(id), applications: cvApplications, perspective: "PAYABLE",
+      deferWhenAccountMissing: !isPosting,
     });
     await logFxSettlementAudit(conn, {
       req, moduleKey: "TRANSACTIONS.CV", appliedType: "CV", appliedId: Number(id), companyId,
-      applications: cvApplications, fxResult: cvFxResult,
+      applications: cvApplications, fxResult: isPosting ? cvFxResult : null, // Phase 4F.2C: a posting event only
     });
 
     await TransactionCurrencyService.saveSnapshot(conn, {

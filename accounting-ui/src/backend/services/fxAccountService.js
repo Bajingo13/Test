@@ -117,8 +117,21 @@ async function requireFxAccount(companyId, direction) {
   return { accountId: target.id, accountCode: account?.code || null, accountTitle: account?.title || null };
 }
 
+// Phase 4F.2C: the same lookup for a DRAFT being prepared - null (instead of
+// the 422) when the account is not configured, so the Draft still saves
+// without realized FX and posting reports the missing account clearly.
+async function findFxAccount(companyId, direction) {
+  try {
+    return await requireFxAccount(companyId, direction);
+  } catch (err) {
+    if (err && err.statusCode === 422) return null;
+    throw err;
+  }
+}
+
 module.exports = {
   getFxAccounts,
   upsertFxAccounts,
   requireFxAccount,
+  findFxAccount,
 };

@@ -518,9 +518,7 @@ async function applyApvPayment(conn, {
     }
 
     let fxAccount = null;
-    if (application.fxDifference !== 0 && isPosting) {
-      fxAccount = await FxAccountService.requireFxAccount(companyId, application.fxDirection);
-    }
+    if (application.fxDifference !== 0) fxAccount = await payableFxAccount(companyId, application.fxDirection, isPosting); // Phase 4F.2C
 
     const [insertResult] = await conn.execute(
       `INSERT INTO transaction_applications (
@@ -603,11 +601,11 @@ async function applyApvPayment(conn, {
     throw exceedsBalance(`Payment amount cannot exceed APV balance of ${currentBalance.toFixed(2)}.`);
   }
 
-  // See applyInvoicePayment above - only required when actually posting.
+  // Phase 4F.2C: required (422) when posting; looked up for a Draft too, so
+  // the Draft carries the realized FX the checker will post (see
+  // payableFxAccount).
   let fxAccount = null;
-  if (application.fxDifference !== 0 && isPosting) {
-    fxAccount = await FxAccountService.requireFxAccount(companyId, application.fxDirection);
-  }
+  if (application.fxDifference !== 0) fxAccount = await payableFxAccount(companyId, application.fxDirection, isPosting);
 
   const [insertResult] = await conn.execute(
     `INSERT INTO transaction_applications (
@@ -626,6 +624,39 @@ async function applyApvPayment(conn, {
 
   await updateApvPaymentStatus(conn, sourceId);
   return { ...application, applicationId: insertResult.insertId, fxAccount };
+}
+
+// ===================== PHASE 4F.2C: REALIZED FX IS PART OF THE DRAFT =====================
+//
+// Maker-Checker fingerprints a CV's content when the checker starts posting
+// and again before commit (lib/postingControl.js). Realized FX used to be
+// computed only while posting - it rewrites the AP line's base amount, adds
+// the gain / loss line and changes the header totals - so every unchanged
+// foreign-currency Draft was refused (409 POSTING_CONTENT_CHANGED).
+//
+// Now the SAME server-side computation runs when the Draft is saved: the
+// accounting content the checker approves is the content the maker prepared.
+// It is derived deterministically from the voucher's own foreign-currency
+// lines, its stored exchange rate and its allocations, so posting recomputes
+// it from the same inputs: unchanged -> identical fingerprint -> posts; a
+// changed amount, rate or allocation -> different content -> refused, and the
+// maker re-saves the Draft. Nothing is excluded from the fingerprint.
+//
+// The FX lines are system-generated and base-currency only: a client never
+// enters them, and when it re-sends a Draft's stored lines they are dropped
+// (stripRealizedFxLines) before the lines are converted and regenerated.
+const REALIZED_FX_PARTICULARS = ["Realized Foreign Exchange Gain", "Realized Foreign Exchange Loss"];
+function isRealizedFxLine(line) {
+  return REALIZED_FX_PARTICULARS.includes(String((line && line.particulars) || "").trim());
+}
+function stripRealizedFxLines(lines) {
+  return (Array.isArray(lines) ? lines : []).filter((l) => !isRealizedFxLine(l));
+}
+// Posting: the existing clear 422 when the account is missing. A Draft: the
+// account when configured, else null (the Draft saves without realized FX and
+// posting reports the missing account).
+async function payableFxAccount(companyId, direction, isPosting) {
+  return isPosting ? FxAccountService.requireFxAccount(companyId, direction) : FxAccountService.findFxAccount(companyId, direction);
 }
 
 // ===================== CHECKPOINT 3FX: REALIZED FX SETTLEMENT LINES =====================
@@ -665,9 +696,15 @@ async function applyForeignSettlementToLines(conn, {
   transactionId,
   applications, // the array of (non-null) results from applyInvoicePayment/applyApvPayment
   perspective, // "RECEIVABLE" | "PAYABLE"
+  deferWhenAccountMissing = false, // Phase 4F.2C (CV Draft): leave the lines as entered
 }) {
   const withFx = applications.filter(Boolean);
   if (!withFx.length) return { totalGainAmount: 0, totalLossAmount: 0 };
+  // Phase 4F.2C: a CV Draft whose realized-FX account is not configured keeps
+  // its lines as entered; posting it is refused with the clear 422.
+  if (deferWhenAccountMissing && withFx.some((a) => a.fxDifference !== 0 && !a.fxAccount)) {
+    return { totalGainAmount: 0, totalLossAmount: 0, deferred: true };
+  }
 
   const aggregateSourceBase = roundMoney(withFx.reduce((s, a) => s + a.sourceBaseAmount, 0));
   // Must classify by each application's own fxDirection (already
@@ -694,7 +731,8 @@ async function applyForeignSettlementToLines(conn, {
     `SELECT t.id, t.debit, t.credit
      FROM ${lineTable} t
      JOIN chart_of_accounts coa ON coa.id = t.account_id
-     WHERE t.${lineIdCol} = ? AND LOWER(coa.title) LIKE ?`,
+     WHERE t.${lineIdCol} = ? AND LOWER(coa.title) LIKE ?
+     ORDER BY t.id`, // Phase 4F.2C: deterministic - the Draft and its posting pick the same line
     [transactionId, `%${titleFilter}%`]
   );
   if (!lineRows.length) {
@@ -758,6 +796,9 @@ module.exports = {
   applyApvPayment,
   assertApvPayable,
   applyForeignSettlementToLines,
+  REALIZED_FX_PARTICULARS,
+  isRealizedFxLine,
+  stripRealizedFxLines,
   settleApBeginning, // Phase 4F.2B
   ownPendingAllocation, // Phase 4F.2B
   unsettleApBeginning, // Phase 4F.2B

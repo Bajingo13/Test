@@ -5,7 +5,7 @@
 //   * posting (per document and bulk) re-validates the allocation against
 //     what is still open: two competing Drafts can never both settle
 //   * Maker-Checker (self-posting, fingerprint) unchanged; Commit A history
-//     unchanged; foreign-currency Drafts save (realized FX is a posting effect)
+//     unchanged; foreign-currency Drafts save (Phase 4F.2C: with their realized FX)
 //   * the one-time repair of stored balances written by the old behaviour is
 //     correct and repeatable
 // Maker-Checker ENFORCED. Local test database only. Prefix UAT-DCS-.
@@ -309,7 +309,7 @@ describe("Maker-Checker", () => {
 });
 
 describe("foreign currency", () => {
-  test("DCS-12 a USD Draft CV paying a USD APV at a different rate now saves (it returned 500) - lines as entered, no realized-FX line, nothing settled", async () => {
+  test("DCS-12 a USD Draft CV paying a USD APV at a different rate now saves (it returned 500) - with its realized FX (Phase 4F.2C), nothing settled", async () => {
     await CurrencyService.recordRate({ id: usr.checker.id, roleCode: "ADMIN" }, cur.USD, { rateMode: "MANUAL", rate: 56, effectiveDate: shift(D.apv, -1) });
     const s = await supplier("S12");
     const usd = (date) => ({ companyId: co.A, currencyId: cur.USD, rateDate: date });
@@ -318,10 +318,11 @@ describe("foreign currency", () => {
     const r = await request(app).post("/api/cv").set(as("maker")).send(cvBody(s, [{ sourceId: a, amount: 100 }], { currency: usd(D.cv) }));
     expect(r.status).toBe(200);
     const lines = await q("SELECT account_code, debit, credit FROM cv_lines WHERE cv_id = ? ORDER BY id", [r.body.id]);
-    expect(lines.map((l) => [l.account_code, round(l.debit), round(l.credit)])).toEqual([[acc.AP.code, 5800, 0], [acc.K1.code, 0, 5800]]);
+    // Phase 4F.2C: the Draft carries the realized FX the checker will post (see fxCvMakerChecker.http.test.js)
+    expect(lines.map((l) => [l.account_code, round(l.debit), round(l.credit)])).toEqual([[acc.AP.code, 5600, 0], [acc.K1.code, 0, 5800], [acc.FXL.code, 200, 0]]);
     expect(await apvState(a)).toEqual({ paid: 0, balance: 5600, status: "Unpaid" });
     const app_ = await one("SELECT fx_difference, fx_direction, fx_account_id FROM transaction_applications WHERE applied_type = 'CV' AND applied_id = ?", [r.body.id]);
-    expect([round(app_.fx_difference), app_.fx_direction, app_.fx_account_id]).toEqual([200, "REALIZED_LOSS", null]);
+    expect([round(app_.fx_difference), app_.fx_direction, app_.fx_account_id]).toEqual([200, "REALIZED_LOSS", acc.FXL.id]);
   });
 
   test("DCS-13 posting such a CV directly (no Maker-Checker) still computes realized FX on the server; with the FX account missing it is a clear 422", async () => {

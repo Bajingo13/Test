@@ -1660,8 +1660,18 @@ setError("");
           setTerms(data.terms || "");
         }
 
+        // Phase 4F.2C: a Draft CV's realized-FX gain / loss lines are generated
+        // by the server from its allocations (base currency only - no foreign
+        // amount) and regenerated on every save, so they are not editable
+        // lines here; a Posted CV still shows them.
+        const REALIZED_FX_PARTICULARS = ["Realized Foreign Exchange Gain", "Realized Foreign Exchange Loss"];
+        const editableLines =
+          code === "CV" && String(data.status || "").toUpperCase() === "DRAFT"
+            ? data.lines.filter((line) => !REALIZED_FX_PARTICULARS.includes(String(line.particulars || "").trim()))
+            : data.lines;
+
         setLines(
-          data.lines.map((line) => {
+          editableLines.map((line) => {
             // Phase 7C: correlates by the line's REAL database id (still
             // present on `line.id` at this exact point) - the very next
             // field below regenerates a fresh client UUID for React/
