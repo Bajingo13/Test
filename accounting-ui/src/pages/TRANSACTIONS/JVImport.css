@@ -31,6 +31,8 @@
 .jvi-banner--success { background: var(--success-bg); color: var(--success-text); }
 .jvi-banner--warning { background: var(--warning-bg); color: var(--warning-text); }
 .jvi-banner:focus { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.jvi-expiry { margin: 0 0 12px; }
+.jvi-banner .jvi-link { color: inherit; }
 .jvi-created { margin: 8px 0 0; padding-left: 20px; columns: 2 220px; }
 
 .jvi-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }

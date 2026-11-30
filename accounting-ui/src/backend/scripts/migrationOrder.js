@@ -301,6 +301,10 @@ const MIGRATION_ORDER = [
   // pick it up). Additive only. Must run after user_access_control_migration.sql
   // and the permission templates migration.
   "phase5a_transaction_import_migration.sql",
+  // Phase 5A.1: expires_at / expired_at (+ index) on transaction_import_batches -
+  // unconfirmed import previews expire after 24 hours. Additive, guarded,
+  // backfill fills NULLs only. Must run after phase5a_transaction_import_migration.sql.
+  "phase5a1_import_batch_expiry_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

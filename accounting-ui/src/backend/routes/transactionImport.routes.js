@@ -59,6 +59,7 @@ router.get("/jv/template", ...canImportJv, async (req, res) => {
     const t = await JvImport.buildTemplate(format);
     res.setHeader("Content-Type", t.contentType);
     res.setHeader("Content-Disposition", `attachment; filename="${t.filename}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.send(t.buffer);
   } catch (err) {
     fail(res, err, "JV IMPORT TEMPLATE");
@@ -87,6 +88,19 @@ router.post("/jv/commit", ...canImportJv, async (req, res) => {
     res.json(result);
   } catch (err) {
     fail(res, err, "JV IMPORT COMMIT");
+  }
+});
+
+// Phase 5A.1: a preview's errors as CSV (formula-injection safe).
+router.get("/jv/batches/:id/errors.csv", ...canImportJv, async (req, res) => {
+  try {
+    const r = await JvImport.errorReportCsv({ batchId: req.params.id, user: req.user, companyId: req.query.companyId });
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${r.filename}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(r.csv);
+  } catch (err) {
+    fail(res, err, "JV IMPORT ERROR REPORT");
   }
 });
 

@@ -12259,6 +12259,7 @@ function startListening() {
   app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
     require("./jobs/recurringSchedulerJob").start();
+    require("./jobs/importBatchCleanupJob").start(); // Phase 5A.1: expire abandoned import previews
   });
 }
 

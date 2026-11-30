@@ -91,6 +91,27 @@ export default function JVImport() {
     }
   }
 
+  // Phase 5A.1: the preview's problems as a CSV (built by the server, formula-safe)
+  async function downloadErrors(batchId) {
+    setError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/transaction-import/jv/batches/${batchId}/errors.csv`, { credentials: "include", headers: authHeaders() });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.message || "The error report could not be downloaded.");
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `jv-import-${batchId}-errors.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError("Unable to connect to the server.");
+    }
+  }
+
   async function runPreview() {
     if (!file || busy) return;
     setBusy(true);
@@ -126,7 +147,8 @@ export default function JVImport() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.message || "The import could not be confirmed.");
-        if (data.code === "IMPORT_BATCH_ALREADY_COMMITTED") loadHistory();
+        if (data.code === "IMPORT_BATCH_EXPIRED") setPreview(null);
+        if (data.code === "IMPORT_BATCH_ALREADY_COMMITTED" || data.code === "IMPORT_BATCH_EXPIRED") loadHistory();
         return;
       }
       setResult(data);
@@ -223,9 +245,13 @@ export default function JVImport() {
             <div><span>Total credit</span><strong>{money(s.totalCredit)}</strong></div>
           </div>
           {(preview.warnings || []).map((w) => <div key={w} className="jvi-banner jvi-banner--warning">{w}</div>)}
+          {preview.canCommit && preview.expiresAt && (
+            <p className="jvi-muted jvi-expiry">Nothing has been saved yet. This preview can be confirmed until {new Date(preview.expiresAt).toLocaleString()} ({preview.expiresInHours} hours); after that, upload the file again.</p>
+          )}
           {!preview.canCommit && (
             <div className="jvi-banner jvi-banner--error" role="alert" tabIndex={-1} ref={resultRef}>
-              {s.errorCount} problem(s) found. Nothing can be imported until the file is corrected - fix it and preview again.
+              {s.errorCount} problem(s) found. Nothing can be imported until the file is corrected - fix it and preview again.{" "}
+              <button type="button" className="jvi-link" onClick={() => downloadErrors(preview.batchId)}>Download the error list (CSV)</button>
             </div>
           )}
           <div className="jvi-docs">
@@ -281,7 +307,7 @@ export default function JVImport() {
                 {history.map((b) => (
                   <tr key={b.id}>
                     <td>{b.id}</td><td>{b.fileName}</td><td>{b.branchCode || "-"}</td>
-                    <td><span className={`jvi-pill${b.status === "INVALID" ? " jvi-pill--bad" : b.status === "COMMITTED" ? " jvi-pill--ok" : ""}`}>{b.status === "PREVIEWED" ? "Not confirmed" : b.status === "INVALID" ? "Had errors" : "Imported"}</span></td>
+                    <td><span className={`jvi-pill${b.status === "INVALID" ? " jvi-pill--bad" : b.status === "COMMITTED" ? " jvi-pill--ok" : ""}`}>{{ PREVIEWED: "Not confirmed", INVALID: "Had errors", EXPIRED: "Expired", COMMITTED: "Imported" }[b.status] || b.status}</span></td>
                     <td className="num">{b.totalDocuments}</td><td className="num">{b.createdCount}</td><td>{b.createdBy}</td>
                     <td>{b.committedAt || b.createdAt ? new Date(b.committedAt || b.createdAt).toLocaleString() : ""}</td>
                   </tr>
