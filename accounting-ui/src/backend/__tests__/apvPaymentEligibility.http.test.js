@@ -69,13 +69,16 @@ async function makeApv(voucherNo, amount, status) {
 // A Check Voucher that pays `amount` against one source document - the
 // exact request shape the CV form sends, so "crafted" just means the source
 // was never offered by /api/apv/unpaid.
-function saveCv(who, { sourceId, amount, sourceType = "APV", payeeId = supplierId, companyQuery }) {
+// Phase 4F.2B (Commit B): only a POSTED CV settles a payable (a Draft only
+// proposes an allocation), so the settling saves here are Posted - the
+// eligibility rules on save are the same for a Draft and a Posted CV.
+function saveCv(who, { sourceId, amount, sourceType = "APV", payeeId = supplierId, companyQuery, status = "Posted" }) {
   cvSeq += 1;
   const r = request(app).post("/api/cv").set(auth(who));
   if (companyQuery) r.query({ companyId: String(companyQuery) });
   return r.send({
     voucherNo: `${P}CV-${cvSeq}`, payeeId, payeeName: "Eligibility Supplier",
-    transactionDate: DATE, totalDebit: amount, totalCredit: amount, status: "Draft",
+    transactionDate: DATE, totalDebit: amount, totalCredit: amount, status,
     lines: [
       { accountId: acc.AP.id, accountCode: acc.AP.code, accountTitle: "AP", particulars: "x", debit: amount, credit: 0 },
       { accountId: acc.BANK.id, accountCode: acc.BANK.code, accountTitle: "Bank", particulars: "x", debit: 0, credit: amount },
@@ -262,7 +265,7 @@ describe("CV save enforces APV payment eligibility", () => {
   });
 
   test("editing a Draft CV re-checks eligibility too (cannot be pointed at a Draft APV)", async () => {
-    const created = await saveCv("acct", { sourceId: ids.isolated, amount: 100 });
+    const created = await saveCv("acct", { sourceId: ids.isolated, amount: 100, status: "Draft" });
     expect(created.status).toBe(200);
     const res = await request(app).put(`/api/cv/${created.body.id}`).set(auth("acct")).send({
       voucherNo: `${P}CV-EDIT`, payeeId: supplierId, payeeName: "Eligibility Supplier",

@@ -391,6 +391,64 @@ async function assertApvPayable(conn, apvId, apv) {
   }
 }
 
+// Phase 4F.2B (Commit B): the stored paid / balance / status of an AP
+// beginning-balance line moves only when a POSTED CV settles or unsettles it.
+// The columns stay incremental (an imported line may already carry a paid
+// amount from the previous system that no application row represents); the
+// foreign columns are recomputed from Posted CVs' applications.
+// Phase 4F.2B: what THIS (not yet Posted) CV already proposes for one payable -
+// the live / stored balances count only Posted CVs, so without it one Draft
+// could propose the same open amount twice. A Posted CV's rows are already in
+// those balances (returns 0).
+async function ownPendingAllocation(conn, { sourceType, sourceId, appliedType, appliedId }) {
+  if (String(appliedType || "").toUpperCase() !== "CV" || !appliedId) return { base: 0, foreign: 0 };
+  const [[row]] = await conn.execute(
+    `SELECT COALESCE(SUM(ta.amount), 0) AS base, COALESCE(SUM(COALESCE(ta.foreign_amount_applied, ta.amount)), 0) AS foreignAmt
+       FROM transaction_applications ta JOIN cv_headers c ON c.id = ta.applied_id
+      WHERE ta.source_type = ? AND ta.source_id = ? AND ta.applied_type = 'CV' AND ta.applied_id = ? AND UPPER(c.status) <> 'POSTED'
+      FOR SHARE`, // a LOCKING read: sees a concurrent request's rows committed while this one waited on the payable's row lock
+    [sourceType, sourceId, appliedId]
+  );
+  return { base: Number(row.base) || 0, foreign: Number(row.foreignAmt) || 0 };
+}
+
+async function refreshApBeginningForeign(conn, lineId) {
+  const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, { transactionType: "AP_BEGINNING", transactionId: lineId });
+  if (foreignState.hasForeignCurrency) {
+    await conn.execute(
+      "UPDATE arap_beginning_balance_lines SET foreign_paid_amount = ?, foreign_balance_amount = ? WHERE id = ?",
+      [foreignState.foreignPaidAmount, foreignState.foreignBalanceAmount, lineId]
+    );
+  }
+}
+// MySQL evaluates single-table UPDATE assignments left to right, a later
+// expression seeing the columns already assigned - so `status` is derived
+// from the NEW paid_amount / balance_amount (the previous inline SQL
+// re-applied the amount there and could store Paid for a partial payment or
+// Unpaid for a line still partly paid).
+async function settleApBeginning(conn, lineId, baseAmount) {
+  await conn.execute(
+    `UPDATE arap_beginning_balance_lines
+     SET paid_amount = COALESCE(paid_amount, 0) + ?,
+         balance_amount = GREATEST(COALESCE(balance_amount, credit, 0) - ?, 0),
+         status = CASE WHEN balance_amount <= 0 THEN 'Paid' ELSE 'Partially Paid' END
+     WHERE id = ?`,
+    [baseAmount, baseAmount, lineId]
+  );
+  await refreshApBeginningForeign(conn, lineId);
+}
+async function unsettleApBeginning(conn, lineId, baseAmount) {
+  await conn.execute(
+    `UPDATE arap_beginning_balance_lines
+     SET paid_amount = GREATEST(COALESCE(paid_amount, 0) - ?, 0),
+         balance_amount = LEAST(COALESCE(balance_amount, credit, 0) + ?, COALESCE(credit, 0)),
+         status = CASE WHEN paid_amount <= 0 THEN 'Unpaid' WHEN balance_amount > 0 THEN 'Partially Paid' ELSE 'Paid' END
+     WHERE id = ?`,
+    [baseAmount, baseAmount, lineId]
+  );
+  await refreshApBeginningForeign(conn, lineId);
+}
+
 async function applyApvPayment(conn, {
   appItem,
   appliedType, // "CV"
@@ -434,12 +492,15 @@ async function applyApvPayment(conn, {
     const sourceSnapshot = await TransactionCurrencyService.getSnapshot("AP_BEGINNING", sourceId);
     const isForeign = !!sourceSnapshot && sourceSnapshot.currencyId !== sourceSnapshot.baseCurrencyId;
 
+    // Phase 4F.2B: stored balance counts Posted CVs only; a Draft CV may still
+    // never propose more than is open, including its own earlier rows.
+    const ownBb = await ownPendingAllocation(conn, { sourceType: "AP_BEGINNING", sourceId, appliedType, appliedId });
     let currentBalance;
     if (isForeign) {
       const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, { transactionType: "AP_BEGINNING", transactionId: sourceId });
-      currentBalance = foreignState.foreignBalanceAmount;
+      currentBalance = Math.max(foreignState.foreignBalanceAmount - ownBb.foreign, 0);
     } else {
-      currentBalance = Number(rows[0].balanceAmount || 0);
+      currentBalance = Math.max(Number(rows[0].balanceAmount || 0) - ownBb.base, 0);
     }
 
     const application = TransactionCurrencyService.buildApplication({
@@ -476,22 +537,11 @@ async function applyApvPayment(conn, {
       ]
     );
 
-    await conn.execute(
-      `UPDATE arap_beginning_balance_lines
-       SET paid_amount = COALESCE(paid_amount, 0) + ?,
-           balance_amount = GREATEST(COALESCE(balance_amount, credit, 0) - ?, 0),
-           status = CASE WHEN GREATEST(COALESCE(balance_amount, credit, 0) - ?, 0) <= 0 THEN 'Paid' ELSE 'Partially Paid' END
-       WHERE id = ?`,
-      [application.baseAmount, application.baseAmount, application.baseAmount, sourceId]
-    );
-
-    if (isForeign) {
-      const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, { transactionType: "AP_BEGINNING", transactionId: sourceId });
-      await conn.execute(
-        `UPDATE arap_beginning_balance_lines SET foreign_paid_amount = ?, foreign_balance_amount = ? WHERE id = ?`,
-        [foreignState.foreignPaidAmount, foreignState.foreignBalanceAmount, sourceId]
-      );
-    }
+    // Phase 4F.2B (Commit B): only a POSTED CV settles the beginning balance.
+    // A Draft's row is its intended allocation; it is settled when the CV is
+    // posted (PUT re-applies with isPosting; bulk posting calls
+    // settleApBeginning for it).
+    if (isPosting) await settleApBeginning(conn, sourceId, application.baseAmount);
 
     return { ...application, applicationId: insertResult.insertId, fxAccount };
   }
@@ -504,7 +554,10 @@ async function applyApvPayment(conn, {
   // P0 TC1-062: cap against the LIVE payable (AP control amount -
   // applications), never a stale stored balance or the gross credit total.
   const liveApv = await ControlAmountService.getDocumentBalance(conn, "APV", sourceId);
-  apvRows[0].balanceAmount = liveApv.balanceAmount;
+  // Phase 4F.2B: the live balance counts Posted CVs only - a Draft CV may
+  // still never propose more than is open, including its own earlier rows.
+  const ownApv = await ownPendingAllocation(conn, { sourceType: "APV", sourceId, appliedType, appliedId });
+  apvRows[0].balanceAmount = Math.max(Math.round((liveApv.balanceAmount - ownApv.base) * 100) / 100, 0);
   if (companyId && apvRows[0].companyId !== companyId) {
     throw new Error(`APV ${sourceId} does not belong to this company - cross-company payment application is not allowed.`);
   }
@@ -531,7 +584,7 @@ async function applyApvPayment(conn, {
   let currentBalance;
   if (isForeign) {
     const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, { transactionType: "APV", transactionId: sourceId, foreignOriginalOverride: liveApv.foreignOriginal });
-    currentBalance = foreignState.foreignBalanceAmount;
+    currentBalance = Math.max(foreignState.foreignBalanceAmount - ownApv.foreign, 0);
   } else {
     currentBalance = Number(apvRows[0].balanceAmount || 0);
   }
@@ -705,4 +758,7 @@ module.exports = {
   applyApvPayment,
   assertApvPayable,
   applyForeignSettlementToLines,
+  settleApBeginning, // Phase 4F.2B
+  ownPendingAllocation, // Phase 4F.2B
+  unsettleApBeginning, // Phase 4F.2B
 };

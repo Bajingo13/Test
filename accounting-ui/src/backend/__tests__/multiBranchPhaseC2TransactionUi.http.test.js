@@ -198,7 +198,8 @@ describe("CV -> APV applications saved through the CV routes", () => {
   });
 
   test("partial payment: 8,000 of 20,000 leaves 12,000; it persists and reloads with the CV; 12,001 is refused; 12,000 settles it", async () => {
-    const first = await api("post", "acctA", "/api/cv", cvBody("SUPA", 8000, [[big, 8000]]));
+    // Phase 4F.2B (Commit B): only a POSTED CV settles an APV - these CVs are posted.
+    const first = await api("post", "acctA", "/api/cv", cvBody("SUPA", 8000, [[big, 8000]], { status: "Posted" }));
     expect(first.status).toBe(200);
     expect(balanceOf(await unpaidApvs("acctA", "SUPA", br.BA), big)).toBe(12000);
     const reload = await api("get", "acctA", `/api/cv/${first.body.id}?companyId=${co.A}`);
@@ -208,7 +209,7 @@ describe("CV -> APV applications saved through the CV routes", () => {
     const over = await api("post", "acctA", "/api/cv", cvBody("SUPA", 12001, [[big, 12001]]));
     expect([over.status, over.body.code]).toEqual([400, "APPLICATION_EXCEEDS_BALANCE"]);
     expect(over.body.message).toMatch(/cannot exceed APV balance of 12000.00/);
-    expect((await api("post", "acctA", "/api/cv", cvBody("SUPA", 12000, [[big, 12000]]))).status).toBe(200);
+    expect((await api("post", "acctA", "/api/cv", cvBody("SUPA", 12000, [[big, 12000]], { status: "Posted" }))).status).toBe(200);
     expect(idsOf(await unpaidApvs("acctA", "SUPA", br.BA))).not.toContain(big); // fully paid -> gone
   });
 

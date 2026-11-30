@@ -389,7 +389,9 @@ describe("Phase 7K - Draft CV Cancel", () => {
     const { res: cvRes } = await createCvSettling(apvId, 6000, { status: "Draft" });
     const cvId = cvRes.body.id;
     let a = await apvRow(apvId);
-    expect(a.payment_status).toBe("Paid");
+    // Phase 4F.2B (Commit B): a Draft CV only proposes its allocation - the APV
+    // is not settled until the CV is posted (it used to read Paid here).
+    expect(a.payment_status).toBe("Unpaid");
     const [[appsBefore]] = await pool.query("SELECT COUNT(*) n FROM transaction_applications WHERE applied_type='CV' AND applied_id = ?", [cvId]);
     expect(appsBefore.n).toBe(1);
 
@@ -408,7 +410,7 @@ describe("Phase 7K - Draft CV Cancel", () => {
     expect(lc.n).toBeGreaterThan(0);
   });
 
-  test("restores AP_BEGINNING line balance", async () => {
+  test("leaves the AP_BEGINNING line balance as it was (a Draft never settled it)", async () => {
     const [bh] = await pool.query(
       "INSERT INTO arap_beginning_balance_headers (company_id, balance_type, balance_date, status) VALUES (?, 'AP', '2026-01-01', 'Posted')",
       [CO]
@@ -428,7 +430,9 @@ describe("Phase 7K - Draft CV Cancel", () => {
     });
     expect(cvRes.status).toBe(200);
     let [[blRow]] = await pool.query("SELECT paid_amount, balance_amount, status FROM arap_beginning_balance_lines WHERE id = ?", [blId]);
-    expect(Number(blRow.paid_amount)).toBeCloseTo(3000, 2);
+    // Phase 4F.2B (Commit B): the Draft does not settle the beginning balance
+    // (it used to read paid 3000 here); cancelling it leaves the line as it was.
+    expect(Number(blRow.paid_amount)).toBeCloseTo(0, 2);
 
     const c = await request(app).post(`/api/cv/${cvRes.body.id}/cancel`).set(authH()).send({ reason: "revert bb", companyId: CO });
     expect(c.status).toBe(200);

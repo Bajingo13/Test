@@ -96,8 +96,9 @@ async function applyOrToArBeginning(token, { lineId, amount, companyId }) {
 
 async function applyCvToApBeginning(token, { lineId, amount }) {
   const res = await request(app).post("/api/cv").set(auth(token)).send({
+    // Phase 4F.2B (Commit B): only a POSTED CV settles a beginning balance.
     voucherNo: `TESTBI-CV-${lineId}-${amount}`, payeeId: suppAId, payeeName: "TestBI Party",
-    transactionDate: "2026-09-12", totalDebit: amount, totalCredit: amount, status: "Draft",
+    transactionDate: "2026-09-12", totalDebit: amount, totalCredit: amount, status: "Posted",
     lines: [
       { accountId: apA, accountCode: "TESTBI-AP", accountTitle: "AP", particulars: "x", debit: amount, credit: 0 },
       { accountId: arA, accountCode: "TESTBI-CASH2", accountTitle: "Cash", particulars: "x", debit: 0, credit: amount },

@@ -338,9 +338,12 @@ describe("Legacy /api/apply-payment - concurrency / FOR UPDATE protection", () =
       expect(Number(sumRow.total)).toBe(600); // never 1200
       expect(Number(sumRow.n)).toBe(1);
 
+      // Phase 4F.2B (Commit B): the target CV is a Draft, so its allocation is a
+      // proposal - the APV is not settled until that CV is posted (the cap
+      // above still holds: the CV never proposes more than is open).
       const [[apvRow]] = await pool.query("SELECT paid_amount AS paidAmount, balance_amount AS balanceAmount FROM apv_headers WHERE id = ?", [apvId]);
-      expect(Number(apvRow.paidAmount)).toBe(600);
-      expect(Number(apvRow.balanceAmount)).toBe(400);
+      expect(Number(apvRow.paidAmount)).toBe(0);
+      expect(Number(apvRow.balanceAmount)).toBe(1000);
     }
   });
 });

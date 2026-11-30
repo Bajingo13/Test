@@ -1,6 +1,6 @@
 const { HttpError } = require("../lib/httpError");
 const TransactionCurrencyService = require("./transactionCurrencyService");
-const { updateApvPaymentStatus } = require("./paymentApplicationService");
+const { updateApvPaymentStatus, unsettleApBeginning } = require("./paymentApplicationService");
 
 // Phase 7K: shared helpers for the explicit APV/CV Cancel (Draft -> Cancelled)
 // and Void (Posted -> Void) accounting actions. Validation only + the CV
@@ -107,34 +107,16 @@ async function unwindCvApplications(conn, cvId, archive = null) {
     [cvId]
   );
 
+  // Phase 4F.2B (Commit B): only a POSTED CV ever settled a beginning balance
+  // (a Draft's rows are intended allocations), so only a Posted CV's unwind
+  // gives the amount back. Every caller unwinds BEFORE changing the CV's
+  // status, so this reads the status the CV had (Cancel: Draft; Void /
+  // Reverse: Posted).
+  const [[cvRow]] = await conn.execute("SELECT status FROM cv_headers WHERE id = ?", [cvId]);
+  const cvWasPosted = !!cvRow && String(cvRow.status || "").toUpperCase() === "POSTED";
   for (const oldItem of oldApplications) {
-    const oldAmount = Number(oldItem.amount || 0);
     if (oldItem.sourceType === "AP_BEGINNING") {
-      await conn.execute(
-        `
-        UPDATE arap_beginning_balance_lines
-        SET paid_amount = GREATEST(COALESCE(paid_amount, 0) - ?, 0),
-            balance_amount = LEAST(COALESCE(balance_amount, credit, 0) + ?, COALESCE(credit, 0)),
-            status = CASE
-              WHEN GREATEST(COALESCE(paid_amount, 0) - ?, 0) <= 0 THEN 'Unpaid'
-              WHEN LEAST(COALESCE(balance_amount, credit, 0) + ?, COALESCE(credit, 0)) > 0 THEN 'Partially Paid'
-              ELSE 'Paid'
-            END
-        WHERE id = ?
-        `,
-        [oldAmount, oldAmount, oldAmount, oldAmount, oldItem.sourceId]
-      );
-
-      const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, {
-        transactionType: "AP_BEGINNING",
-        transactionId: oldItem.sourceId,
-      });
-      if (foreignState.hasForeignCurrency) {
-        await conn.execute(
-          `UPDATE arap_beginning_balance_lines SET foreign_paid_amount = ?, foreign_balance_amount = ? WHERE id = ?`,
-          [foreignState.foreignPaidAmount, foreignState.foreignBalanceAmount, oldItem.sourceId]
-        );
-      }
+      if (cvWasPosted) await unsettleApBeginning(conn, oldItem.sourceId, Number(oldItem.amount || 0));
     }
   }
 

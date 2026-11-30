@@ -140,6 +140,9 @@ const {
   applyApvPayment,
   assertApvPayable,
   applyForeignSettlementToLines,
+  settleApBeginning, // Phase 4F.2B
+  unsettleApBeginning, // Phase 4F.2B
+  ownPendingAllocation, // Phase 4F.2B
 } = require("./services/paymentApplicationService");
 
 // Checkpoint 3FX (section 26): one audit entry per OR/CV that actually
@@ -3913,7 +3916,9 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
          FROM transaction_applications ta
          JOIN cv_headers c ON c.id = ta.applied_id
         WHERE ta.applied_type = 'CV' AND ta.source_type = 'APV' AND ta.source_id = ?
-          AND UPPER(c.status) NOT IN ('VOID', 'CANCELLED')`,
+          -- Phase 4F.2B (Commit B): only a POSTED CV settles an APV; a Draft CV that
+          -- references it fails cleanly when posted (APV_NOT_PAYABLE) instead of blocking this.
+          AND UPPER(c.status) = 'POSTED'`,
       [id]
     );
     if (Number(appRow.n) > 0) {
@@ -4129,7 +4134,9 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
       `SELECT COUNT(*) AS n FROM transaction_applications ta
          JOIN cv_headers c ON c.id = ta.applied_id
         WHERE ta.applied_type = 'CV' AND ta.source_type = 'APV' AND ta.source_id = ?
-          AND UPPER(c.status) NOT IN ('VOID', 'CANCELLED')`,
+          -- Phase 4F.2B (Commit B): only a POSTED CV settles an APV; a Draft CV that
+          -- references it fails cleanly when posted (APV_NOT_PAYABLE) instead of blocking this.
+          AND UPPER(c.status) = 'POSTED'`,
       [id]
     );
     if (Number(appRow.n) > 0) {
@@ -5627,6 +5634,7 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
     let blockedCount = 0;
     let periodBlockedCount = 0;
     let paymentBlockedCount = 0;
+    let settlementBlockedCount = 0; // Phase 4F.2B
     let sodSkippedCount = 0;
 
     for (const target of targets) {
@@ -5731,11 +5739,98 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
         paymentBlockedCount += unapplied.length;
       }
 
+      // Phase 4F.2B (Commit B): a Draft CV's applications are intended
+      // allocations - they settle nothing until the CV is posted. Before this
+      // transition, re-validate every allocation against what is ACTUALLY
+      // still open (Posted CVs only), counting the allocations of the CVs
+      // accepted earlier in this same batch, so two Drafts competing for one
+      // payable can never both post (no overpayment). The settled documents
+      // are locked in a fixed id order, like a single posting locks its APV.
+      // A CV that no longer fits (over-allocated, the APV voided / reversed,
+      // the beginning balance unposted) is skipped and reported.
+      let cvAppRows = [];
+      if (target.transactionType === "CV" && draftIds.length) {
+        [cvAppRows] = await conn.query(
+          `SELECT applied_id AS cvId, source_type AS sourceType, source_id AS sourceId, amount
+             FROM transaction_applications WHERE applied_type = 'CV' AND applied_id IN (?) ORDER BY applied_id, id`,
+          [draftIds]
+        );
+        const apvIds = [...new Set(cvAppRows.filter((a) => a.sourceType === "APV").map((a) => Number(a.sourceId)))].sort((x, y) => x - y);
+        const bbIds = [...new Set(cvAppRows.filter((a) => a.sourceType === "AP_BEGINNING").map((a) => Number(a.sourceId)))].sort((x, y) => x - y);
+        const apvById = new Map();
+        if (apvIds.length) {
+          const [apvRowsLocked] = await conn.query("SELECT id, company_id AS companyId, status, voucher_no AS voucherNo FROM apv_headers WHERE id IN (?) ORDER BY id FOR UPDATE", [apvIds]);
+          for (const r of apvRowsLocked) apvById.set(Number(r.id), r);
+        }
+        const bbById = new Map();
+        if (bbIds.length) {
+          const [bbRowsLocked] = await conn.query(
+            `SELECT l.id, COALESCE(l.balance_amount, l.credit, 0) AS balanceAmount, h.status AS headerStatus
+               FROM arap_beginning_balance_lines l JOIN arap_beginning_balance_headers h ON h.id = l.header_id
+              WHERE l.id IN (?) ORDER BY l.id FOR UPDATE`,
+            [bbIds]
+          );
+          for (const r of bbRowsLocked) bbById.set(Number(r.id), r);
+        }
+        const open = new Map(); // "TYPE:id" -> amount still open after the CVs accepted so far
+        const openOf = async (a) => {
+          const key = `${a.sourceType}:${a.sourceId}`;
+          if (open.has(key)) return open.get(key);
+          let amount = -1; // not payable
+          if (a.sourceType === "APV") {
+            const row = apvById.get(Number(a.sourceId));
+            const live = row ? await ControlAmountService.getDocumentBalance(conn, "APV", Number(a.sourceId)) : null;
+            if (row && live) {
+              try {
+                await assertApvPayable(conn, Number(a.sourceId), { ...row, balanceAmount: live.balanceAmount });
+                amount = live.balanceAmount;
+              } catch (e) {
+                if (!e || e.code !== "APV_NOT_PAYABLE") throw e;
+              }
+            }
+          } else {
+            const row = bbById.get(Number(a.sourceId));
+            if (row && String(row.headerStatus || "").toUpperCase() === "POSTED") amount = Number(row.balanceAmount || 0);
+          }
+          open.set(key, amount);
+          return amount;
+        };
+        const settlementBlockedIds = [];
+        for (const cvId of [...draftIds].sort((x, y) => x - y)) {
+          const trial = new Map();
+          let fits = true;
+          for (const a of cvAppRows.filter((x) => Number(x.cvId) === Number(cvId))) {
+            const key = `${a.sourceType}:${a.sourceId}`;
+            const available = trial.has(key) ? trial.get(key) : await openOf(a);
+            const amount = Number(a.amount || 0);
+            if (available < 0 || amount - available > 0.01) { fits = false; break; }
+            trial.set(key, Math.round((available - amount) * 100) / 100);
+          }
+          if (fits) for (const [key, left] of trial) open.set(key, left);
+          else settlementBlockedIds.push(Number(cvId));
+        }
+        draftIds = draftIds.filter((did) => !settlementBlockedIds.includes(Number(did)));
+        settlementBlockedCount += settlementBlockedIds.length;
+      }
+
       const [result] = draftIds.length
         ? await conn.query(`UPDATE ${target.table} SET status = ?, posted_by = ?, posted_at = NOW() WHERE id IN (?) AND company_id = ? AND UPPER(status) = 'DRAFT'`, [target.status, req.user.id, draftIds, companyId])
         : [{ affectedRows: 0 }];
 
       postedCount += result.affectedRows;
+
+      // Phase 4F.2B (Commit B): the posted CVs' allocations now settle -
+      // recompute each APV's stored paid / balance / status (Posted-only) and
+      // settle each AP beginning balance.
+      if (target.transactionType === "CV" && draftIds.length) {
+        const postedApps = cvAppRows.filter((a) => draftIds.map(Number).includes(Number(a.cvId)));
+        for (const apvId of [...new Set(postedApps.filter((a) => a.sourceType === "APV").map((a) => Number(a.sourceId)))]) {
+          await updateApvPaymentStatus(conn, apvId);
+        }
+        for (const a of postedApps.filter((x) => x.sourceType === "AP_BEGINNING")) {
+          await settleApBeginning(conn, Number(a.sourceId), Number(a.amount || 0));
+        }
+      }
 
       // Audit coverage: one event per document actually transitioned by the
       // UPDATE above - draftIds is exactly that set (already narrowed past
@@ -5777,6 +5872,7 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
     const notes = [];
     if (blockedCount) notes.push(`${blockedCount} were skipped because their payment rate differs from their source document's rate (realized FX gain/loss accounting is not yet implemented) - post those individually to see the details.`);
     if (periodBlockedCount) notes.push(`${periodBlockedCount} were skipped because their accounting period is closed.`);
+    if (settlementBlockedCount) notes.push(`${settlementBlockedCount} CV(s) were skipped because their payment allocation no longer fits what is still open (already paid by another posted CV, or the APV / beginning balance is no longer payable) - review the allocation and post again.`);
     if (paymentBlockedCount) notes.push(`${paymentBlockedCount} were skipped because their payment details are incomplete (check number / check date, or transfer reference / date, and bank account) - complete them and post again.`);
     if (sodSkippedCount) notes.push(`${sodSkippedCount} were skipped because you prepared or last edited them, or their maker is not recorded - another authorized user must post them.`);
 
@@ -5789,6 +5885,7 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
       blockedCount,
       periodBlockedCount,
       paymentBlockedCount,
+      settlementBlockedCount,
     });
   } catch (err) {
     await conn.rollback();
@@ -5899,7 +5996,10 @@ app.post("/api/apply-payment", authenticateToken, authorizePermission("POSTING",
       await BranchResolution.assertRecordBranchAccess(req.user, companyId, doc ? doc.branch_id : null, conn);
     }
 
-    const balanceAmount = Number(apvRows[0].balanceAmount || 0);
+    // Phase 4F.2B: the stored balance counts Posted CVs only - a Draft CV may
+    // still never propose more than is open, including its own earlier rows.
+    const ownPending = await ownPendingAllocation(conn, { sourceType: "APV", sourceId, appliedType: "CV", appliedId });
+    const balanceAmount = Math.max(Math.round((Number(apvRows[0].balanceAmount || 0) - ownPending.base) * 100) / 100, 0);
     const paymentAmount = Number(amount || 0);
 
     if (paymentAmount <= 0) {
@@ -6156,7 +6256,11 @@ app.post("/api/cv", authenticateToken, authorizePermission("TRANSACTIONS.CV", "C
         })
       );
     }
-    const cvFxResult = await applyForeignSettlementToLines(conn, {
+    // Phase 4F.2B (Commit B): realized FX is a POSTING effect. A Draft keeps its
+    // lines as entered (its FX account was never resolved - adjusting them
+    // crashed with a 500); posting re-applies the allocations and computes the
+    // realized FX here, with a clear 422 when the FX account is not configured.
+    const cvFxResult = !isPosting ? { totalGainAmount: 0, totalLossAmount: 0 } : await applyForeignSettlementToLines(conn, {
       headerTable: "cv_headers", lineTable: "cv_lines", lineIdCol: "cv_id",
       transactionId: cvId, applications: cvApplications, perspective: "PAYABLE",
     });
@@ -6452,35 +6556,13 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
       [id]
     );
 
-    for (const oldItem of oldApplications) {
-      const oldAmount = Number(oldItem.amount || 0);
-
-      if (oldItem.sourceType === "AP_BEGINNING") {
-        await conn.execute(
-          `
-          UPDATE arap_beginning_balance_lines
-          SET paid_amount = GREATEST(COALESCE(paid_amount, 0) - ?, 0),
-              balance_amount = LEAST(COALESCE(balance_amount, credit, 0) + ?, COALESCE(credit, 0)),
-              status = CASE
-                WHEN GREATEST(COALESCE(paid_amount, 0) - ?, 0) <= 0 THEN 'Unpaid'
-                WHEN LEAST(COALESCE(balance_amount, credit, 0) + ?, COALESCE(credit, 0)) > 0 THEN 'Partially Paid'
-                ELSE 'Paid'
-              END
-          WHERE id = ?
-          `,
-          [oldAmount, oldAmount, oldAmount, oldAmount, oldItem.sourceId]
-        );
-
-        const foreignState = await TransactionCurrencyService.getForeignPaymentState(conn, {
-          transactionType: "AP_BEGINNING",
-          transactionId: oldItem.sourceId,
-        });
-        if (foreignState.hasForeignCurrency) {
-          await conn.execute(
-            `UPDATE arap_beginning_balance_lines SET foreign_paid_amount = ?, foreign_balance_amount = ? WHERE id = ?`,
-            [foreignState.foreignPaidAmount, foreignState.foreignBalanceAmount, oldItem.sourceId]
-          );
-        }
+    // Phase 4F.2B (Commit B): only a POSTED CV settles a beginning balance, and
+    // this route edits only a Draft (a Posted CV is refused above) - so its
+    // old rows were intended allocations that never moved the stored paid
+    // amount; nothing to give back. (Guarded on the stored status anyway.)
+    if (String(ownerRows[0].status).toUpperCase() === "POSTED") {
+      for (const oldItem of oldApplications) {
+        if (oldItem.sourceType === "AP_BEGINNING") await unsettleApBeginning(conn, oldItem.sourceId, Number(oldItem.amount || 0));
       }
     }
 
@@ -6626,7 +6708,11 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
         })
       );
     }
-    const cvFxResult = await applyForeignSettlementToLines(conn, {
+    // Phase 4F.2B (Commit B): realized FX is a POSTING effect. A Draft keeps its
+    // lines as entered (its FX account was never resolved - adjusting them
+    // crashed with a 500); posting re-applies the allocations and computes the
+    // realized FX here, with a clear 422 when the FX account is not configured.
+    const cvFxResult = !isPosting ? { totalGainAmount: 0, totalLossAmount: 0 } : await applyForeignSettlementToLines(conn, {
       headerTable: "cv_headers", lineTable: "cv_lines", lineIdCol: "cv_id",
       transactionId: Number(id), applications: cvApplications, perspective: "PAYABLE",
     });

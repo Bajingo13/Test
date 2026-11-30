@@ -440,10 +440,16 @@ async function getForeignPaymentState(conn, { transactionType, transactionId, fo
     return { hasForeignCurrency: false };
   }
 
+  // Phase 4F.2B (Commit B): a payable (APV / AP beginning balance) is settled
+  // only by a POSTED CV - a Draft CV's application is an intended allocation.
+  // Receivables (OR settlement) are unchanged.
+  const payable = transactionType === "APV" || transactionType === "AP_BEGINNING";
   const [sumRows] = await conn.execute(
-    `SELECT COALESCE(SUM(foreign_amount_applied), 0) AS foreignPaid
-     FROM transaction_applications
-     WHERE source_type = ? AND source_id = ?`,
+    `SELECT COALESCE(SUM(ta.foreign_amount_applied), 0) AS foreignPaid
+     FROM transaction_applications ta
+     ${payable ? "LEFT JOIN cv_headers pay_cv ON ta.applied_type = 'CV' AND pay_cv.id = ta.applied_id" : ""}
+     WHERE ta.source_type = ? AND ta.source_id = ?
+     ${payable ? "AND (ta.applied_type <> 'CV' OR UPPER(pay_cv.status) = 'POSTED')" : ""}`,
     [transactionType, transactionId]
   );
 

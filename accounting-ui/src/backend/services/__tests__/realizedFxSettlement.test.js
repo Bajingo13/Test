@@ -125,10 +125,12 @@ async function createOrHeader() {
   return result.insertId;
 }
 
+// Phase 4F.2B (Commit B): only a POSTED CV settles a payable, so the payable
+// settlement fixtures pay through a Posted CV header.
 async function createCvHeader() {
   const [result] = await pool.execute(
     `INSERT INTO cv_headers (company_id, voucher_no, payee_id, payee_name, transaction_date, total_debit, total_credit, status, currency_id)
-     VALUES (?, ?, 1, 'ABC COMPANY INC.', CURDATE(), 0, 0, 'Draft', ?)`,
+     VALUES (?, ?, 1, 'ABC COMPANY INC.', CURDATE(), 0, 0, 'Posted', ?)`,
     [companyId, `TESTFX-CV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, usdId]
   );
   return result.insertId;

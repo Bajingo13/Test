@@ -17,6 +17,16 @@ let companyId, adminUser;
 let phpId, usdId;
 const createdUserIds = [];
 let nextAppliedId = 900001;
+// Phase 4F.2B (Commit B): only a POSTED CV settles an APV, so the payable
+// tests apply through a real Posted cv_headers row (invoice tests keep the
+// synthetic id - OR settlement is unchanged).
+async function postedCvId() {
+  const [r] = await pool.execute(
+    "INSERT INTO cv_headers (company_id, voucher_no, payee_name, transaction_date, total_debit, total_credit, status) VALUES (?, ?, 'TEST payee', CURDATE(), 0, 0, 'Posted')",
+    [companyId, `TEST-CVPOSTED-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`]
+  );
+  return r.insertId;
+}
 
 async function makeCompany(name) {
   const [result] = await pool.execute("INSERT INTO companies (name, status) VALUES (?, 'Active')", [name]);
@@ -113,6 +123,7 @@ afterAll(async () => {
   await pool.execute("DELETE FROM transaction_currency_snapshots WHERE transaction_type IN ('INV', 'APV') AND company_id = ?", [companyId]);
   await pool.execute("DELETE FROM invoice_headers WHERE voucher_no LIKE 'TEST-INV-%'");
   await pool.execute("DELETE FROM apv_headers WHERE voucher_no LIKE 'TEST-APV-%'");
+  await pool.execute("DELETE FROM cv_headers WHERE voucher_no LIKE 'TEST-CVPOSTED-%'"); // Phase 4F.2B
   await pool.execute("DELETE FROM currency_rates WHERE company_id = ?", [companyId]);
   await pool.execute("DELETE FROM currencies WHERE company_id = ?", [companyId]);
   if (createdUserIds.length) {
@@ -452,9 +463,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       currencyId: phpId, exchangeRate: 1, foreignTotal: 3000,
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "PHP",
     });
-    await withConn((conn) =>
+    await withConn(async (conn) =>
       PaymentApplicationService.applyApvPayment(conn, {
-        appItem: { sourceId: apvId, amount: 3000 }, appliedType: "CV", appliedId: nextAppliedId++,
+        appItem: { sourceId: apvId, amount: 3000 }, appliedType: "CV", appliedId: await postedCvId(),
         paymentCurrencyCode: "PHP", paymentExchangeRate: 1, baseCurrencyCode: "PHP", isPosting: true, companyId,
       })
     );
@@ -468,9 +479,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       currencyId: usdId, exchangeRate: 56.5, foreignTotal: 800,
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
-    await withConn((conn) =>
+    await withConn(async (conn) =>
       PaymentApplicationService.applyApvPayment(conn, {
-        appItem: { sourceId: apvId, amount: 300 }, appliedType: "CV", appliedId: nextAppliedId++,
+        appItem: { sourceId: apvId, amount: 300 }, appliedType: "CV", appliedId: await postedCvId(),
         paymentCurrencyCode: "USD", paymentExchangeRate: 56.5, baseCurrencyCode: "PHP", isPosting: true, companyId,
       })
     );
@@ -488,9 +499,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       currencyId: usdId, exchangeRate: 56.5, foreignTotal: 800,
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
-    await withConn((conn) =>
+    await withConn(async (conn) =>
       PaymentApplicationService.applyApvPayment(conn, {
-        appItem: { sourceId: apvId, amount: 800 }, appliedType: "CV", appliedId: nextAppliedId++,
+        appItem: { sourceId: apvId, amount: 800 }, appliedType: "CV", appliedId: await postedCvId(),
         paymentCurrencyCode: "USD", paymentExchangeRate: 56.5, baseCurrencyCode: "PHP", isPosting: true, companyId,
       })
     );
@@ -504,9 +515,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
     await expect(
-      withConn((conn) =>
+      withConn(async (conn) =>
         PaymentApplicationService.applyApvPayment(conn, {
-          appItem: { sourceId: apvId, amount: 350 }, appliedType: "CV", appliedId: nextAppliedId++,
+          appItem: { sourceId: apvId, amount: 350 }, appliedType: "CV", appliedId: await postedCvId(),
           paymentCurrencyCode: "USD", paymentExchangeRate: 56.5, baseCurrencyCode: "PHP", isPosting: true, companyId,
         })
       )
@@ -519,9 +530,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
     await expect(
-      withConn((conn) =>
+      withConn(async (conn) =>
         PaymentApplicationService.applyApvPayment(conn, {
-          appItem: { sourceId: apvId, amount: 100 }, appliedType: "CV", appliedId: nextAppliedId++,
+          appItem: { sourceId: apvId, amount: 100 }, appliedType: "CV", appliedId: await postedCvId(),
           paymentCurrencyCode: "PHP", paymentExchangeRate: 1, baseCurrencyCode: "PHP", isPosting: true, companyId,
         })
       )
@@ -533,9 +544,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       currencyId: usdId, exchangeRate: 57, foreignTotal: 500,
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
-    const application = await withConn((conn) =>
+    const application = await withConn(async (conn) =>
       PaymentApplicationService.applyApvPayment(conn, {
-        appItem: { sourceId: apvId, amount: 500 }, appliedType: "CV", appliedId: nextAppliedId++,
+        appItem: { sourceId: apvId, amount: 500 }, appliedType: "CV", appliedId: await postedCvId(),
         paymentCurrencyCode: "USD", paymentExchangeRate: 56, baseCurrencyCode: "PHP", isPosting: false, companyId,
       })
     );
@@ -555,9 +566,9 @@ describe("applyApvPayment - APV/CV (PAYABLE)", () => {
       baseCurrencyId: phpId, baseCurrencyCode: "PHP", currencyCode: "USD",
     });
     await expect(
-      withConn((conn) =>
+      withConn(async (conn) =>
         PaymentApplicationService.applyApvPayment(conn, {
-          appItem: { sourceId: apvId, amount: 500 }, appliedType: "CV", appliedId: nextAppliedId++,
+          appItem: { sourceId: apvId, amount: 500 }, appliedType: "CV", appliedId: await postedCvId(),
           paymentCurrencyCode: "USD", paymentExchangeRate: 56, baseCurrencyCode: "PHP", isPosting: true, companyId,
         })
       )

@@ -179,13 +179,27 @@ async function getDocumentControlAmount(conn, type, id) {
 // applications on file. The same figure aging reconstructs, so the stored
 // paid/balance columns, the unpaid lists, the application cap and aging can
 // never disagree.
+// Phase 4F.2B (Commit B): an APV is settled only by a POSTED CV. A Draft CV's
+// application rows are its intended allocation (kept for the posting
+// fingerprint and re-applied, re-validated, when it is posted) - they must
+// not lower the payable, hide it from the unpaid list or block another CV.
+// Invoices (OR settlement) are unchanged.
 async function getDocumentBalance(conn, type, id) {
   const control = await getDocumentControlAmount(conn, type, id);
   if (!control) return null;
-  const [rows] = await conn.execute(
-    "SELECT COALESCE(SUM(amount), 0) AS paid FROM transaction_applications WHERE source_type = ? AND source_id = ?",
-    [type, id]
-  );
+  const [rows] = type === "APV"
+    ? await conn.execute(
+      `SELECT COALESCE(SUM(ta.amount), 0) AS paid
+         FROM transaction_applications ta
+         LEFT JOIN cv_headers pay_cv ON ta.applied_type = 'CV' AND pay_cv.id = ta.applied_id
+        WHERE ta.source_type = ? AND ta.source_id = ?
+          AND (ta.applied_type <> 'CV' OR UPPER(pay_cv.status) = 'POSTED')`,
+      [type, id]
+    )
+    : await conn.execute(
+      "SELECT COALESCE(SUM(amount), 0) AS paid FROM transaction_applications WHERE source_type = ? AND source_id = ?",
+      [type, id]
+    );
   const paidAmount = round2(rows[0].paid || 0);
   return {
     totalAmount: control.baseOriginal,

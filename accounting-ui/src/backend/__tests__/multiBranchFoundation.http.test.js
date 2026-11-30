@@ -75,8 +75,9 @@ async function invoice(companyId, branchId, customerId, no, amount, { status = "
   );
   return r.insertId;
 }
+// Phase 4F.2B (Commit B): only a POSTED CV settles an APV - the payer is a Posted CV.
 async function cv(companyId, branchId, no) {
-  const [r] = await pool.query("INSERT INTO cv_headers (company_id, branch_id, voucher_no, payee_name, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 'UAT-MB payee', '2026-11-03', 0, 0, 'Draft')", [companyId, branchId, `${P}${no}`]);
+  const [r] = await pool.query("INSERT INTO cv_headers (company_id, branch_id, voucher_no, payee_name, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 'UAT-MB payee', '2026-11-03', 0, 0, 'Posted')", [companyId, branchId, `${P}${no}`]);
   return r.insertId;
 }
 async function orDoc(companyId, branchId, no) {
