@@ -55,6 +55,7 @@ import APV from "./pages/TRANSACTIONS/APV";
 import CV from "./pages/TRANSACTIONS/CV";
 import JV from "./pages/TRANSACTIONS/JV";
 import JVImport from "./pages/TRANSACTIONS/JVImport"; // Phase 5A
+import APVImport from "./pages/TRANSACTIONS/APVImport"; // Phase 5B.1
 import OR from "./pages/TRANSACTIONS/OR";
 import PettyCashVoucher from "./pages/TRANSACTIONS/PettyCashVoucher";
 import DebitMemo from "./pages/TRANSACTIONS/DebitMemo";
@@ -220,6 +221,7 @@ function AppLayout() {
           <Route path="/transactions/cv" element={<CV />} />
           <Route path="/transactions/jv" element={<JV />} />
           <Route path="/transactions/jv-import" element={<JVImport />} />
+          <Route path="/transactions/apv-import" element={<APVImport />} />
           <Route path="/transactions/or" element={<OR />} />
           <Route path="/transactions/apv" element={<APV />} />
           <Route path="/transactions/accounts-payable-voucher" element={<APV />} />

@@ -89,7 +89,9 @@ async function resolveApvTaxWithholding(conn, { atcCode, lines, totalCredit, cli
 // RFP's stored company instead.
 // `branchId` (optional): a FIXED branch from the source document (RFP -> APV
 // conversion) - used instead of anything in `body`, never overridable.
-async function createApvRecord(conn, { user, body, resolveCompanyId, branchId: fixedBranchId }) {
+// Phase 5B.1: auditNote / auditExtra (optional) - the APV import records its
+// batch on the APV's own CREATE audit row; every other caller is unchanged.
+async function createApvRecord(conn, { user, body, resolveCompanyId, branchId: fixedBranchId, auditNote = "", auditExtra = null }) {
   const {
     voucherNo,
     supplierId,
@@ -299,11 +301,12 @@ async function createApvRecord(conn, { user, body, resolveCompanyId, branchId: f
     entityId: apvId,
     companyId,
     action: "CREATE",
-    description: `APV ${voucherNo} created (${finalStatus})`,
+    description: `APV ${voucherNo} created (${finalStatus})${auditNote}`,
     afterData: {
       voucherNo, supplierName, transactionDate, status: finalStatus,
       totalDebit: currencyResult.baseTotalDebit, totalCredit: currencyResult.baseTotalCredit,
       currencyCode: currencyResult.currencyCode,
+      ...(auditExtra || {}),
     },
     user,
   });

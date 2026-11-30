@@ -2,7 +2,7 @@
 // same in-process node-cron infrastructure as recurringSchedulerJob.js (no new
 // scheduler). Gated by IMPORT_BATCH_CLEANUP_ENABLED (default on).
 //
-// Safety does not depend on this timer: jvImportService.expireStaleBatches
+// Safety does not depend on this timer: transactionImportEngine.expireStaleBatches
 // locks candidates with FOR UPDATE SKIP LOCKED (a batch being confirmed holds
 // its row lock and is skipped), only moves PREVIEWED / INVALID batches past
 // expires_at to EXPIRED (idempotent - an expired batch is no longer a
@@ -11,7 +11,7 @@
 // The confirmation itself refuses an expired preview, so a skipped or late
 // run never makes an expired preview confirmable.
 const cron = require("node-cron");
-const JvImport = require("../services/jvImportService");
+const Engine = require("../services/transactionImportEngine"); // Phase 5B.1: one sweep for every import type
 
 const CRON_EXPRESSION = "23 * * * *"; // hourly, off the hour
 let running = false;
@@ -24,7 +24,7 @@ async function runOnce() {
     let total = 0;
     // bounded batches of work per tick
     for (let i = 0; i < 20; i++) {
-      const { expired } = await JvImport.expireStaleBatches({ limit: 200 });
+      const { expired } = await Engine.expireStaleBatches({ limit: 200 });
       total += expired;
       if (expired < 200) break;
     }

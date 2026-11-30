@@ -35,6 +35,7 @@ export const TRANSACTIONS_MENU = [
     children: [
       { id: "accounts-payable-voucher", label: "Accounts Payable Voucher", icon: CreditCard, path: "/transactions/apv" },
       { id: "request-for-payment", label: "Request for Payment", icon: HandCoins, path: "/transactions/rfp" },
+      { id: "accounts-payable-voucher-import", label: "APV Import", icon: FileUp, path: "/transactions/apv-import" }, // Phase 5B.1
     ],
   },
   { id: "purchase-order", label: "Purchase Order", icon: ShoppingCart, path: "/transactions/purchase-order" },
