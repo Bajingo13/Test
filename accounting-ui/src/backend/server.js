@@ -74,6 +74,7 @@ const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = req
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
 const MemoReversal = require("./services/memoReversalSql"); // Phase 4F
+const ApReversal = require("./services/apReversalSql"); // Phase 4F.1
 const { findPostedReversalJv, buildReversalLine, buildReversalTaxEntry, reversalVoucherNo, REVERSAL_SOURCE_MODULE } = require("./services/reversalService");
 const ReversalGuard = require("./services/reversalGuardService"); // Phase 4D
 // Multi-Branch Foundation: same-branch payment application + branch-preserving reversal.
@@ -10538,6 +10539,13 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
           GREATEST(-${MemoReversal.memoSignedSql("AP")}, 0) AS credit,
           3 AS sort_order
         ${MemoReversal.reversalFromWhereSql("AP", { dateSql: "BETWEEN ? AND ?", partyTypeSql: "'SUPPLIER'" })}
+
+        UNION ALL
+        -- Phase 4F.1: a reversed APV / CV's opposite row on the reversal date (apReversalSql.js).
+        ${ApReversal.reversalBranchSql("APV", { dateSql: "BETWEEN ? AND ?" })}
+
+        UNION ALL
+        ${ApReversal.reversalBranchSql("CV", { dateSql: "BETWEEN ? AND ?" })}
       ) sl
       ORDER BY transaction_date, sort_order, id
       `;
@@ -10556,7 +10564,8 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
     const paramsFor = (f, t) =>
       type === "AR"
         ? [partyId, f, t, companyId, partyId, f, t, companyId, "AR", partyId, f, t, companyId, partyId, "CUSTOMER", f, t, companyId, partyId, f, t, companyId]
-        : [partyId, f, t, companyId, partyId, f, t, companyId, "AP", partyId, f, t, companyId, partyId, "SUPPLIER", f, t, companyId, partyId, f, t, companyId]; // Phase 4F: + memo reversals
+        : [partyId, f, t, companyId, partyId, f, t, companyId, "AP", partyId, f, t, companyId, partyId, "SUPPLIER", f, t, companyId, partyId, f, t, companyId, // Phase 4F: + memo reversals
+           partyId, f, t, companyId, partyId, f, t, companyId]; // Phase 4F.1: + APV / CV reversals
 
     const [rows] = await pool.execute(query, paramsFor(from, to));
 

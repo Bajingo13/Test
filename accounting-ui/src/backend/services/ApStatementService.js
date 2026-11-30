@@ -2,6 +2,7 @@ const pool = require("../db");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
 const MemoReversal = require("./memoReversalSql"); // Phase 4F
+const ApReversal = require("./apReversalSql"); // Phase 4F.1
 
 // AP Statement of Accounts (TC-REPORT-015) - the supplier-side mirror of
 // ArStatementService.js, using the same structure (party-scoped 4-source
@@ -83,17 +84,19 @@ const apUnionSql = () => `
     GREATEST(-${MemoReversal.memoSignedSql("AP")}, 0) AS credit,
     3 AS sort_order
   ${MemoReversal.reversalFromWhereSql("AP", { dateSql: "{DATE_FILTER}", partyTypeSql: "'SUPPLIER'" })}
+
+  UNION ALL
+  -- Phase 4F.1: a reversed APV / CV's opposite row on the reversal date (apReversalSql.js).
+  ${ApReversal.reversalBranchSql("APV", { dateSql: "{DATE_FILTER}", withDueDate: true })}
+
+  UNION ALL
+  ${ApReversal.reversalBranchSql("CV", { dateSql: "{DATE_FILTER}", withDueDate: true })}
 `;
 
 function paramsFor(partyId, companyId, dateParams) {
-  // 5 branches (Phase 4F: + memo reversals), each needing (partyId, ...dateParams, companyId).
-  return [
-    partyId, ...dateParams, companyId,
-    partyId, ...dateParams, companyId,
-    partyId, ...dateParams, companyId,
-    partyId, ...dateParams, companyId,
-    partyId, ...dateParams, companyId,
-  ];
+  // 7 branches (Phase 4F: + memo reversals; 4F.1: + APV and CV reversals),
+  // each needing (partyId, ...dateParams, companyId).
+  return Array.from({ length: 7 }, () => [partyId, ...dateParams, companyId]).flat();
 }
 
 // Sum of credit - debit across the 4 AP sources for everything dated
