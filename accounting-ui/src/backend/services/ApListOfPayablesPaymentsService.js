@@ -41,21 +41,22 @@ const MemoReversal = require("./memoReversalSql"); // Phase 4F
 // Ending Payable = Beginning Payable + Payables + Credit Memos - Payments
 // - Debit Memos.
 
-// The same APV recognition as agingReportService.js's AP branch: Posted only
-// (Draft / Cancelled / Void APVs are not payables - decided 2026-11-10) and
-// not reversed by a Posted APV_REVERSAL JV.
-// Multi-Branch Phase C-2A: built per call (not once at load) so postedOnlySql()
-// can apply the report request's branch scope.
-const apReversalExclusionSql = () => `
-  AND ${postedOnlySql("h")}
-  AND NOT EXISTS (
-    SELECT 1 FROM jv_headers rev
-     WHERE rev.company_id = h.company_id
-       AND rev.source_module = 'APV_REVERSAL'
-       AND rev.source_reference_id = h.id
-       AND UPPER(rev.status) = 'POSTED'
-  )
-`;
+// APV recognition: Posted only (Draft / Cancelled / Void APVs are not
+// payables - decided 2026-11-10). Phase 4F.2A: a reversed APV is no longer
+// excluded from EVERY period (that rewrote periods before its reversal); it
+// stays a payable on its own date and its reversal is a negative payable on
+// the reversal date (fetchApvPayables), like the AP Statement (Phase 4F.1).
+// Multi-Branch Phase C-2A: built per call so postedOnlySql() applies the
+// report request's branch scope.
+
+// The first Posted reversing JV of an original (a legacy duplicate is not
+// counted twice), aliased rj; the caller requires the original to be Posted.
+const firstReversalSql = (sourceModule) => `
+      AND rj.source_module = '${sourceModule}' AND UPPER(rj.status) = 'POSTED'
+      AND rj.id = (SELECT MIN(r1.id) FROM jv_headers r1
+                    WHERE r1.company_id = rj.company_id AND r1.source_module = '${sourceModule}'
+                      AND r1.source_reference_id = rj.source_reference_id AND UPPER(r1.status) = 'POSTED')
+      AND ${postedOnlySql("rj")}`;
 
 async function getSuppliersInScope({ companyId, partyId }) {
   if (partyId) {
@@ -81,10 +82,20 @@ async function fetchApvPayables(companyId, to) {
       ${ControlAmount.baseOriginalExpr("APV", "h", "ca")} AS amount
     FROM apv_headers h
     LEFT JOIN ${ControlAmount.aggregateSql("APV")} ca ON ca.doc_id = h.id
-    WHERE h.transaction_date <= ? AND h.company_id = ?
-      ${apReversalExclusionSql()}
+    WHERE h.transaction_date <= ? AND h.company_id = ? AND ${postedOnlySql("h")}
+
+    UNION ALL
+
+    -- Phase 4F.2A: a reversed APV's reversal, a negative payable on the reversal date.
+    SELECT h.id, h.supplier_id AS party_id,
+      DATE_FORMAT(rj.transaction_date, '%Y-%m-%d') AS transaction_date,
+      -${ControlAmount.baseOriginalExpr("APV", "h", "ca")} AS amount
+    FROM jv_headers rj
+    JOIN apv_headers h ON h.id = rj.source_reference_id AND h.company_id = rj.company_id
+    LEFT JOIN ${ControlAmount.aggregateSql("APV")} ca ON ca.doc_id = h.id
+    WHERE rj.transaction_date <= ? AND rj.company_id = ? AND UPPER(h.status) = 'POSTED'${firstReversalSql("APV_REVERSAL")}
     `,
-    [to, companyId]
+    [to, companyId, to, companyId]
   );
   return rows;
 }
@@ -111,8 +122,11 @@ async function fetchApvPayments(companyId, to) {
       apv.supplier_id AS party_id
     FROM transaction_applications ta
     JOIN apv_headers apv ON apv.id = ta.source_id
+    JOIN cv_headers pay_cv ON pay_cv.id = ta.applied_id
     WHERE ta.source_type = 'APV' AND ta.applied_type = 'CV'
       AND ta.application_date <= ? AND apv.company_id = ?
+      -- Phase 4F.2A: a Posted CV allocation only (never a Draft), in the report branch scope
+      AND ${postedOnlySql("pay_cv")}
     `,
     [to, companyId]
   );
@@ -127,10 +141,45 @@ async function fetchApBeginningPayments(companyId, to) {
     FROM transaction_applications ta
     JOIN arap_beginning_balance_lines bbl ON bbl.id = ta.source_id
     JOIN arap_beginning_balance_headers bblh ON bblh.id = bbl.header_id
+    JOIN cv_headers pay_cv ON pay_cv.id = ta.applied_id
     WHERE ta.source_type = 'AP_BEGINNING' AND ta.applied_type = 'CV'
       AND ta.application_date <= ? AND bblh.company_id = ?
+      -- Phase 4F.2A: Posted CVs only, in the report branch scope
+      AND ${postedOnlySql("pay_cv")}
     `,
     [to, companyId]
+  );
+  return rows;
+}
+
+// Phase 4F.2A: a REVERSED CV's payment. Reversing a CV deletes its
+// transaction_applications rows (voidCancelService.unwindCvApplications), so
+// the two queries above lose it in every period, including those before the
+// reversal. Its allocation is restored here from the CV's AP control amount:
+// a Posted CV must allocate EXACTLY what it moves on the AP control account
+// (controlAmountService.assertControlAmountFullyApplied, since 2026-11-19 -
+// unallocated payments are refused), so that amount is what the deleted rows
+// held. One row on the CV's date, its opposite on the reversal date: a period
+// before the reversal keeps the payment, a period containing it nets to zero.
+// Restored only for a CV with a flagged AP control line (the rule above
+// applies) and no surviving application rows (never counted twice).
+async function fetchReversedCvPayments(companyId, to) {
+  const settled = ControlAmount.paymentSettledExpr("CV", "h.total_credit", "ca");
+  const common = `
+    FROM jv_headers rj
+    JOIN cv_headers h ON h.id = rj.source_reference_id AND h.company_id = rj.company_id
+    LEFT JOIN ${ControlAmount.aggregateSql("CV")} ca ON ca.doc_id = h.id
+    WHERE rj.company_id = ? AND UPPER(h.status) = 'POSTED' AND COALESCE(ca.has_control, 0) = 1
+      AND NOT EXISTS (SELECT 1 FROM transaction_applications ta WHERE ta.applied_type = 'CV' AND ta.applied_id = h.id)${firstReversalSql("CV_REVERSAL")}`;
+  const [rows] = await pool.execute(
+    `
+    SELECT h.payee_id AS party_id, DATE_FORMAT(h.transaction_date, '%Y-%m-%d') AS application_date, ${settled} AS amount
+    ${common} AND h.transaction_date <= ? AND ${postedOnlySql("h")}
+    UNION ALL
+    SELECT h.payee_id AS party_id, DATE_FORMAT(rj.transaction_date, '%Y-%m-%d') AS application_date, -${settled} AS amount
+    ${common} AND rj.transaction_date <= ?
+    `,
+    [companyId, to, companyId, to]
   );
   return rows;
 }
@@ -182,12 +231,13 @@ function sumFor(rows, partyId, dateField, amountField, { before, from, to } = {}
 async function getApPayablesAndPayments({ from, to, companyId, partyId }) {
   const suppliers = await getSuppliersInScope({ companyId, partyId });
 
-  const [apvRows, apBeginningRows, apvPaymentRows, apBeginningPaymentRows, memoRows] = await Promise.all([
+  const [apvRows, apBeginningRows, apvPaymentRows, apBeginningPaymentRows, memoRows, reversedCvRows] = await Promise.all([
     fetchApvPayables(companyId, to),
     fetchApBeginningPayables(companyId, to),
     fetchApvPayments(companyId, to),
     fetchApBeginningPayments(companyId, to),
     fetchSupplierMemos(companyId, to),
+    fetchReversedCvPayments(companyId, to), // Phase 4F.2A
   ]);
 
   const debitMemoRows = memoRows.filter((m) => m.memo_type === "DEBIT");
@@ -198,7 +248,8 @@ async function getApPayablesAndPayments({ from, to, companyId, partyId }) {
       sumFor(apvRows, s.id, "transaction_date", "amount", { before: from }) +
       sumFor(apBeginningRows, s.id, "transaction_date", "amount", { before: from }) -
       sumFor(apvPaymentRows, s.id, "application_date", "amount", { before: from }) -
-      sumFor(apBeginningPaymentRows, s.id, "application_date", "amount", { before: from });
+      sumFor(apBeginningPaymentRows, s.id, "application_date", "amount", { before: from }) -
+      sumFor(reversedCvRows, s.id, "application_date", "amount", { before: from });
 
     const payables =
       sumFor(apvRows, s.id, "transaction_date", "amount", { from, to }) +
@@ -206,7 +257,8 @@ async function getApPayablesAndPayments({ from, to, companyId, partyId }) {
 
     const payments =
       sumFor(apvPaymentRows, s.id, "application_date", "amount", { from, to }) +
-      sumFor(apBeginningPaymentRows, s.id, "application_date", "amount", { from, to });
+      sumFor(apBeginningPaymentRows, s.id, "application_date", "amount", { from, to }) +
+      sumFor(reversedCvRows, s.id, "application_date", "amount", { from, to });
 
     const debitMemos = sumFor(debitMemoRows, s.id, "transaction_date", "total_debit", { from, to });
     const creditMemos = sumFor(creditMemoRows, s.id, "transaction_date", "total_credit", { from, to });

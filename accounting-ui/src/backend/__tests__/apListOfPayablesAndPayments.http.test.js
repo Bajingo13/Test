@@ -480,11 +480,18 @@ describe("route does not mutate anything and reuses canonical services (source g
     expect(svcSrc).not.toMatch(/cv_headers\.total_credit AS (amount|payment)/i);
   });
 
-  test("35. ApListOfPayablesPaymentsService.js reuses the EXACT Posted-only + reversal-JV predicate agingReportService.js's own AP branch uses", () => {
+  // Phase 4F.2A: the payables report no longer copies aging's as-of exclusion
+  // verbatim - excluding a reversed APV from EVERY period rewrote periods
+  // before the reversal. It stays Posted-only and recognises the reversal as
+  // a dated negative payable (firstReversalSql("APV_REVERSAL")); aging keeps
+  // its own as-of predicate unchanged.
+  test("35. ApListOfPayablesPaymentsService.js is Posted-only and recognises an APV reversal on its date (never an all-period exclusion); aging keeps its predicate", () => {
     const svcSrc = fs.readFileSync(path.join(__dirname, "../services/ApListOfPayablesPaymentsService.js"), "utf8");
     const agingSrc = fs.readFileSync(path.join(__dirname, "../services/agingReportService.js"), "utf8");
-    expect(svcSrc).toMatch(/AND \$\{postedOnlySql\("h"\)\}\s+AND NOT EXISTS \(/);
-    expect(svcSrc).toMatch(/source_module = 'APV_REVERSAL'/);
+    expect(svcSrc).toMatch(/AND \$\{postedOnlySql\("h"\)\}/);
+    expect(svcSrc).toMatch(/firstReversalSql\("APV_REVERSAL"\)/);
+    expect(svcSrc).not.toMatch(/apReversalExclusionSql/);
+    expect(svcSrc).not.toMatch(/NOT EXISTS \(\s*SELECT 1 FROM jv_headers rev/);
     expect(agingSrc).toMatch(/AND \$\{postedOnlySql\("h"\)\}\s+AND NOT EXISTS \(/);
     expect(agingSrc).toMatch(/source_module = 'APV_REVERSAL'/);
     // the old Draft-including predicate is gone from both
