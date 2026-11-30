@@ -12,6 +12,7 @@ import {
   HandCoins,
   FileWarning,
   Repeat,
+  FileUp,
 } from "lucide-react";
 
 export const TRANSACTIONS_MENU = [
@@ -27,6 +28,7 @@ export const TRANSACTIONS_MENU = [
   { id: "official-receipts", label: "Official Receipts", icon: Receipt, path: "/transactions/or" },
   { id: "check-voucher", label: "Check Voucher", icon: FileCheck2, path: "/transactions/cv" },
   { id: "journal-voucher", label: "Journal Voucher", icon: BookOpenCheck, path: "/transactions/jv" },
+  { id: "journal-voucher-import", label: "Journal Voucher Import", icon: FileUp, path: "/transactions/jv-import" }, // Phase 5A
   {
     id: "accounts-payable-group",
     label: "Accounts Payable",

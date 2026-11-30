@@ -294,6 +294,13 @@ const MIGRATION_ORDER = [
   // any existing table or row). Must run after the baseline creates
   // transaction_applications.
   "phase4f2b_transaction_application_history_migration.sql",
+  // Phase 5A: transaction import framework (JV first) - three new tables
+  // (batches, rows, created-document links) and TRANSACTIONS.IMPORT / CREATE,
+  // granted to NO role (explicit granted = 0 rows for every non-SUPER_ADMIN
+  // role and every permission template, so the older blanket grants can never
+  // pick it up). Additive only. Must run after user_access_control_migration.sql
+  // and the permission templates migration.
+  "phase5a_transaction_import_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

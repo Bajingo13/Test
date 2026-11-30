@@ -42,6 +42,9 @@ const PATH_PERMISSIONS = {
   "/transactions/or": ["TRANSACTIONS.OR", "VIEW"],
   "/transactions/cv": ["TRANSACTIONS.CV", "VIEW"],
   "/transactions/jv": ["TRANSACTIONS.JV", "VIEW"],
+  // Phase 5A: shown only to users explicitly granted Transaction Import (the
+  // page and every API route also require TRANSACTIONS.JV / CREATE).
+  "/transactions/jv-import": ["TRANSACTIONS.IMPORT", "CREATE"],
   "/transactions/apv": ["TRANSACTIONS.APV", "VIEW"],
   "/transactions/rfp": ["TRANSACTIONS.RFP", "VIEW"],
   "/transactions/purchase-order": ["TRANSACTIONS.PURCHASE_ORDER", "VIEW"],

@@ -1,0 +1,66 @@
+/* Phase 5A - Journal Voucher Import. Theme tokens only (theme.css), so light
+   and dark follow the app; stacks on narrow screens. */
+.jvi-page { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; color: var(--text-primary); }
+.jvi-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.jvi-title { margin: 0 0 6px; font-size: 24px; color: var(--text-primary); }
+.jvi-muted { color: var(--text-secondary); font-size: 14px; margin: 0; }
+.jvi-template { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.jvi-link, .jvi-link-text { border: none; background: none; padding: 0; color: var(--accent-blue); font-weight: 700; cursor: pointer; text-decoration: underline; font-size: 14px; }
+.jvi-link:focus-visible, .jvi-btn:focus-visible, .jvi-field select:focus-visible, .jvi-doc summary:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+
+.jvi-card { background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 14px; padding: 18px; margin-bottom: 16px; box-shadow: 0 6px 18px rgba(var(--shadow-rgb), 0.06); }
+.jvi-h2 { margin: 0 0 14px; font-size: 17px; color: var(--text-primary); }
+.jvi-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; max-width: 420px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.jvi-field select { padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border-color-strong); background: var(--bg-surface); color: var(--text-primary); font-size: 14px; }
+
+.jvi-drop { position: relative; border: 2px dashed var(--border-color-strong); border-radius: 12px; background: var(--bg-surface-muted); transition: border-color 0.15s, background 0.15s; }
+.jvi-drop--over { border-color: var(--accent-blue); background: var(--info-bg); }
+.jvi-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.jvi-file:focus-visible + .jvi-drop-label { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.jvi-drop-label { display: block; padding: 26px 16px; text-align: center; cursor: pointer; color: var(--text-primary); font-size: 14px; border-radius: 10px; overflow-wrap: anywhere; }
+
+.jvi-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.jvi-btn { border: 1px solid var(--border-color-strong); background: var(--bg-surface); color: var(--text-primary); border-radius: 10px; padding: 9px 16px; font-weight: 700; font-size: 14px; cursor: pointer; }
+.jvi-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.jvi-btn--primary { background: var(--accent-blue); border-color: var(--accent-blue); color: var(--accent-text, #fff); }
+.jvi-btn--primary:hover:not(:disabled) { background: var(--accent-blue-hover); }
+.jvi-btn:disabled { background: var(--bg-disabled); color: var(--text-muted); border-color: var(--border-color); cursor: not-allowed; }
+
+.jvi-banner { border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; font-size: 14px; }
+.jvi-banner--error { background: var(--danger-bg); color: var(--danger-text); }
+.jvi-banner--success { background: var(--success-bg); color: var(--success-text); }
+.jvi-banner--warning { background: var(--warning-bg); color: var(--warning-text); }
+.jvi-banner:focus { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.jvi-created { margin: 8px 0 0; padding-left: 20px; columns: 2 220px; }
+
+.jvi-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.jvi-stats > div { background: var(--bg-surface-muted); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.jvi-stats span { font-size: 12px; color: var(--text-secondary); }
+.jvi-stats strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.jvi-ok { color: var(--success-text); }
+.jvi-bad { color: var(--danger-text); }
+
+.jvi-docs { display: flex; flex-direction: column; gap: 8px; }
+.jvi-doc { border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-surface); }
+.jvi-doc--bad { border-color: var(--danger); }
+.jvi-doc summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; cursor: pointer; list-style-position: inside; }
+.jvi-amount { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text-secondary); }
+.jvi-pill { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 700; background: var(--neutral-bg); color: var(--neutral-text); }
+.jvi-pill--bad { background: var(--danger-bg); color: var(--danger-text); }
+.jvi-pill--ok { background: var(--success-bg); color: var(--success-text); }
+.jvi-errors { margin: 0 12px 10px; padding-left: 20px; color: var(--danger-text); font-size: 13px; }
+.jvi-errors--inline { margin: 4px 0 0; }
+
+.jvi-table-wrap { overflow-x: auto; }
+.jvi-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.jvi-table th, .jvi-table td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border-color); vertical-align: top; }
+.jvi-table th { color: var(--text-secondary); font-weight: 700; background: var(--bg-surface-muted); }
+.jvi-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jvi-row--bad td { background: var(--danger-bg); }
+
+@media (max-width: 640px) {
+  .jvi-page { padding: 16px 16px 40px; }
+  .jvi-actions { justify-content: stretch; }
+  .jvi-actions .jvi-btn { flex: 1 1 100%; }
+  .jvi-amount { margin-left: 0; width: 100%; }
+}

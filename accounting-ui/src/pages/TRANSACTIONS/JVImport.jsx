@@ -1,0 +1,296 @@
+import { useEffect, useRef, useState } from "react";
+import usePermissions from "../../hooks/usePermissions";
+import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
+import { useActiveBranch } from "../../context/ActiveBranchContext";
+import { authHeaders } from "../../utils/authSession";
+import "./JVImport.css";
+
+const API_BASE = import.meta.env.VITE_API_URL || "";
+
+function money(v) {
+  return Number(v || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Phase 5A - Journal Voucher import. Upload -> server-side preview (nothing is
+// saved) -> confirm (all vouchers or none, created as DRAFT). The server is the
+// only authority: it re-validates everything at confirmation, refuses a second
+// confirmation, and never posts. This page only reflects what it reports.
+export default function JVImport() {
+  const { can, loading: permsLoading } = usePermissions();
+  const { branches, loaded: branchesLoaded } = useAuthorizedBranches();
+  const { activeBranchId } = useActiveBranch();
+  const [branchId, setBranchId] = useState("");
+  const [file, setFile] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [result, setResult] = useState(null);
+  const [history, setHistory] = useState([]);
+  const commitInFlight = useRef(false);
+  const inputRef = useRef(null);
+  const resultRef = useRef(null);
+
+  const allowed = can("TRANSACTIONS.IMPORT", "CREATE") && can("TRANSACTIONS.JV", "CREATE");
+  const activeBranches = (branches || []).filter((b) => String(b.status || "ACTIVE").toUpperCase() === "ACTIVE");
+
+  useEffect(() => {
+    if (!branchesLoaded || branchId) return;
+    if (activeBranchId && activeBranches.some((b) => Number(b.id) === Number(activeBranchId))) setBranchId(String(activeBranchId));
+    else if (activeBranches.length === 1) setBranchId(String(activeBranches[0].id));
+  }, [branchesLoaded, activeBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function loadHistory() {
+    try {
+      const res = await fetch(`${API_BASE}/api/transaction-import/jv/batches`, { credentials: "include", headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) setHistory(data.batches || []);
+    } catch {
+      /* history is a convenience only */
+    }
+  }
+  useEffect(() => {
+    if (allowed) loadHistory();
+  }, [allowed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (result || (preview && !preview.canCommit)) resultRef.current?.focus();
+  }, [result, preview]);
+
+  function chooseFile(f) {
+    setError("");
+    setPreview(null);
+    setResult(null);
+    if (!f) return setFile(null);
+    const ext = (f.name.split(".").pop() || "").toLowerCase();
+    if (!["xlsx", "csv"].includes(ext)) {
+      setFile(null);
+      setError(ext === "xls" ? "Legacy .xls files are not supported. Save the file as .xlsx or .csv." : "Choose an .xlsx or .csv file.");
+      return;
+    }
+    setFile(f);
+  }
+
+  async function downloadTemplate(format) {
+    setError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/transaction-import/jv/template?format=${format}`, { credentials: "include", headers: authHeaders() });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.message || "The template could not be downloaded.");
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `jv-import-template.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError("Unable to connect to the server.");
+    }
+  }
+
+  async function runPreview() {
+    if (!file || busy) return;
+    setBusy(true);
+    setError("");
+    setPreview(null);
+    setResult(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      if (branchId) form.append("branchId", branchId);
+      const res = await fetch(`${API_BASE}/api/transaction-import/jv/preview`, { method: "POST", credentials: "include", headers: authHeaders(), body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setError(data.message || "The file could not be previewed.");
+      setPreview(data);
+      loadHistory();
+    } catch {
+      setError("Unable to connect to the server.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmImport() {
+    if (!preview || !preview.canCommit || busy || commitInFlight.current) return;
+    commitInFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/transaction-import/jv/commit`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ batchId: preview.batchId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.message || "The import could not be confirmed.");
+        if (data.code === "IMPORT_BATCH_ALREADY_COMMITTED") loadHistory();
+        return;
+      }
+      setResult(data);
+      setPreview(null);
+      setFile(null);
+      if (inputRef.current) inputRef.current.value = "";
+      loadHistory();
+    } catch {
+      setError("Unable to connect to the server. Check Recent imports before trying again.");
+    } finally {
+      commitInFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (permsLoading) return <div className="jvi-page"><p className="jvi-muted">Loading…</p></div>;
+  if (!allowed) {
+    return (
+      <div className="jvi-page">
+        <h1 className="jvi-title">Journal Voucher Import</h1>
+        <div className="jvi-banner jvi-banner--error" role="alert">
+          You do not have permission to import transactions. Importing needs both Journal Voucher Create and Transaction Import access - ask an administrator.
+        </div>
+      </div>
+    );
+  }
+
+  const s = preview?.summary;
+  return (
+    <div className="jvi-page">
+      <header className="jvi-header">
+        <div>
+          <h1 className="jvi-title">Journal Voucher Import</h1>
+          <p className="jvi-muted">Every imported voucher is saved as a <strong>Draft</strong>. Another authorized user reviews and posts it - you cannot post your own import.</p>
+        </div>
+        <div className="jvi-template">
+          <span className="jvi-muted">Template:</span>
+          <button type="button" className="jvi-link" onClick={() => downloadTemplate("xlsx")}>Excel (.xlsx)</button>
+          <button type="button" className="jvi-link" onClick={() => downloadTemplate("csv")}>CSV</button>
+        </div>
+      </header>
+
+      <section className="jvi-card" aria-labelledby="jvi-step1">
+        <h2 id="jvi-step1" className="jvi-h2">1. Choose the file</h2>
+        {activeBranches.length > 0 && (
+          <label className="jvi-field">
+            <span>Branch</span>
+            <select value={branchId} onChange={(e) => { setBranchId(e.target.value); setPreview(null); setResult(null); }} disabled={busy}>
+              <option value="">Select a branch…</option>
+              {activeBranches.map((b) => (
+                <option key={b.id} value={b.id}>{b.code ? `${b.code} - ${b.name}` : b.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div
+          className={`jvi-drop${dragging ? " jvi-drop--over" : ""}`}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); chooseFile(e.dataTransfer.files?.[0] || null); }}
+        >
+          <input ref={inputRef} id="jvi-file" type="file" accept=".xlsx,.csv" className="jvi-file" onChange={(e) => chooseFile(e.target.files?.[0] || null)} disabled={busy} />
+          <label htmlFor="jvi-file" className="jvi-drop-label">
+            {file ? <><strong>{file.name}</strong> <span className="jvi-muted">({Math.ceil(file.size / 1024)} KB) - choose another</span></> : <>Drag an .xlsx or .csv file here, or <span className="jvi-link-text">browse</span></>}
+          </label>
+        </div>
+        <div className="jvi-actions">
+          <button type="button" className="jvi-btn jvi-btn--primary" onClick={runPreview} disabled={!file || busy || (activeBranches.length > 1 && !branchId)}>
+            {busy && !preview ? "Checking…" : "Preview"}
+          </button>
+        </div>
+      </section>
+
+      {error && <div className="jvi-banner jvi-banner--error" role="alert">{error}</div>}
+
+      {result && (
+        <div className="jvi-banner jvi-banner--success" role="status" tabIndex={-1} ref={resultRef}>
+          <strong>{result.createdCount} Draft Journal Voucher(s) created.</strong> They are waiting for another authorized user to post them.
+          <ul className="jvi-created">
+            {result.created.map((c) => <li key={c.id}>{c.voucherNo} <span className="jvi-muted">({c.transactionDate}, {money(c.totalDebit)})</span></li>)}
+          </ul>
+        </div>
+      )}
+
+      {preview && (
+        <section className="jvi-card" aria-labelledby="jvi-step2">
+          <h2 id="jvi-step2" className="jvi-h2">2. Review{preview.branch ? ` - branch ${preview.branch.code}` : ""}</h2>
+          <div className="jvi-stats">
+            <div><span>Vouchers</span><strong>{s.totalDocuments}</strong></div>
+            <div><span>Ready</span><strong className="jvi-ok">{s.validDocuments}</strong></div>
+            <div><span>With errors</span><strong className={s.invalidDocuments ? "jvi-bad" : ""}>{s.invalidDocuments}</strong></div>
+            <div><span>Rows</span><strong>{s.totalRows}</strong></div>
+            <div><span>Total debit</span><strong>{money(s.totalDebit)}</strong></div>
+            <div><span>Total credit</span><strong>{money(s.totalCredit)}</strong></div>
+          </div>
+          {(preview.warnings || []).map((w) => <div key={w} className="jvi-banner jvi-banner--warning">{w}</div>)}
+          {!preview.canCommit && (
+            <div className="jvi-banner jvi-banner--error" role="alert" tabIndex={-1} ref={resultRef}>
+              {s.errorCount} problem(s) found. Nothing can be imported until the file is corrected - fix it and preview again.
+            </div>
+          )}
+          <div className="jvi-docs">
+            {preview.documents.map((d) => (
+              <details key={`${d.voucherNo}-${d.firstRow}`} className={`jvi-doc${d.status === "INVALID" ? " jvi-doc--bad" : ""}`} open={d.status === "INVALID"}>
+                <summary>
+                  <span className={`jvi-pill${d.status === "INVALID" ? " jvi-pill--bad" : ""}`}>{d.status === "INVALID" ? "Errors" : "Ready"}</span>
+                  <strong>{d.voucherNo || "(no voucher no)"}</strong>
+                  <span className="jvi-muted">{d.transactionDate || "no date"} · row {d.firstRow} · {d.lines.length} line(s)</span>
+                  <span className="jvi-amount">{money(d.totalDebit)} / {money(d.totalCredit)}</span>
+                </summary>
+                {d.errors.length > 0 && (
+                  <ul className="jvi-errors">{d.errors.map((e, i) => <li key={i}>Row {e.row} · {e.column}: {e.message}</li>)}</ul>
+                )}
+                <div className="jvi-table-wrap">
+                  <table className="jvi-table">
+                    <thead><tr><th scope="col">Row</th><th scope="col">Account</th><th scope="col">Particulars</th><th scope="col">Gen Ref</th><th scope="col" className="num">Debit</th><th scope="col" className="num">Credit</th></tr></thead>
+                    <tbody>
+                      {d.lines.map((l) => (
+                        <tr key={l.row} className={l.errors.length ? "jvi-row--bad" : ""}>
+                          <td>{l.row}</td>
+                          <td>{l.accountCode}{l.accountTitle ? <span className="jvi-muted"> - {l.accountTitle}</span> : null}
+                            {l.errors.length > 0 && <ul className="jvi-errors jvi-errors--inline">{l.errors.map((e, i) => <li key={i}>{e.column}: {e.message}</li>)}</ul>}
+                          </td>
+                          <td>{l.particulars}</td>
+                          <td>{l.genRef}</td>
+                          <td className="num">{l.debit ? money(l.debit) : ""}</td>
+                          <td className="num">{l.credit ? money(l.credit) : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            ))}
+          </div>
+          <div className="jvi-actions">
+            <button type="button" className="jvi-btn" onClick={() => { setPreview(null); inputRef.current?.click(); }} disabled={busy}>Choose another file</button>
+            <button type="button" className="jvi-btn jvi-btn--primary" onClick={confirmImport} disabled={!preview.canCommit || busy}>
+              {busy ? "Importing…" : `Import ${s.validDocuments} voucher(s) as Draft`}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section className="jvi-card" aria-labelledby="jvi-history">
+        <h2 id="jvi-history" className="jvi-h2">Recent imports</h2>
+        {history.length === 0 ? <p className="jvi-muted">No JV imports yet.</p> : (
+          <div className="jvi-table-wrap">
+            <table className="jvi-table">
+              <thead><tr><th scope="col">#</th><th scope="col">File</th><th scope="col">Branch</th><th scope="col">Status</th><th scope="col" className="num">Vouchers</th><th scope="col" className="num">Created</th><th scope="col">By</th><th scope="col">When</th></tr></thead>
+              <tbody>
+                {history.map((b) => (
+                  <tr key={b.id}>
+                    <td>{b.id}</td><td>{b.fileName}</td><td>{b.branchCode || "-"}</td>
+                    <td><span className={`jvi-pill${b.status === "INVALID" ? " jvi-pill--bad" : b.status === "COMMITTED" ? " jvi-pill--ok" : ""}`}>{b.status === "PREVIEWED" ? "Not confirmed" : b.status === "INVALID" ? "Had errors" : "Imported"}</span></td>
+                    <td className="num">{b.totalDocuments}</td><td className="num">{b.createdCount}</td><td>{b.createdBy}</td>
+                    <td>{b.committedAt || b.createdAt ? new Date(b.committedAt || b.createdAt).toLocaleString() : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

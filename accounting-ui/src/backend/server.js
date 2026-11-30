@@ -8475,6 +8475,8 @@ app.use("/api/dashboard", require("./routes/dashboard.routes"));
 app.use("/api/bank-recon", require("./routes/bankRecon.routes"));
 app.use("/api/ai/bank-recon", require("./routes/aiRecon.routes"));
 app.use("/api/beginning-balances", require("./routes/beginningBalanceImport.routes"));
+// Phase 5A: Transaction Upload / Import (JV) - Draft only, TRANSACTIONS.IMPORT + module CREATE.
+app.use("/api/transaction-import", require("./routes/transactionImport.routes"));
 // Global report date standard: dateMode=range|asof is validated and translated
 // here, ahead of every /api/reports route. See lib/reportPeriod.js.
 app.use("/api/reports", reportPeriodMiddleware);
