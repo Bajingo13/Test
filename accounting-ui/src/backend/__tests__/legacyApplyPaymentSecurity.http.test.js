@@ -392,7 +392,8 @@ describe("Source guards - other implementations and protected files untouched", 
   });
 
   test("Phase 2 CREATE audit code remains intact", () => {
-    const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    // Phase 5C.1: Invoice CREATE moved verbatim to services/invoiceCreateService.js - read both.
+    const src = fs.readFileSync(require.resolve("../server.js"), "utf8") + fs.readFileSync(require.resolve("../services/invoiceCreateService.js"), "utf8");
     expect(src).toMatch(/module: "INV",\s*\n\s*entityType: "INV",\s*\n\s*entityId: invoiceId,\s*\n\s*companyId,\s*\n\s*action: "CREATE",/);
   });
 

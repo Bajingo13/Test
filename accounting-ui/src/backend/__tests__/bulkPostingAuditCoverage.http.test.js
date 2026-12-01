@@ -399,7 +399,8 @@ describe("Rollback removes both posting and audit events (17)", () => {
 
 describe("Existing audit coverage remains intact (18)", () => {
   test("18. existing CREATE/EDIT/DELETE/payment audit source code is byte-unchanged by this phase", () => {
-    const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    // Phase 5B.2 / 5C.1: CV and Invoice CREATE moved verbatim into their create services - read them too.
+    const src = fs.readFileSync(require.resolve("../server.js"), "utf8") + fs.readFileSync(require.resolve("../services/invoiceCreateService.js"), "utf8") + fs.readFileSync(require.resolve("../services/cvCreateService.js"), "utf8");
     expect(src).toMatch(/module: "INV",\s*\n\s*entityType: "INV",\s*\n\s*entityId: invoiceId,\s*\n\s*companyId,\s*\n\s*action: "CREATE",/);
     // Phase 4C: the Invoice form save is EDIT, or POST for the one Draft -> Posted request
     expect(src).toMatch(/action: postingGate\.isPosting \? "POST" : "EDIT",\s*\n\s*description: `Invoice \$\{normalizeVoucherNo\(voucherNo\)\} \$\{postingGate\.isPosting \? "posted" : "edited"\}`,/);

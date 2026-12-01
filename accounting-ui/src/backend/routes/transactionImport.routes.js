@@ -16,6 +16,7 @@ const TYPES = {
   jv: { importer: require("../services/jvImportService"), moduleKey: "TRANSACTIONS.JV" },
   apv: { importer: require("../services/apvImportService"), moduleKey: "TRANSACTIONS.APV" },
   cv: { importer: require("../services/cvImportService"), moduleKey: "TRANSACTIONS.CV" }, // Phase 5B.2
+  invoice: { importer: require("../services/invoiceImportService"), moduleKey: "TRANSACTIONS.INVOICE" }, // Phase 5C.1
 };
 
 const router = express.Router();

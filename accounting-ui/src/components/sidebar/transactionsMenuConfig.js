@@ -22,6 +22,7 @@ export const TRANSACTIONS_MENU = [
     children: [
       { id: "invoice", label: "Invoice", icon: FileText, path: "/transactions/invoice" },
       { id: "quotation", label: "Quotation", icon: FileSignature, path: "/transactions/quotation" },
+      { id: "invoice-import", label: "Invoice Import", icon: FileUp, path: "/transactions/invoice-import" }, // Phase 5C.1
     ],
   },
   { id: "recurring-transactions", label: "Recurring Transactions", icon: Repeat, path: "/transactions/recurring" },

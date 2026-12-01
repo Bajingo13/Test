@@ -17,6 +17,11 @@ export const IMPORT_TYPES = {
     slug: "cv", moduleKey: "TRANSACTIONS.CV", title: "Check Voucher Import", noun: "CV", nounPlural: "CVs", party: "Supplier",
     note: "LINE rows are the CV's accounting lines; APPLY rows allocate the payment to APVs / AP beginning balances. Imported CVs settle nothing until another user posts them. Base currency only; no VAT / EWT.",
   },
+  // Phase 5C.1
+  invoice: {
+    slug: "invoice", moduleKey: "TRANSACTIONS.INVOICE", title: "Sales Invoice Import", noun: "Invoice", nounPlural: "Invoices", party: "Customer",
+    note: "One row per sales line with its VAT Code and Amount Basis - the server builds the receivable, revenue and Output VAT lines with the structured VAT entries. VAT-registered companies, base currency only; no EWT or discounts. Invoice numbers must be inside the approved serial range.",
+  },
 };
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
@@ -277,7 +282,7 @@ export default function TransactionImport({ type = "jv" }) {
                 <summary>
                   <span className={`jvi-pill${d.status === "INVALID" ? " jvi-pill--bad" : d.warnings && d.warnings.length ? " jvi-pill--warn" : ""}`}>{d.status === "INVALID" ? "Errors" : d.warnings && d.warnings.length ? "Ready - check warnings" : "Ready"}</span>
                   <strong>{d.voucherNo || "(no voucher no)"}</strong>
-                  <span className="jvi-muted">{d.transactionDate || "no date"}{T.party && d.supplierCode ? ` · ${T.party} ${d.supplierCode}${d.supplierName ? ` - ${d.supplierName}` : ""}` : ""}{d.dueDate && d.dueDate !== d.transactionDate ? ` · due ${d.dueDate}` : ""} · row {d.firstRow} · {d.lines.length} line(s)</span>
+                  <span className="jvi-muted">{d.transactionDate || "no date"}{T.party && (d.supplierCode || d.customerCode) ? ` · ${T.party} ${d.supplierCode || d.customerCode}${d.supplierName || d.customerName ? ` - ${d.supplierName || d.customerName}` : ""}` : ""}{d.dueDate && d.dueDate !== d.transactionDate ? ` · due ${d.dueDate}` : ""} · row {d.firstRow} · {d.lines.length} line(s)</span>
                   <span className="jvi-amount">{money(d.totalDebit)} / {money(d.totalCredit)}</span>
                 </summary>
                 {d.errors.length > 0 && (
@@ -285,6 +290,30 @@ export default function TransactionImport({ type = "jv" }) {
                 )}
                 {Array.isArray(d.warnings) && d.warnings.length > 0 && (
                   <ul className="jvi-warnings" aria-label="Warnings">{d.warnings.map((w, i) => <li key={i}>Row {w.row} · {w.column}: {w.message}</li>)}</ul>
+                )}
+                {Array.isArray(d.sales) && d.sales.length > 0 && (
+                  <div className="jvi-table-wrap">
+                    <table className="jvi-table">
+                      <caption className="jvi-caption">Sales lines{d.vatSummary ? ` · Vatable ${money(d.vatSummary.vatable)} · Zero-rated ${money(d.vatSummary.zeroRated)} · Exempt ${money(d.vatSummary.exempt)} · VAT ${money(d.vatSummary.vat)} · Total ${money(d.vatSummary.gross)}` : ""}</caption>
+                      <thead><tr><th scope="col">Row</th><th scope="col">Revenue account</th><th scope="col">VAT code</th><th scope="col">Basis</th><th scope="col" className="num">Amount</th><th scope="col" className="num">Net</th><th scope="col" className="num">VAT</th><th scope="col" className="num">Gross</th></tr></thead>
+                      <tbody>
+                        {d.sales.map((x) => (
+                          <tr key={x.row} className={x.errors.length ? "jvi-row--bad" : ""}>
+                            <td>{x.row}</td>
+                            <td>{x.accountCode}
+                              {x.errors.length > 0 && <ul className="jvi-errors jvi-errors--inline">{x.errors.map((e, i) => <li key={i}>{e.column}: {e.message}</li>)}</ul>}
+                            </td>
+                            <td>{x.vatCode}{x.treatment ? <span className="jvi-muted"> ({x.treatment})</span> : null}</td>
+                            <td>{x.basis}</td>
+                            <td className="num">{x.amount ? money(x.amount) : ""}</td>
+                            <td className="num">{x.netAmount == null ? "" : money(x.netAmount)}</td>
+                            <td className="num">{x.vatAmount == null ? "" : money(x.vatAmount)}</td>
+                            <td className="num">{x.grossAmount == null ? "" : money(x.grossAmount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
                 {Array.isArray(d.allocations) && d.allocations.length > 0 && (
                   <div className="jvi-table-wrap">
@@ -312,7 +341,7 @@ export default function TransactionImport({ type = "jv" }) {
                   <table className="jvi-table">
                     <thead><tr><th scope="col">Row</th><th scope="col">Account</th><th scope="col">Particulars</th><th scope="col">Gen Ref</th><th scope="col" className="num">Debit</th><th scope="col" className="num">Credit</th></tr></thead>
                     <tbody>
-                      {d.lines.map((l) => (
+                      {(d.journalLines && d.journalLines.length ? d.journalLines.map((l, i) => ({ ...l, row: `gen-${i}`, genRef: l.vatEntry ? "VAT entry" : "", errors: [] })) : d.lines).map((l) => (
                         <tr key={l.row} className={l.errors.length ? "jvi-row--bad" : ""}>
                           <td>{l.row}</td>
                           <td>{l.accountCode}{l.accountTitle ? <span className="jvi-muted"> - {l.accountTitle}</span> : null}

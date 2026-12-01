@@ -462,7 +462,8 @@ describe("Company scope for the new EDIT audit events", () => {
 describe("Existing behavior remains unchanged", () => {
   test("16. CREATE audit coverage (Phase 2) remains intact - source assertions", () => {
     const fs = require("fs");
-    const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    // Phase 5C.1: Invoice CREATE moved verbatim to services/invoiceCreateService.js - read both.
+    const src = fs.readFileSync(require.resolve("../server.js"), "utf8") + fs.readFileSync(require.resolve("../services/invoiceCreateService.js"), "utf8");
     expect(src).toMatch(/module: "INV",\s*\n\s*entityType: "INV",\s*\n\s*entityId: invoiceId,\s*\n\s*companyId,\s*\n\s*action: "CREATE",/);
     expect(src).toMatch(/module: "QUOTATION",\s*\n\s*entityType: "QUOTATION",\s*\n\s*entityId: quotationId,\s*\n\s*companyId,\s*\n\s*action: "CREATE",/);
   });
