@@ -18,6 +18,7 @@ const { assertRequiredTransactionLines } = require("./transactionLineValidation"
 const { assertWriteStatus } = require("./voidCancelService");
 const { updateApvPaymentStatus } = require("./paymentApplicationService");
 const { resolveTransactionParty } = require("./transactionPartyService");
+const { assertApvTaxLines } = require("./apvTaxLineGuard"); // Phase 5B.1B
 // Multi-Branch Phase C-1: the APV is branch-owned (lazy: avoids a require cycle).
 const txBranch = () => require("./transactionBranchEnforcement");
 
@@ -128,6 +129,9 @@ async function createApvRecord(conn, { user, body, resolveCompanyId, branchId: f
   await assertVoucherNoUnique(conn, { module: "APV", companyId, voucherNo });
   await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate, operation: "CREATE", user }, conn);
   assertRequiredTransactionLines(lines);
+  // Phase 5B.1B: tax-control accounts only with their structured VAT / EWT entry
+  // (and such entries only on those accounts) - the form's rule, now server-side.
+  await assertApvTaxLines(conn, { lines });
   const currencyResult = await TransactionCurrencyService.resolveTransactionCurrency({
     user, companyId, transactionType: "APV", transactionId: null, currencyPayload: currency,
     lines, grossAmount: foreignGross, vatKeyword: "input vat", taxWithheldAmount: ewt.taxWithheldAmount,

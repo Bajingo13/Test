@@ -78,7 +78,9 @@ beforeAll(async () => {
   apId = await makeAccount("PH7CAP", "Accounts Payable", "LIABILITY");
   outputVatId = await makeAccount("PH7COVAT", "Output VAT Payable", "LIABILITY");
   inputVatId = await makeAccount("PH7CIVAT", "Input VAT Receivable", "ASSET");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'INPUT VAT')", [inputVatId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   ewtPayableId = await makeAccount("PH7CEWT", "Withholding Tax Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [ewtPayableId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
 
   custId = await makeParty("PH7C-CUST", "CUSTOMER", "PH7C Customer Original", "111-222-333-000", "Original Address, Manila");
   suppId = await makeParty("PH7C-SUPP", "SUPPLIER", "PH7C Supplier Original", "444-555-666-000", "Original Supplier Address, Cebu");
@@ -664,10 +666,15 @@ describe("Phase 7C - Multi-currency consistency (spec section 46)", () => {
 
     // Reopen Draft and save again unchanged - must not double-convert.
     const getRes = await request(app).get(`/api/apv/${apvId}`).set("Authorization", `Bearer ${token}`);
+    // Phase 5B.1B: re-attach each line's tax entry by line id, exactly as the
+    // APV form does on reload (dropping it would silently remove the VAT
+    // schedule row - the backend tax-line guard now refuses that).
+    const reloadedEntries = new Map((getRes.body.taxEntries || []).map((t) => [Number(t.lineId), t]));
     const reloadedLines = getRes.body.lines.map((l) => ({
       accountId: l.accountId, accountCode: l.accountCode, accountTitle: l.accountTitle,
       particulars: l.particulars, genRef: l.genRef, genName: l.genName,
       debit: l.foreignDebit ?? l.debit, credit: l.foreignCredit ?? l.credit,
+      ...(reloadedEntries.has(Number(l.id)) ? { taxEntry: reloadedEntries.get(Number(l.id)) } : {}),
     }));
     const resaveRes = await request(app).put(`/api/apv/${apvId}`).set("Authorization", `Bearer ${token}`).send({
       voucherNo: "PH7C-APV-FX", supplierId: suppId, supplierName: "PH7C Supplier Original",

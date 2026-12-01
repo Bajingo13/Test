@@ -45,10 +45,12 @@ beforeAll(async () => {
   revId = await mkAcc("PH7J-REV", "Sales Revenue", "INCOME");
   ovatId = await mkAcc("PH7J-OVAT", "Output VAT Payable", "LIABILITY");
   ivatId = await mkAcc("PH7J-IVAT", "Input VAT Receivable", "ASSET");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'INPUT VAT')", [ivatId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   expId = await mkAcc("PH7J-EXP", "Purchases Expense", "EXPENSE");
   apId = await mkAcc("PH7J-AP", "Accounts Payable", "LIABILITY");
   ewtRcvId = await mkAcc("PH7J-EWTR", "Creditable Withholding Tax Receivable", "ASSET");
   ewtPayId = await mkAcc("PH7J-EWTP", "Withholding Tax Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [ewtPayId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   const [p] = await pool.execute("INSERT INTO general_libraries (company_id, code, party_type, name, status, tin, address1) VALUES (?, 'PH7J-C', 'CUSTOMER', 'PH7J Party', 'ACTIVE', '111-222-333-000', 'Manila')", [CO]);
   custId = p.insertId;
   // P1 (2026-11-18): APVs need a real SUPPLIER (server-side party rule); 'BOTH' is not an app party type.

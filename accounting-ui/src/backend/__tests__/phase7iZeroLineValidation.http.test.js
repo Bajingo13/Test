@@ -45,7 +45,9 @@ beforeAll(async () => {
   cashId = await mkAcc("PH7I-CASH", "Cash on Hand", "ASSET");
   ovatId = await mkAcc("PH7I-OVAT", "Output VAT Payable", "LIABILITY");
   ewtPayId = await mkAcc("PH7I-EWT", "Withholding Tax Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [ewtPayId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   inputVatId = await mkAcc("PH7I-IVAT", "Input VAT Receivable", "ASSET");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'INPUT VAT')", [inputVatId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   expId = await mkAcc("PH7I-EXP", "Purchases Expense", "EXPENSE");
   apId = await mkAcc("PH7I-AP", "Accounts Payable", "LIABILITY");
   ewtRcvId = await mkAcc("PH7I-EWTR", "Creditable Withholding Tax Receivable", "ASSET");

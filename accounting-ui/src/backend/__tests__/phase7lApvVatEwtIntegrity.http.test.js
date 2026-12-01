@@ -154,7 +154,10 @@ afterAll(async () => {
 
 describe("Phase 7L - Mandatory Behavioral Acceptance Example", () => {
   let apvId;
-  const lines = acceptanceLines();
+  // Phase 5B.1B: built lazily - at file load the account ids did not exist yet
+  // (the lines carried no account id); the APV tax-line guard refuses that.
+  let lines;
+  beforeAll(() => { lines = acceptanceLines(); });
 
   test("Posted APV: Dr Expense 10,000 / Dr Input VAT 1,200 / Cr EWT Payable 1,000 / Cr AP 10,200 - BALANCED", async () => {
     const res = await createApv({

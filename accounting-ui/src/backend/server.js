@@ -71,6 +71,7 @@ const AgingReportService = require("./services/agingReportService");
 const AccountingPeriodService = require("./services/accountingPeriodService");
 const TaxEntryService = require("./services/taxEntryService");
 const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = require("./services/apvCreateService");
+const { assertApvTaxLines } = require("./services/apvTaxLineGuard"); // Phase 5B.1B
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
 const MemoReversal = require("./services/memoReversalSql"); // Phase 4F
@@ -3505,6 +3506,9 @@ app.put("/api/apv/:id", authenticateToken, authorizePermission("TRANSACTIONS.APV
       await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate, operation: "EDIT", user: req.user }, conn);
     }
     assertRequiredTransactionLines(lines);
+    // Phase 5B.1B: same tax-line rule as create; lines this APV already has are
+    // carried through unchanged (recurring / pre-tax-entry Drafts keep posting).
+    await assertApvTaxLines(conn, { lines, apvId: Number(id) });
     const currencyResult = await TransactionCurrencyService.resolveTransactionCurrency({
       user: req.user, companyId, transactionType: "APV", transactionId: Number(id), currencyPayload: currency,
       lines, grossAmount: foreignGross, vatKeyword: "input vat", taxWithheldAmount: ewt.taxWithheldAmount,

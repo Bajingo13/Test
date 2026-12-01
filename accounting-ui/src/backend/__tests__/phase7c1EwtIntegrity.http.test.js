@@ -86,9 +86,12 @@ beforeAll(async () => {
   expId = await makeAccount("PH7C1EXP", "Purchases Expense", "EXPENSE");
   apId = await makeAccount("PH7C1AP", "Accounts Payable", "LIABILITY");
   outputVatId = await makeAccount("PH7C1OVAT", "Output VAT Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'OUTPUT VAT')", [outputVatId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   inputVatId = await makeAccount("PH7C1IVAT", "Input VAT Receivable", "ASSET");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'INPUT VAT')", [inputVatId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
   ewtReceivableId = await makeAccount("PH7C1EWTR", "Creditable Withholding Tax Receivable", "ASSET");
   ewtPayableId = await makeAccount("PH7C1EWTP", "Withholding Tax Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [ewtPayableId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
 
   custId = await makeParty(companyA, "PH7C1-CUST", "CUSTOMER", "PH7C1 Customer", "111-222-333-000", "Customer Address, Manila");
   suppId = await makeParty(companyA, "PH7C1-SUPP", "SUPPLIER", "PH7C1 Supplier", "444-555-666-000", "Supplier Address, Cebu");

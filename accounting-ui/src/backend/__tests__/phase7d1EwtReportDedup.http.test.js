@@ -143,6 +143,7 @@ beforeAll(async () => {
   apId = await makeAccount("PH7D1AP", "Accounts Payable", "LIABILITY");
   cashId = await makeAccount("PH7D1CASH", "Cash", "ASSET");
   ewtPayableId = await makeAccount("PH7D1EWTP", "Withholding Tax Payable", "LIABILITY");
+  await pool.query("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'EXPANDED TAX')", [ewtPayableId]); // Phase 5B.1B: the tax pop-ups only use flagged accounts - flag the fixture's like a real COA
 
   suppA1 = await makeParty(companyA, "PH7D1-S1", "PH7D1 Supplier One", "111-111-111-000");
   suppA2 = await makeParty(companyA, "PH7D1-S2", "PH7D1 Supplier Two", "222-222-222-000");
