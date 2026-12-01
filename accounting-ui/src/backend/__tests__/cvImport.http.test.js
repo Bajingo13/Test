@@ -194,6 +194,20 @@ beforeAll(async () => {
   await mkParty("CUST", "A", { type: "CUSTOMER" });
   await mkParty("INACT", "A", { status: "INACTIVE" });
   await mkParty("SUPB", "B");
+  // Phase 5B.2A: company C has NO branches, company D has exactly one
+  for (const tag of ["C", "D"]) {
+    const [c] = await pool.query("INSERT INTO companies (name, status) VALUES (?, 'Active')", [`${P}${tag}`]);
+    co[tag] = c.insertId; ids.companies.push(c.insertId);
+    await CurrencyService.createCurrency({ id: 0, roleCode: "SUPER_ADMIN" }, { currencyCode: "PHP", currencyName: "Philippine Peso", currencySymbol: "P", decimalPlaces: 2, symbolPosition: "BEFORE", defaultRateMode: "BASE", isBaseCurrency: true, companyId: c.insertId });
+  }
+  br.D1 = (await pool.query("INSERT INTO branches (company_id, name, code, status) VALUES (?, ?, ?, 'ACTIVE')", [co.D, `${P}D1`, `${P}D1`]))[0].insertId;
+  await mkUser("importerC", "ACCOUNTANT", [co.C], [], { importGrant: true });
+  await mkUser("checkerC", "ADMIN", [co.C]);
+  await mkUser("importerD", "ACCOUNTANT", [co.D], [br.D1], { importGrant: true });
+  await mkUser("checkerD", "ADMIN", [co.D]);
+  await mkParty("SUPC", "C");
+  await mkParty("SUPC2", "C");
+  await mkParty("SUPD", "D");
 });
 
 afterAll(async () => {
@@ -419,7 +433,7 @@ describe("preview validation (nothing is created)", () => {
     }
   });
 
-  test("CVI-11 payment details and the bank / cash credit: incomplete check, incomplete transfer, unknown / inactive bank, check fields on cash, wrong bank account, cash without a cash account", async () => {
+  test("CVI-11 payment details: incomplete check, incomplete transfer, unknown / inactive bank, check fields on cash, no method (the bank / cash credit is a warning - CVR-6)", async () => {
     const apv = await postedApv("SUP", 100);
     const ap = [["APV", apv.voucherNo, 10]];
     const cases = {
@@ -428,8 +442,6 @@ describe("preview validation (nothing is created)", () => {
       unknownBank: [cvRows(vno("PM"), { applies: ap }).map((r, i) => (i === 0 ? { ...r, bank: `${P}NOBANK` } : r)), /Bank code UAT-CVI-NOBANK does not exist/],
       inactiveBank: [cvRows(vno("PM"), { applies: ap, bankKey: "BANKOFF" }), /bank account is not active/],
       checkOnCash: [cvRows(vno("PM"), { m: "Cash", applies: ap, bankKey: null, credit: "CASH" }).map((r, i) => (i === 0 ? { ...r, chk: "123" } : r)), /A check number does not belong to a Cash payment/],
-      wrongBank: [cvRows(vno("PM"), { applies: ap, credit: "BANK2COA" }), /must credit the Chart of Accounts account of bank UAT-CVI-BANK1/],
-      cashNoCash: [cvRows(vno("PM"), { m: "Cash", applies: ap, bankKey: null, credit: "PLAIN" }), /must credit a cash or bank account/],
       noMethod: [cvRows(vno("PM"), { m: "", applies: ap, bankKey: null, credit: "CASH" }), /Payment Method is required/],
     };
     for (const [name, [rows, re]] of Object.entries(cases)) {
@@ -534,6 +546,140 @@ describe("commit safety", () => {
     expect(await staged()).toBe(before);
     const f = await previewOk("importer", csv(cvRows(vno("FX"), { ap: 5, header: { desc: "=HYPERLINK(\"x\")" } })), "f.csv");
     expect(errText(f)).toMatch(/starts like a spreadsheet formula/);
+  });
+});
+
+describe("Phase 5B.2A - zero / one branch, competing allocations, bank / cash compatibility", () => {
+  // an APV in company C / D through the real routes (importer drafts, checker posts)
+  async function companyApv(company, supKey, amount, maker, checker, branchId) {
+    const v = vno(`APV${company}`);
+    const body = { voucherNo: v, transactionDate: D, dueDate: D, referenceNo: v, description: "UAT-CVI", status: "Draft",
+      supplierId: sup[supKey].id, supplierName: sup[supKey].name, currency: { companyId: co[company] }, ...(branchId ? { branchId } : {}),
+      lines: [{ accountId: acc.EXP.id, accountCode: acc.EXP.code, accountTitle: "x", particulars: "x", debit: amount, credit: 0 }, { accountId: acc.AP.id, accountCode: acc.AP.code, accountTitle: "x", particulars: "x", debit: 0, credit: amount }],
+      totalDebit: amount, totalCredit: amount };
+    const c = await request(app).post("/api/apv").set(as(maker)).send(body);
+    if (c.status !== 200) throw new Error(`apv ${c.status} ${JSON.stringify(c.body)}`);
+    const p = await request(app).put(`/api/apv/${c.body.id}`).set(as(checker)).send({ ...body, status: "Posted" });
+    if (p.status !== 200) throw new Error(`apv post ${p.status} ${JSON.stringify(p.body)}`);
+    return { id: c.body.id, voucherNo: v };
+  }
+  const previewAs = async (who, rows, fields = {}) => {
+    const r = await previewReq(who, csv(rows), "z.csv", fields);
+    if (r.status !== 200) throw new Error(`preview ${r.status} ${JSON.stringify(r.body)}`);
+    return r.body;
+  };
+  async function postAs(id, who, companyKey) {
+    const r = await request(app).get(`/api/cv/${id}?companyId=${co[companyKey]}`).set(as(who));
+    const b = r.body;
+    return request(app).put(`/api/cv/${id}`).set(as(who)).send({
+      voucherNo: b.voucherNo, payeeId: b.payeeId, payeeName: b.payeeName, transactionDate: b.transactionDate, referenceNo: b.referenceNo, description: b.description,
+      paymentMethod: b.paymentMethod, bankAccountId: b.bankAccountId, checkNo: b.checkNo, checkDate: b.checkDate, paymentReference: b.paymentReference, paymentDate: b.paymentDate,
+      lines: b.lines.map((l) => ({ accountId: l.accountId, accountCode: l.accountCode, accountTitle: l.accountTitle, particulars: l.particulars, genRef: l.genRef, genName: l.genName, debit: Number(l.foreignDebit ?? l.debit), credit: Number(l.foreignCredit ?? l.credit) })),
+      apvApplications: (b.applications || []).map((a) => ({ sourceType: a.sourceType, sourceId: a.sourceId, amount: Number(a.foreignAmountApplied ?? a.amount), applicationDate: a.applicationDate })),
+      totalDebit: Number(b.totalDebit), totalCredit: Number(b.totalCredit), currency: { companyId: co[companyKey] }, status: "Posted",
+    });
+  }
+
+  test("CVR-1 zero-branch company: valid allocations are PRE-CHECKED at preview (open amount shown), import as a Draft, settle only when posted", async () => {
+    const apv = await companyApv("C", "SUPC", 100, "importerC", "checkerC");
+    expect((await one("SELECT branch_id FROM apv_headers WHERE id = ?", [apv.id])).branch_id).toBeNull();
+    const p = await previewAs("importerC", cvRows(vno("Z"), { s: sup.SUPC.code, applies: [["APV", apv.voucherNo, 60]] }));
+    expect([p.canCommit, p.branch, p.documents[0].allocations[0].openAmount]).toEqual([true, null, 100]);
+    const c = await commitReq("importerC", p.batchId);
+    expect(c.status).toBe(200);
+    const cv = await one("SELECT status, branch_id, created_by FROM cv_headers WHERE id = ?", [c.body.created[0].id]);
+    expect([cv.status, cv.branch_id, cv.created_by]).toEqual(["Draft", null, usr.importerC.id]);
+    expect(await apvState(apv.id)).toEqual({ paid: 0, balance: 100, status: "Unpaid" });
+    expect((await postAs(c.body.created[0].id, "importerC", "C")).status).toBe(403); // the importer cannot post it
+    expect((await postAs(c.body.created[0].id, "checkerC", "C")).status).toBe(200);
+    expect(await apvState(apv.id)).toEqual({ paid: 60, balance: 40, status: "Partially Paid" });
+  });
+
+  test("CVR-2 zero-branch company: invalid allocations are refused AT PREVIEW - over the balance, another supplier's, a Draft APV, another company's, a branch-owned document", async () => {
+    const apv = await companyApv("C", "SUPC", 100, "importerC", "checkerC");
+    const other = await companyApv("C", "SUPC2", 100, "importerC", "checkerC");
+    const draftV = vno("CDRAFT");
+    await pool.query("INSERT INTO apv_headers (company_id, voucher_no, supplier_id, supplier_name, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, '', ?, 100, 100, 'Draft')", [co.C, draftV, sup.SUPC.id, D]);
+    const branched = vno("CBRANCHED"); // a document carrying a branch in a company without branches (corrupt / foreign data)
+    await pool.query("INSERT INTO apv_headers (company_id, voucher_no, supplier_id, supplier_name, transaction_date, total_debit, total_credit, status, payment_status, balance_amount, branch_id) VALUES (?, ?, ?, '', ?, 100, 100, 'Posted', 'Unpaid', 100, ?)", [co.C, branched, sup.SUPC.id, D, br.A1]);
+    const companyA = await postedApv("SUP", 100);
+    const cases = {
+      over: [apv.voucherNo, 100.5, /exceeds the outstanding balance of 100\.00/],
+      otherSupplier: [other.voucherNo, 10, /belongs to another party/],
+      draft: [draftV, 10, /is Draft and cannot be paid/],
+      otherCompany: [companyA.voucherNo, 10, /does not exist in this company/],
+      branched: [branched, 10, /belongs to a branch, but this company-level payment has none/],
+    };
+    for (const [name, [ref, amt, re]] of Object.entries(cases)) {
+      const p = await previewAs("importerC", cvRows(vno("ZI"), { s: sup.SUPC.code, applies: [["APV", ref, amt]] }));
+      expect([name, p.canCommit, errText(p)]).toEqual([name, false, expect.stringMatching(re)]);
+    }
+  });
+
+  test("CVR-3 zero-branch preview / commit consistency: the APV paid by another posted CV after the preview -> 422, nothing created", async () => {
+    const apv = await companyApv("C", "SUPC", 50, "importerC", "checkerC");
+    const p = await previewAs("importerC", cvRows(vno("ZR"), { s: sup.SUPC.code, applies: [["APV", apv.voucherNo, 50]] }));
+    const other = await previewAs("importerC", cvRows(vno("ZR"), { s: sup.SUPC.code, applies: [["APV", apv.voucherNo, 50]] }));
+    const oc = await commitReq("importerC", other.batchId);
+    expect((await postAs(oc.body.created[0].id, "checkerC", "C")).status).toBe(200);
+    const c = await commitReq("importerC", p.batchId);
+    expect([c.status, c.body.code]).toEqual([422, "IMPORT_VALIDATION_FAILED"]);
+    expect(await batchCvs(p.batchId)).toHaveLength(0);
+  });
+
+  test("CVR-4 one-branch company: the branch is resolved automatically and allocations are pre-checked in it", async () => {
+    const apv = await companyApv("D", "SUPD", 80, "importerD", "checkerD", br.D1);
+    const p = await previewAs("importerD", cvRows(vno("ONE"), { s: sup.SUPD.code, applies: [["APV", apv.voucherNo, 80]] }));
+    expect([p.canCommit, p.branch && p.branch.id, p.documents[0].allocations[0].openAmount]).toEqual([true, br.D1, 80]);
+    const c = await commitReq("importerD", p.batchId);
+    expect((await one("SELECT branch_id FROM cv_headers WHERE id = ?", [c.body.created[0].id])).branch_id).toBe(br.D1);
+  });
+
+  test("CVR-5 competing CVs in one file: a warning names the document, the vouchers and the amounts; the Drafts are still importable; within the balance no warning", async () => {
+    const apv = await postedApv("SUP", 100);
+    const bb = await beginning("SUP", 50);
+    const vA = vno("CW"), vB = vno("CW"), vC = vno("CW");
+    const p = await previewOk("importer", csv([
+      ...cvRows(vA, { applies: [["APV", apv.voucherNo, 70], ["AP BEGINNING", bb.ref, 30]] }),
+      ...cvRows(vB, { applies: [["APV", apv.voucherNo, 60]] }),
+      ...cvRows(vC, { applies: [["AP BEGINNING", bb.ref, 20]] }),
+    ]), "cw.csv");
+    expect(p.canCommit).toBe(true);
+    const apvWarn = p.warnings.find((w) => w.includes(`APV ${apv.voucherNo}`));
+    expect(apvWarn).toMatch(new RegExp(`CVs ${vA} \\(70\\.00\\), ${vB} \\(60\\.00\\) propose 130\\.00 together, but only 100\\.00 is open`));
+    expect(apvWarn).toMatch(/only allocations that still fit when each CV is posted will settle/);
+    expect(p.warnings.some((w) => w.includes(`AP beginning balance ${bb.ref}`))).toBe(false); // 30 + 20 = 50, fits
+    const docA = p.documents.find((d) => d.voucherNo === vA);
+    expect([docA.allocations.map((a) => a.competing), docA.warnings.length]).toEqual([[true, false], 1]);
+    const c = await commitReq("importer", p.batchId);
+    expect([c.status, c.body.createdCount]).toEqual([200, 3]);
+    expect(await apvState(apv.id)).toEqual({ paid: 0, balance: 100, status: "Unpaid" }); // a preview / Draft never settles
+    expect((await post(c.body.created[0].id)).status).toBe(200); // A: 70 settles
+    expect((await post(c.body.created[1].id)).status).toBe(400); // B: 60 no longer fits (30 open)
+    expect(await apvState(apv.id)).toEqual({ paid: 70, balance: 30, status: "Partially Paid" });
+    // competing on a beginning balance too
+    const bb2 = await beginning("SUP", 40);
+    const p2 = await previewOk("importer", csv([...cvRows(vno("CB"), { applies: [["AP BEGINNING", bb2.ref, 40]] }), ...cvRows(vno("CB"), { applies: [["AP BEGINNING", bb2.ref, 40]] })]), "cb.csv");
+    expect([p2.canCommit, p2.warnings.some((w) => w.includes(`AP beginning balance ${bb2.ref}`) && /propose 80\.00 together, but only 40\.00 is open/.test(w))]).toEqual([true, true]);
+  });
+
+  test("CVR-6 bank / cash: the CV form and backend accept a CV that does not credit the bank's account - the import warns instead of refusing; a cash CV without a cash account likewise", async () => {
+    const apv = await postedApv("SUP", 100);
+    // the backend (CV form path) accepts it
+    const formRes = await request(app).post("/api/cv").set(as("importer")).send({
+      voucherNo: vno("FORM"), payeeId: sup.SUP.id, payeeName: sup.SUP.name, transactionDate: D, referenceNo: "R", description: "x", status: "Draft",
+      paymentMethod: "Check", bankAccountId: bank.BANK1.id, checkNo: "1", checkDate: D, currency: { companyId: co.A }, branchId: br.A1,
+      lines: [{ accountId: acc.AP.id, accountCode: acc.AP.code, accountTitle: "x", particulars: "x", debit: 10, credit: 0 }, { accountId: acc.PLAIN.id, accountCode: acc.PLAIN.code, accountTitle: "x", particulars: "x", debit: 0, credit: 10 }],
+      apvApplications: [{ sourceType: "APV", sourceId: apv.id, amount: 10, applicationDate: D }], totalDebit: 10, totalCredit: 10,
+    });
+    expect(formRes.status).toBe(200);
+    const wrongBank = await previewOk("importer", csv(cvRows(vno("BW"), { applies: [["APV", apv.voucherNo, 10]], credit: "BANK2COA" })), "bw.csv");
+    expect([wrongBank.canCommit, wrongBank.documents[0].warnings.map((w) => w.message).join(" ")]).toEqual([true, expect.stringMatching(/does not credit bank UAT-CVI-BANK1's Chart of Accounts account/)]);
+    const cashPlain = await previewOk("importer", csv(cvRows(vno("CP"), { m: "Cash", bankKey: null, applies: [["APV", apv.voucherNo, 10]], credit: "PLAIN" })), "cp.csv");
+    expect([cashPlain.canCommit, cashPlain.documents[0].warnings.map((w) => w.message).join(" ")]).toEqual([true, expect.stringMatching(/credits no cash or bank account/)]);
+    const fine = await previewOk("importer", csv(cvRows(vno("OK"), { applies: [["APV", apv.voucherNo, 10]] })), "ok.csv");
+    expect([fine.canCommit, fine.documents[0].warnings]).toEqual([true, []]);
+    expect((await commitReq("importer", wrongBank.batchId)).status).toBe(200);
   });
 });
 

@@ -19,6 +19,8 @@
 //                                                       allocation) -> { row, kind, errors, ... },
 //                                                       kept in doc.extraRows, never a journal line
 //   def.presentExtraRow(extraRow)                       its preview shape (doc.allocations)
+//   doc.warnings (Phase 5B.2A)                          non-blocking notes a definition may add
+//   def.collectWarnings(documents) -> [string]          optional file-level warnings (preview only)
 //   def.createDocument(conn, { doc, lines, companyId, branchId, user, batchId, meta }) -> { id }
 //
 // Two steps (FS-01 shape):
@@ -363,7 +365,7 @@ function createImporter(def) {
         err(LABEL.voucherNo, `Voucher ${voucherNo} appears again after other vouchers (first at row ${doc.firstRow}). Keep all rows of one voucher together, or give the second voucher its own number.`);
       }
       if (!doc) {
-        doc = { key: key || `#ROW-${r.rowNumber}`, voucherNo, firstRow: r.rowNumber, header: {}, headerRow: {}, lines: [], extraRows: [], errors: [], extra: {} };
+        doc = { key: key || `#ROW-${r.rowNumber}`, voucherNo, firstRow: r.rowNumber, header: {}, headerRow: {}, lines: [], extraRows: [], errors: [], warnings: [], extra: {} };
         documents.push(doc);
         if (key) byKey.set(key, doc);
       }
@@ -529,6 +531,7 @@ function createImporter(def) {
       totalCredit: d.totals.totalCredit,
       status: d.valid ? "VALID" : "INVALID",
       errors: d.errors,
+      warnings: d.warnings,
       lines: d.lines.map((l) => ({ row: l.row, accountCode: l.accountCode, accountTitle: l.accountTitle, particulars: l.particulars, genRef: l.genRef, debit: l.debit, credit: l.credit, errors: l.errors })),
       ...(def.presentExtraRow ? { allocations: d.extraRows.map(def.presentExtraRow) } : {}),
     }));
@@ -560,6 +563,7 @@ function createImporter(def) {
     const warnings = [];
     if (ignored.length) warnings.push(`These columns are not part of the template and were ignored: ${ignored.join(", ")}.`);
     if (sameFile) warnings.push(`This exact file was already imported (batch #${sameFile.id}).`);
+    if (def.collectWarnings) warnings.push(...def.collectWarnings(documents));
 
     const conn = await pool.getConnection();
     let batchId;

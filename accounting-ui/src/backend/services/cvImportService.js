@@ -20,13 +20,21 @@
 //
 // Preview checks (re-run at commit): supplier (an ACTIVE SUPPLIER, shared or
 // of the branch); complete payment details for the method (the posting rule of
-// paymentDetailsService - every imported CV is postable); the CV credits the
-// bank account's COA account (or, for Cash without a bank account, an account
-// flagged BANK / CASH); no tax-control account and no tax column (VAT / EWT are
-// not imported); allocations through TransactionBranchService.validateApplications
-// (the read-only CV -> APV pre-check: document, company, branch, supplier,
-// posted, not reversed, open balance, per-CV cap) plus base currency only; the
-// AP debit equals the allocations (ControlAmountService, posting rule).
+// paymentDetailsService - every imported CV is postable); no tax-control
+// account and no tax column (VAT / EWT are not imported); allocations through
+// TransactionBranchService.validateApplications (the read-only CV -> APV
+// pre-check: document, company, branch, supplier, posted, not reversed, open
+// balance, per-CV cap) - in a company WITHOUT branches in its company-level
+// mode, which applies the save path's own branch rule (both sides without a
+// branch) - plus base currency only; the AP debit equals the allocations
+// (ControlAmountService, posting rule).
+// Phase 5B.2A - non-blocking WARNINGS (the CV form and backend accept these):
+//   - the CV does not credit the selected bank's Chart of Accounts account, or
+//     (no bank) credits no BANK / CASH account - bank reconciliation will not
+//     see the payment on a bank account;
+//   - several CVs of the file propose more, together, on one APV / beginning
+//     balance than is open now - each may be imported as a Draft; posting
+//     decides (a later posting that no longer fits is refused, never overpays).
 const Engine = require("./transactionImportEngine");
 const { createCvRecord } = require("./cvCreateService");
 const PaymentDetails = require("./paymentDetailsService");
@@ -196,14 +204,16 @@ async function validateDocument(doc, ctx, derr, { lineErrors, db, companyId, bra
 
   if (lineErrors) return;
 
-  // the money leaves through the bank account (or a cash account)
+  // Phase 5B.2A: the CV form / backend do not require a bank or cash credit
+  // (the form's payment amount falls back to gross less withholding) - a
+  // warning, so a valid CV workflow is not refused.
   const credits = doc.lines.filter((l) => l.credit > 0);
   if (bank && bank.coaAccountId) {
     if (!credits.some((l) => Number(l.accountId) === Number(bank.coaAccountId))) {
-      derr("Bank Code", `The CV must credit the Chart of Accounts account of bank ${bank.code} (the account the money leaves).`);
+      doc.warnings.push({ row: doc.headerRow.bankCode || doc.firstRow, column: "Bank Code", message: `The CV does not credit bank ${bank.code}'s Chart of Accounts account, so bank reconciliation will not see this payment on that bank. Check the credit line.` });
     }
   } else if (!credits.some((l) => ctx.bankCashIds.has(Number(l.accountId)))) {
-    derr("Credit", "The CV must credit a cash or bank account (an account flagged BANK / CASH in the Chart of Accounts).");
+    doc.warnings.push({ row: doc.firstRow, column: "Credit", message: "The CV credits no cash or bank account (BANK / CASH), so no bank or cash movement is recorded. Check the credit line." });
   }
 
   // allocations
@@ -213,18 +223,16 @@ async function validateDocument(doc, ctx, derr, { lineErrors, db, companyId, bra
   await resolveSources(db, companyId, allocations, ctx);
   const resolved = allocations.filter((a) => a.sourceId && !a.errors.length);
   if (resolved.length && doc.extra.supplier) {
-    if (branchId === null) {
-      // company without branches: the commit's applyApvPayment enforces everything
-    } else {
-      const check = await TransactionBranchService.validateApplications(user, {
-        companyId, branchId, paymentType: "CV", partyId: doc.extra.supplier.id,
-        applications: resolved.map((a) => ({ sourceType: a.sourceType, sourceId: a.sourceId, amount: a.amount })),
-      }, db);
-      check.items.forEach((item, i) => {
-        if (!item.ok) resolved[i].errors.push({ row: resolved[i].row, column: "Source Reference", message: `${resolved[i].sourceType === "APV" ? "APV" : "AP beginning balance"} ${resolved[i].sourceRef}: ${item.message}` });
-        else resolved[i].openAmount = item.balanceAmount;
-      });
-    }
+    // Phase 5B.2A: every company is pre-checked - a company without branches
+    // through the company-level mode (the save path's both-without-branch rule).
+    const check = await TransactionBranchService.validateApplications(user, {
+      companyId, branchId, companyLevel: branchId === null, paymentType: "CV", partyId: doc.extra.supplier.id,
+      applications: resolved.map((a) => ({ sourceType: a.sourceType, sourceId: a.sourceId, amount: a.amount })),
+    }, db);
+    check.items.forEach((item, i) => {
+      if (!item.ok) resolved[i].errors.push({ row: resolved[i].row, column: "Source Reference", message: `${resolved[i].sourceType === "APV" ? "APV" : "AP beginning balance"} ${resolved[i].sourceRef}: ${item.message}` });
+      else resolved[i].openAmount = item.balanceAmount;
+    });
   }
   if (allocations.some((a) => a.errors.length)) { derr("Source Reference", "Some payment allocations of this CV have errors - see their rows."); return; }
 
@@ -251,7 +259,38 @@ function presentExtra(doc) {
     allocated: doc.extra.allocated || 0,
   };
 }
-const presentExtraRow = (x) => ({ row: x.row, kind: x.kind, applyTo: x.sourceType, sourceRef: x.sourceRef, amount: x.amount, openAmount: x.openAmount ?? null, errors: x.errors });
+const presentExtraRow = (x) => ({ row: x.row, kind: x.kind, applyTo: x.sourceType, sourceRef: x.sourceRef, amount: x.amount, openAmount: x.openAmount ?? null, competing: !!x.competing, errors: x.errors });
+
+// Phase 5B.2A: several CVs of ONE file proposing, together, more than is open
+// on a document. Valid Drafts are not refused for this (Commit B: only a posted
+// CV settles; posting re-validates and never overpays) - the user is warned.
+function collectWarnings(documents) {
+  const bySource = new Map();
+  for (const d of documents) {
+    for (const a of d.extraRows || []) {
+      if (a.kind !== "APPLY" || !a.sourceId || a.errors.length || a.openAmount == null) continue;
+      const key = `${a.sourceType}:${a.sourceId}`;
+      if (!bySource.has(key)) bySource.set(key, { a, open: Number(a.openAmount), uses: [] });
+      bySource.get(key).uses.push({ doc: d, alloc: a });
+    }
+  }
+  const out = [];
+  for (const { a, open, uses } of bySource.values()) {
+    const vouchers = [...new Set(uses.map((u) => u.doc.voucherNo))];
+    if (vouchers.length < 2) continue;
+    const total = round2(uses.reduce((t, u) => t + u.alloc.amount, 0));
+    if (total - open <= 0.005) continue;
+    const label = `${a.sourceType === "APV" ? "APV" : "AP beginning balance"} ${a.sourceRef}`;
+    const parts = vouchers.map((v) => `${v} (${round2(uses.filter((u) => u.doc.voucherNo === v).reduce((t, u) => t + u.alloc.amount, 0)).toFixed(2)})`);
+    const message = `${label}: CVs ${parts.join(", ")} propose ${total.toFixed(2)} together, but only ${open.toFixed(2)} is open. They can be imported as Drafts; only allocations that still fit when each CV is posted will settle - a later posting that no longer fits is refused, never overpaid.`;
+    out.push(message);
+    for (const u of uses) {
+      u.alloc.competing = true;
+      if (!u.doc.warnings.some((w) => w.message === message)) u.doc.warnings.push({ row: u.alloc.row, column: "Source Reference", message });
+    }
+  }
+  return out;
+}
 
 async function createCashVoucher(conn, { doc, lines, companyId, branchId, user, batchId }) {
   const s = doc.extra.supplier;
@@ -319,6 +358,7 @@ module.exports = Engine.createImporter({
   classifyRow,
   parseExtraRow,
   presentExtraRow,
+  collectWarnings,
   loadExtraContext,
   validateDocument,
   presentExtra,

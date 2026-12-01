@@ -89,10 +89,23 @@ async function loadSource(db, sourceType, sourceId) {
 
 // applications: [{ sourceType, sourceId, amount }]. Never writes. Returns
 // { valid, totalApplied, items: [{ ..., ok, code, message }] }.
-async function validateApplications(user, { companyId, branchId, paymentType, partyId, applications }, db = pool) {
+// Phase 5B.2A: companyLevel (opt-in) - the payment is company-level because
+// the company has NO branches (re-verified here; a missing branch is never
+// read as access to every branch). The branch rule is then exactly the one
+// the save path enforces (branchApplicationGuard.assertSameBranchApplication):
+// payment and document both without a branch are allowed; a document that
+// has a branch is refused (BRANCH_UNRESOLVED).
+async function validateApplications(user, { companyId, branchId, paymentType, partyId, applications, companyLevel = false }, db = pool) {
   const type = String(paymentType || "").toUpperCase();
   if (!SOURCES[type]) throw new HttpError(400, "paymentType must be CV or OR.", "PAYMENT_TYPE_INVALID");
-  const resolvedBranch = await BranchResolution.resolveBranch(user, companyId, branchId, { required: true, db });
+  let resolvedBranch;
+  if (companyLevel) {
+    const [[all]] = await db.execute("SELECT COUNT(*) AS n FROM branches WHERE company_id = ?", [companyId]);
+    if (Number(all.n) !== 0) throw new HttpError(400, "A branch is required.", "BRANCH_REQUIRED");
+    resolvedBranch = null;
+  } else {
+    resolvedBranch = await BranchResolution.resolveBranch(user, companyId, branchId, { required: true, db });
+  }
   if (!Array.isArray(applications) || !applications.length) throw new HttpError(400, "At least one application is required.", "APPLICATIONS_REQUIRED");
 
   const requested = new Map();
@@ -110,8 +123,12 @@ async function validateApplications(user, { companyId, branchId, paymentType, pa
     const src = await loadSource(db, sourceType, sourceId);
     if (!src || Number(src.companyId) !== Number(companyId)) { fail("SOURCE_NOT_FOUND", "Document not found."); continue; }
     Object.assign(item, { voucherNo: src.voucherNo, balanceAmount: Number(src.balanceAmount), totalAmount: Number(src.totalAmount), paidAmount: Number(src.paidAmount) });
-    if (src.branchId === null) { fail("BRANCH_UNRESOLVED", "This document has no branch yet; resolve its historical branch first."); continue; }
-    if (Number(src.branchId) !== Number(resolvedBranch)) { fail("BRANCH_MISMATCH", "This document belongs to another branch."); continue; }
+    if (companyLevel) {
+      if (src.branchId !== null) { fail("BRANCH_UNRESOLVED", "This document belongs to a branch, but this company-level payment has none."); continue; }
+    } else {
+      if (src.branchId === null) { fail("BRANCH_UNRESOLVED", "This document has no branch yet; resolve its historical branch first."); continue; }
+      if (Number(src.branchId) !== Number(resolvedBranch)) { fail("BRANCH_MISMATCH", "This document belongs to another branch."); continue; }
+    }
     if (partyId && Number(src.partyId) !== Number(partyId)) { fail("PARTY_MISMATCH", "This document belongs to another party."); continue; }
     if (String(src.status || "").toUpperCase() !== "POSTED") { fail("NOT_POSTED", `This document is ${src.status || "not posted"} and cannot be paid.`); continue; }
     if (sourceType === "APV" && (await findPostedReversalJv(db, { companyId, module: "APV", originalId: sourceId }))) {

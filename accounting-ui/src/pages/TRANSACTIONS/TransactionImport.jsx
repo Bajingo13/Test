@@ -275,13 +275,16 @@ export default function TransactionImport({ type = "jv" }) {
             {preview.documents.map((d) => (
               <details key={`${d.voucherNo}-${d.firstRow}`} className={`jvi-doc${d.status === "INVALID" ? " jvi-doc--bad" : ""}`} open={d.status === "INVALID"}>
                 <summary>
-                  <span className={`jvi-pill${d.status === "INVALID" ? " jvi-pill--bad" : ""}`}>{d.status === "INVALID" ? "Errors" : "Ready"}</span>
+                  <span className={`jvi-pill${d.status === "INVALID" ? " jvi-pill--bad" : d.warnings && d.warnings.length ? " jvi-pill--warn" : ""}`}>{d.status === "INVALID" ? "Errors" : d.warnings && d.warnings.length ? "Ready - check warnings" : "Ready"}</span>
                   <strong>{d.voucherNo || "(no voucher no)"}</strong>
                   <span className="jvi-muted">{d.transactionDate || "no date"}{T.party && d.supplierCode ? ` · ${T.party} ${d.supplierCode}${d.supplierName ? ` - ${d.supplierName}` : ""}` : ""}{d.dueDate && d.dueDate !== d.transactionDate ? ` · due ${d.dueDate}` : ""} · row {d.firstRow} · {d.lines.length} line(s)</span>
                   <span className="jvi-amount">{money(d.totalDebit)} / {money(d.totalCredit)}</span>
                 </summary>
                 {d.errors.length > 0 && (
                   <ul className="jvi-errors">{d.errors.map((e, i) => <li key={i}>Row {e.row} · {e.column}: {e.message}</li>)}</ul>
+                )}
+                {Array.isArray(d.warnings) && d.warnings.length > 0 && (
+                  <ul className="jvi-warnings" aria-label="Warnings">{d.warnings.map((w, i) => <li key={i}>Row {w.row} · {w.column}: {w.message}</li>)}</ul>
                 )}
                 {Array.isArray(d.allocations) && d.allocations.length > 0 && (
                   <div className="jvi-table-wrap">
@@ -294,6 +297,7 @@ export default function TransactionImport({ type = "jv" }) {
                             <td>{a.row}</td>
                             <td>{a.applyTo === "AP_BEGINNING" ? "AP beginning balance" : a.applyTo || "-"}</td>
                             <td>{a.sourceRef}
+                              {a.competing && <span className="jvi-pill jvi-pill--warn"> competing</span>}
                               {a.errors.length > 0 && <ul className="jvi-errors jvi-errors--inline">{a.errors.map((e, i) => <li key={i}>{e.column}: {e.message}</li>)}</ul>}
                             </td>
                             <td className="num">{a.openAmount == null ? "" : money(a.openAmount)}</td>

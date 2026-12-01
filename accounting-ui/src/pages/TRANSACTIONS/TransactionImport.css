@@ -51,6 +51,8 @@
 .jvi-pill { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 700; background: var(--neutral-bg); color: var(--neutral-text); }
 .jvi-pill--bad { background: var(--danger-bg); color: var(--danger-text); }
 .jvi-pill--ok { background: var(--success-bg); color: var(--success-text); }
+.jvi-pill--warn { background: var(--warning-bg); color: var(--warning-text); }
+.jvi-warnings { margin: 0 12px 10px; padding-left: 20px; color: var(--warning-text); font-size: 13px; }
 .jvi-errors { margin: 0 12px 10px; padding-left: 20px; color: var(--danger-text); font-size: 13px; }
 .jvi-errors--inline { margin: 4px 0 0; }
 
