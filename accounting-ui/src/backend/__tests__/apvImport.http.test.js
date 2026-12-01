@@ -190,7 +190,7 @@ describe("permissions and template", () => {
       expect((await request(app).get("/api/transaction-import/apv/batches").set(as(who))).status).toBe(403);
       expect((await request(app).get("/api/transaction-import/apv/batches/1/errors.csv").set(as(who))).status).toBe(403);
     }
-    expect((await request(app).get("/api/transaction-import/cv/template").set(as("importer"))).status).toBe(404);
+    expect((await request(app).get("/api/transaction-import/or/template").set(as("importer"))).status).toBe(404); // Phase 5B.2: CV is an import type now
     expect((await request(app).get("/api/transaction-import/invoice/template").set(as("importer"))).status).toBe(404);
     expect(Number((await one("SELECT COUNT(*) n FROM transaction_import_batches WHERE created_by IN (?, ?)", [usr.noImport.id, usr.noApvCreate.id])).n)).toBe(0);
     // the import permission is still granted to no role

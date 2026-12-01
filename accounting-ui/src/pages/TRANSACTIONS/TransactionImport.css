@@ -55,6 +55,7 @@
 .jvi-errors--inline { margin: 4px 0 0; }
 
 .jvi-table-wrap { overflow-x: auto; }
+.jvi-caption { caption-side: top; text-align: left; font-weight: 700; padding: 6px 10px; color: var(--text-secondary); }
 .jvi-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .jvi-table th, .jvi-table td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border-color); vertical-align: top; }
 .jvi-table th { color: var(--text-secondary); font-weight: 700; background: var(--bg-surface-muted); }

@@ -71,6 +71,7 @@ const AgingReportService = require("./services/agingReportService");
 const AccountingPeriodService = require("./services/accountingPeriodService");
 const TaxEntryService = require("./services/taxEntryService");
 const { resolveTaxWithholding, resolveApvTaxWithholding, createApvRecord } = require("./services/apvCreateService");
+const { createCvRecord } = require("./services/cvCreateService"); // Phase 5B.2
 const { assertApvTaxLines } = require("./services/apvTaxLineGuard"); // Phase 5B.1B
 const EwtReportReconciliationService = require("./services/ewtReportReconciliationService");
 const { assertWriteStatus, assertReason, unwindCvApplications, CANCELLED, VOID } = require("./services/voidCancelService");
@@ -147,46 +148,8 @@ const {
   stripRealizedFxLines, // Phase 4F.2C
 } = require("./services/paymentApplicationService");
 
-// Checkpoint 3FX (section 26): one audit entry per OR/CV that actually
-// realized an FX difference, written on the SAME `conn` as the rest of
-// the post so it only survives if the whole atomic transaction commits -
-// an audit record for a rolled-back post would be worse than none.
-// Per-application detail (source rate/payment rate/source base/payment
-// base/FX account) is already fully reconstructable from
-// transaction_applications itself (section 9), so this entry summarizes
-// rather than repeats it.
-async function logFxSettlementAudit(conn, { req, moduleKey, appliedType, appliedId, applications, fxResult, companyId }) {
-  if (!fxResult || (fxResult.totalGainAmount === 0 && fxResult.totalLossAmount === 0)) return;
-
-  const withFx = applications.filter((a) => a && a.fxDifference !== 0);
-  await logAudit(conn, {
-    module: moduleKey,
-    entityType: appliedType,
-    entityId: appliedId,
-    companyId,
-    action: "FOREIGN_SETTLEMENT_POSTED",
-    description:
-      `${appliedType} #${appliedId} posted a realized foreign-exchange settlement: ` +
-      `Gain ${fxResult.totalGainAmount.toFixed(2)}, Loss ${fxResult.totalLossAmount.toFixed(2)}`,
-    afterData: {
-      totalGainAmount: fxResult.totalGainAmount,
-      totalLossAmount: fxResult.totalLossAmount,
-      applications: withFx.map((a) => ({
-        sourceType: a.sourceCurrencyCode ? "INV/APV" : null,
-        foreignAmountApplied: a.foreignAmountApplied,
-        sourceExchangeRate: a.sourceExchangeRate,
-        paymentExchangeRate: a.paymentExchangeRate,
-        sourceBaseAmount: a.sourceBaseAmount,
-        paymentBaseAmount: a.paymentBaseAmount,
-        fxDifference: a.fxDifference,
-        fxDirection: a.fxDirection,
-        fxAccountCode: a.fxAccount?.accountCode || null,
-      })),
-    },
-    user: req.user,
-    ...requestMeta(req),
-  });
-}
+// Checkpoint 3FX (section 26) - moved to lib/fxSettlementAudit.js (Phase 5B.2), unchanged.
+const { logFxSettlementAudit } = require("./lib/fxSettlementAudit");
 
 // ===================== LOGIN =====================
 
@@ -6096,246 +6059,15 @@ app.post("/api/cv", authenticateToken, authorizePermission("TRANSACTIONS.CV", "C
   try {
     await conn.beginTransaction();
 
-    const {
-      voucherNo,
-      payeeId,
-      payeeName,
-      transactionDate,
-      referenceNo,
-      checkNo,
-      description,
-      totalDebit,
-      totalCredit,
-      status,
-      paymentMethod,
-      bankAccountId,
-      checkDate,
-      lines: rawLines = [], // Phase 4F.2C: see stripRealizedFxLines below
-      apvApplications = [],
-      atcCode,
-      taxWithheldAmount,
-      payeeTin,
-      currency,
-    } = req.body;
-    // Phase 4F.2C: realized-FX lines are system-generated from the allocations
-    // (applyForeignSettlementToLines below) - a re-sent Draft's stored FX lines
-    // are dropped here and regenerated, never taken from the client.
-    const lines = stripRealizedFxLines(rawLines);
-
-    const finalPayeeId = payeeId ?? req.body.supplierId ?? null;
-    const finalPayeeName = payeeName || req.body.supplierName || "";
-    const finalStatus = status || "Draft";
-    PostingControl.assertDraftOnCreate("CV", finalStatus);
-    assertWriteStatus(finalStatus); // Phase 7K
-    const isPosting = String(finalStatus).toUpperCase() === "POSTED";
-
-    const ewt = await resolveTaxWithholding(conn, {
-      moduleLabel: "CV",
-      atcCode,
-      lines,
-      totalCredit: Number(totalCredit) || 0,
-      clientTaxWithheldAmount: taxWithheldAmount,
-      vatKeyword: "input vat",
-    });
-
-    const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, currency?.companyId);
-    await assertVoucherNoUnique(conn, { module: "CV", companyId, voucherNo });
-    await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate, operation: "CREATE", user: req.user }, conn);
-    assertRequiredTransactionLines(lines);
-    // P0 TC1-084 (Option A): a posted CV that moves the AP control account must be
-    // fully applied - there is no unapplied/advance-payment subledger.
-    await ControlAmountService.assertControlAmountFullyApplied(conn, {
-      type: "CV", lines, isPosting,
-      appliedTotal: (apvApplications || []).reduce((sum, a) => sum + (Number(a.amount) || 0), 0),
-    });
-    const currencyResult = await TransactionCurrencyService.resolveTransactionCurrency({
-      user: req.user, companyId, transactionType: "CV", transactionId: null, currencyPayload: currency,
-      lines, grossAmount: Number(totalCredit) || 0, vatKeyword: "input vat", taxWithheldAmount: ewt.taxWithheldAmount,
-      isPosting,
-    });
-
-    // R9: one validated set of payment fields (method, bank account, check
-    // or transfer details) - see paymentDetailsService.
-    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting });
-    // P1: the CV party must be a SUPPLIER of this company (server-enforced, Drafts included).
-    await TransactionPartyService.resolveTransactionParty(conn, { module: "CV", companyId, partyId: finalPayeeId });
-    const txBranchId = await TxBranch.prepareCreate(conn, req.user, { companyId, body: req.body, partyIds: [finalPayeeId] }); // Phase C-1
-    const [result] = await conn.execute(
-      `INSERT INTO cv_headers(
-        company_id,
-        voucher_no,
-        payee_id,
-        payee_name,
-        transaction_date,
-        reference_no,
-        check_no,
-        description,
-        total_debit,
-        total_credit,
-        status,
-        payment_method,
-        bank_account_id,
-        check_date,
-        payment_reference,
-        payment_date,
-        atc_code,
-        tax_type,
-        tax_rate,
-        tax_withheld_amount,
-        taxable_base,
-        payee_tin,
-        currency_id
-      )
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        companyId,
-        (normalizeVoucherNo(voucherNo) || ""),
-        finalPayeeId,
-        finalPayeeName,
-        transactionDate || null,
-        referenceNo || "",
-        payment.checkNo,
-        description || "",
-        currencyResult.baseTotalDebit,
-        currencyResult.baseTotalCredit,
-        finalStatus,
-        payment.paymentMethod,
-        payment.bankAccountId,
-        payment.checkDate,
-        payment.paymentReference,
-        payment.paymentDate,
-        ewt.atcCode,
-        ewt.taxType,
-        ewt.taxRate,
-        ewt.atcCode ? currencyResult.baseTotals.baseEwt : null,
-        ewt.atcCode ? currencyResult.baseTotals.baseSubtotal : null,
-        payeeTin || null,
-        currencyResult.currencyId,
-      ]
-    );
-
-    const cvId = result.insertId;
-    await TxBranch.assign(conn, "cv_headers", cvId, txBranchId);
-
-    for (const line of currencyResult.lines) {
-      await conn.execute(
-        `INSERT INTO cv_lines(
-          cv_id,
-          account_id,
-          account_code,
-          account_title,
-          particulars,
-          gen_ref,
-          gen_name,
-          debit,
-          credit,
-          foreign_debit,
-          foreign_credit
-        )
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-        [
-          cvId,
-          line.accountId ?? null,
-          line.accountCode || "",
-          line.accountTitle || "",
-          line.particulars || "",
-          line.genRef || "",
-          line.genName || "",
-          line.baseDebit,
-          line.baseCredit,
-          line.foreignDebit,
-          line.foreignCredit,
-        ]
-      );
-    }
-
-    const cvApplications = [];
-    for (const appItem of apvApplications) {
-      cvApplications.push(
-        await applyApvPayment(conn, {
-          appItem,
-          appliedType: "CV",
-          appliedId: cvId,
-          paymentCurrencyCode: currencyResult.currencyCode,
-          paymentExchangeRate: currencyResult.rateInfo.exchangeRate,
-          baseCurrencyCode: currencyResult.baseCurrencyCode,
-          fallbackDate: transactionDate,
-          isPosting,
-          companyId,
-        })
-      );
-    }
-    // Phase 4F.2C: realized FX is computed when the Draft is saved too, by the
-    // same code, so the content the checker posts is the content the maker
-    // prepared (and fingerprinted). Posting recomputes it from the same inputs:
-    // unchanged -> identical; changed -> 409 POSTING_CONTENT_CHANGED. A Draft
-    // whose FX account is not configured keeps its lines as entered; posting
-    // it is refused with the clear 422 (applyApvPayment).
-    const cvFxResult = await applyForeignSettlementToLines(conn, {
-      headerTable: "cv_headers", lineTable: "cv_lines", lineIdCol: "cv_id",
-      transactionId: cvId, applications: cvApplications, perspective: "PAYABLE",
-      deferWhenAccountMissing: !isPosting,
-    });
-    await logFxSettlementAudit(conn, {
-      req, moduleKey: "TRANSACTIONS.CV", appliedType: "CV", appliedId: cvId, companyId,
-      applications: cvApplications, fxResult: isPosting ? cvFxResult : null, // Phase 4F.2C: a posting event only
-    });
-
-    await TransactionCurrencyService.saveSnapshot(conn, {
-      companyId, transactionType: "CV", transactionId: cvId,
-      currencyId: currencyResult.currencyId, currencyCode: currencyResult.currencyCode,
-      baseCurrencyId: currencyResult.baseCurrencyId, baseCurrencyCode: currencyResult.baseCurrencyCode,
-      rateInfo: currencyResult.rateInfo, foreignTotals: currencyResult.foreignTotals, baseTotals: currencyResult.baseTotals,
-      userId: req.user.id, lockNow: isPosting,
-    });
-
-    // Phase 4: PAYMENT_APPLIED - curated, document-level summary of the
-    // applications just created, mirroring OR CREATE's own PAYMENT_APPLIED
-    // event and the existing logFxSettlementAudit summarization pattern.
-    // cvApplications[i] pairs with apvApplications[i] at the same index
-    // (possibly null when applyApvPayment skipped a raw entry).
-    const cvAppliedPayments = apvApplications
-      .map((appItem, i) => ({ appItem, result: cvApplications[i] }))
-      .filter((p) => p.result)
-      .map((p) => ({
-        sourceType: p.appItem.sourceType === "AP_BEGINNING" ? "AP_BEGINNING" : "APV",
-        sourceId: p.appItem.sourceId ?? p.appItem.apvId ?? null,
-        amount: p.result.foreignAmountApplied,
-        applicationDate: p.appItem.applicationDate || transactionDate,
-      }));
-    if (cvAppliedPayments.length > 0) {
-      await logAudit(conn, {
-        module: "TRANSACTIONS",
-        entityType: "CV",
-        entityId: cvId,
-        companyId,
-        action: "PAYMENT_APPLIED",
-        description: `CV ${voucherNo} applied ${cvAppliedPayments.length} payment(s)`,
-        afterData: { applications: cvAppliedPayments },
-        user: req.user,
-      });
-    }
-
-    // module/entityType: "TRANSACTIONS"/"CV" - matches CV's own existing
-    // Cancel/Void/Reverse audit events, keeping CV's audit trail under one
-    // consistent module value. CREATE only - APV application auditing is
-    // described separately by PAYMENT_APPLIED above, not repeated here.
-    await logAudit(conn, {
-      module: "TRANSACTIONS",
-      entityType: "CV",
-      entityId: cvId,
-      companyId,
-      action: "CREATE",
-      description: `CV ${voucherNo} created (${finalStatus})`,
-      afterData: {
-        voucherNo, payeeName: finalPayeeName, transactionDate, status: finalStatus,
-        totalDebit: currencyResult.baseTotalDebit, totalCredit: currencyResult.baseTotalCredit,
-        currencyCode: currencyResult.currencyCode,
-      },
+    // Creation itself lives in services/cvCreateService.js (shared with the CV
+    // import - Phase 5B.2); this route keeps its transaction, response and errors.
+    const cv = await createCvRecord(conn, {
       user: req.user,
+      body: req.body,
+      req,
+      resolveCompanyId: () => CurrencyService.resolveCompanyIdForWrite(req.user, req.body.currency?.companyId),
     });
-
-    await PostingControl.recordCreated(conn, "CV", cvId, req.user);
+    const cvId = cv.id;
     await conn.commit();
 
     res.json({

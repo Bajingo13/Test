@@ -12,6 +12,11 @@ export const IMPORT_TYPES = {
     slug: "apv", moduleKey: "TRANSACTIONS.APV", title: "Accounts Payable Voucher Import", noun: "APV", nounPlural: "APVs", party: "Supplier",
     note: "Each APV must credit an Accounts Payable account. VAT and withholding tax (EWT) are not imported yet - enter tax-bearing APVs in the APV form.",
   },
+  // Phase 5B.2
+  cv: {
+    slug: "cv", moduleKey: "TRANSACTIONS.CV", title: "Check Voucher Import", noun: "CV", nounPlural: "CVs", party: "Supplier",
+    note: "LINE rows are the CV's accounting lines; APPLY rows allocate the payment to APVs / AP beginning balances. Imported CVs settle nothing until another user posts them. Base currency only; no VAT / EWT.",
+  },
 };
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
@@ -277,6 +282,27 @@ export default function TransactionImport({ type = "jv" }) {
                 </summary>
                 {d.errors.length > 0 && (
                   <ul className="jvi-errors">{d.errors.map((e, i) => <li key={i}>Row {e.row} · {e.column}: {e.message}</li>)}</ul>
+                )}
+                {Array.isArray(d.allocations) && d.allocations.length > 0 && (
+                  <div className="jvi-table-wrap">
+                    <table className="jvi-table">
+                      <caption className="jvi-caption">Payment allocations{d.paymentMethod ? ` · ${d.paymentMethod}${d.bankCode ? ` (${d.bankCode})` : ""}` : ""}</caption>
+                      <thead><tr><th scope="col">Row</th><th scope="col">Pays</th><th scope="col">Document</th><th scope="col" className="num">Open</th><th scope="col" className="num">Applied</th></tr></thead>
+                      <tbody>
+                        {d.allocations.map((a) => (
+                          <tr key={a.row} className={a.errors.length ? "jvi-row--bad" : ""}>
+                            <td>{a.row}</td>
+                            <td>{a.applyTo === "AP_BEGINNING" ? "AP beginning balance" : a.applyTo || "-"}</td>
+                            <td>{a.sourceRef}
+                              {a.errors.length > 0 && <ul className="jvi-errors jvi-errors--inline">{a.errors.map((e, i) => <li key={i}>{e.column}: {e.message}</li>)}</ul>}
+                            </td>
+                            <td className="num">{a.openAmount == null ? "" : money(a.openAmount)}</td>
+                            <td className="num">{a.amount ? money(a.amount) : ""}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
                 <div className="jvi-table-wrap">
                   <table className="jvi-table">

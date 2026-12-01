@@ -561,7 +561,8 @@ describe("Existing behavior remains intact (19-23)", () => {
     expect(or.status).toBe(200);
     const fxRows = await auditRowsFor("TRANSACTIONS.OR", or.body.id, "FOREIGN_SETTLEMENT_POSTED");
     expect(fxRows).toHaveLength(0);
-    const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    // Phase 5B.2: logFxSettlementAudit moved verbatim to lib/fxSettlementAudit.js - read both.
+    const src = fs.readFileSync(require.resolve("../server.js"), "utf8") + fs.readFileSync(require.resolve("../lib/fxSettlementAudit.js"), "utf8");
     expect(src).toContain('action: "FOREIGN_SETTLEMENT_POSTED",');
   });
 

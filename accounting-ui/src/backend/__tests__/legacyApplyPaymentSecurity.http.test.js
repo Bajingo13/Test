@@ -403,7 +403,8 @@ describe("Source guards - other implementations and protected files untouched", 
   });
 
   test("Phase 4 PAYMENT_APPLIED/PAYMENT_UNAPPLIED code remains intact", () => {
-    const src = fs.readFileSync(require.resolve("../server.js"), "utf8");
+    // Phase 5B.2: CV CREATE moved verbatim to services/cvCreateService.js - read both.
+    const src = fs.readFileSync(require.resolve("../server.js"), "utf8") + fs.readFileSync(require.resolve("../services/cvCreateService.js"), "utf8");
     expect(src).toContain('action: "PAYMENT_APPLIED",');
     expect(src).toContain('action: "PAYMENT_UNAPPLIED",');
     const orCreateMatches = src.match(/action: "PAYMENT_APPLIED",/g) || [];

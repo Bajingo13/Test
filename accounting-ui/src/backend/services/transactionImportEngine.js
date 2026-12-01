@@ -10,8 +10,15 @@
 //   def.headerTable        voucher-number uniqueness table (per company)
 //   def.exampleRows / instructions
 //   def.loadExtraContext(db, { companyId, branchId })   optional
-//   def.validateDocument(doc, ctx, derr)                optional voucher rules
+//   def.validateDocument(doc, ctx, derr, info)          optional voucher rules (may be async;
+//                                                       info: lineErrors, db, companyId, branchId, user, locking)
 //   def.presentExtra(doc)                               optional preview fields
+//   def.textFields                                      more formula-checked text fields
+//   def.classifyRow(data) -> "LINE" | other kind | null optional typed rows (Phase 5B.2):
+//   def.parseExtraRow({ row, kind, data, ctx, label })  a non-LINE row (e.g. a CV payment
+//                                                       allocation) -> { row, kind, errors, ... },
+//                                                       kept in doc.extraRows, never a journal line
+//   def.presentExtraRow(extraRow)                       its preview shape (doc.allocations)
 //   def.createDocument(conn, { doc, lines, companyId, branchId, user, batchId, meta }) -> { id }
 //
 // Two steps (FS-01 shape):
@@ -247,7 +254,7 @@ function createImporter(def) {
   const DATE_FIELDS = new Set(def.dateFields || ["transactionDate"]);
   const MAX_LEN = { ...BASE_MAX_LEN, ...(def.maxLen || {}) };
   const LABEL = Object.fromEntries(COLUMNS.map((c) => [c.key, c.header]));
-  const TEXT_FIELDS = new Set(BASE_TEXT_FIELDS);
+  const TEXT_FIELDS = new Set([...BASE_TEXT_FIELDS, ...(def.textFields || [])]);
   const DOCUMENT_TYPE = def.documentType;
   const draftMsg = `imported ${def.labelPlural} are always saved as Draft and posted by another authorized user.`;
 
@@ -356,7 +363,7 @@ function createImporter(def) {
         err(LABEL.voucherNo, `Voucher ${voucherNo} appears again after other vouchers (first at row ${doc.firstRow}). Keep all rows of one voucher together, or give the second voucher its own number.`);
       }
       if (!doc) {
-        doc = { key: key || `#ROW-${r.rowNumber}`, voucherNo, firstRow: r.rowNumber, header: {}, headerRow: {}, lines: [], errors: [], extra: {} };
+        doc = { key: key || `#ROW-${r.rowNumber}`, voucherNo, firstRow: r.rowNumber, header: {}, headerRow: {}, lines: [], extraRows: [], errors: [], extra: {} };
         documents.push(doc);
         if (key) byKey.set(key, doc);
       }
@@ -378,6 +385,22 @@ function createImporter(def) {
         if (prev === undefined) { doc.header[field] = value; doc.headerRow[field] = r.rowNumber; }
         else if ((["branchCode", "currencyCode", "supplierCode"].includes(field) ? codeKey(prev) !== codeKey(value) : prev !== value)) {
           err(LABEL[field], `${LABEL[field]} "${value}" differs from "${prev}" on row ${doc.headerRow[field]} of the same voucher - a voucher has one ${LABEL[field]}.`);
+        }
+      }
+
+      // Phase 5B.2: a typed non-LINE row (e.g. a CV payment allocation) is not a journal line
+      if (def.classifyRow) {
+        const kind = def.classifyRow(d);
+        if (kind === null) {
+          err(LABEL.rowType || "Row Type", `Row Type "${text(d.rowType)}" is not recognised.`);
+          doc.extraRows.push({ row: r.rowNumber, kind: "INVALID", errors });
+          continue;
+        }
+        if (kind !== "LINE") {
+          const extra = def.parseExtraRow({ row: r.rowNumber, kind, data: d, ctx, label: LABEL });
+          extra.errors = [...errors, ...(extra.errors || [])];
+          doc.extraRows.push(extra);
+          continue;
         }
       }
 
@@ -440,12 +463,12 @@ function createImporter(def) {
       const totalDebit = round2(doc.lines.reduce((s, l) => s + l.debit, 0));
       const totalCredit = round2(doc.lines.reduce((s, l) => s + l.credit, 0));
       doc.totals = { totalDebit, totalCredit };
-      const lineErrors = doc.lines.some((l) => l.errors.length);
+      const lineErrors = doc.lines.some((l) => l.errors.length) || doc.extraRows.some((x) => x.errors.length);
       if (!lineErrors) {
         if (totalDebit <= 0) derr(LABEL.debit, "The voucher has no amounts.");
         else if (Math.abs(totalDebit - totalCredit) > 0.005) derr(LABEL.debit, `Voucher ${doc.voucherNo} is not balanced: Debit ${totalDebit.toFixed(2)}, Credit ${totalCredit.toFixed(2)} (difference ${Math.abs(totalDebit - totalCredit).toFixed(2)}).`);
       }
-      if (def.validateDocument) def.validateDocument(doc, ctx, derr, { lineErrors });
+      if (def.validateDocument) await def.validateDocument(doc, ctx, derr, { lineErrors, db, companyId, branchId, user, locking });
       if (doc.header.transactionDate) {
         const dk = doc.header.transactionDate;
         if (!dateOk.has(dk)) {
@@ -487,7 +510,7 @@ function createImporter(def) {
       totalDocuments: documents.length,
       validDocuments: valid.length,
       invalidDocuments: documents.length - valid.length,
-      errorCount: documents.reduce((s, d) => s + d.errors.length + d.lines.reduce((t, l) => t + l.errors.length, 0), 0),
+      errorCount: documents.reduce((s, d) => s + d.errors.length + d.lines.reduce((t, l) => t + l.errors.length, 0) + d.extraRows.reduce((t, x) => t + x.errors.length, 0), 0),
       totalDebit: round2(valid.reduce((s, d) => s + d.totals.totalDebit, 0)),
       totalCredit: round2(valid.reduce((s, d) => s + d.totals.totalCredit, 0)),
     };
@@ -507,6 +530,7 @@ function createImporter(def) {
       status: d.valid ? "VALID" : "INVALID",
       errors: d.errors,
       lines: d.lines.map((l) => ({ row: l.row, accountCode: l.accountCode, accountTitle: l.accountTitle, particulars: l.particulars, genRef: l.genRef, debit: l.debit, credit: l.credit, errors: l.errors })),
+      ...(def.presentExtraRow ? { allocations: d.extraRows.map(def.presentExtraRow) } : {}),
     }));
   }
 
@@ -553,7 +577,7 @@ function createImporter(def) {
       const errorsByRow = new Map();
       for (const d of documents) {
         for (const e of d.errors) errorsByRow.set(e.row, [...(errorsByRow.get(e.row) || []), e]);
-        for (const l of d.lines) if (l.errors.length) errorsByRow.set(l.row, [...(errorsByRow.get(l.row) || []), ...l.errors]);
+        for (const l of [...d.lines, ...d.extraRows]) if (l.errors.length) errorsByRow.set(l.row, [...(errorsByRow.get(l.row) || []), ...l.errors]);
       }
       for (const r of rows) {
         await conn.execute(

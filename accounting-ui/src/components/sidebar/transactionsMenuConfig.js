@@ -27,6 +27,7 @@ export const TRANSACTIONS_MENU = [
   { id: "recurring-transactions", label: "Recurring Transactions", icon: Repeat, path: "/transactions/recurring" },
   { id: "official-receipts", label: "Official Receipts", icon: Receipt, path: "/transactions/or" },
   { id: "check-voucher", label: "Check Voucher", icon: FileCheck2, path: "/transactions/cv" },
+  { id: "check-voucher-import", label: "Check Voucher Import", icon: FileUp, path: "/transactions/cv-import" }, // Phase 5B.2
   { id: "journal-voucher", label: "Journal Voucher", icon: BookOpenCheck, path: "/transactions/jv" },
   { id: "journal-voucher-import", label: "Journal Voucher Import", icon: FileUp, path: "/transactions/jv-import" }, // Phase 5A
   {

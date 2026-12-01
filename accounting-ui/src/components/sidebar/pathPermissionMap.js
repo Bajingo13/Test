@@ -46,6 +46,7 @@ const PATH_PERMISSIONS = {
   // page and every API route also require TRANSACTIONS.JV / CREATE).
   "/transactions/jv-import": ["TRANSACTIONS.IMPORT", "CREATE"],
   "/transactions/apv-import": ["TRANSACTIONS.IMPORT", "CREATE"], // Phase 5B.1 (+ TRANSACTIONS.APV / CREATE on the page and API)
+  "/transactions/cv-import": ["TRANSACTIONS.IMPORT", "CREATE"], // Phase 5B.2 (+ TRANSACTIONS.CV / CREATE on the page and API)
   "/transactions/apv": ["TRANSACTIONS.APV", "VIEW"],
   "/transactions/rfp": ["TRANSACTIONS.RFP", "VIEW"],
   "/transactions/purchase-order": ["TRANSACTIONS.PURCHASE_ORDER", "VIEW"],

@@ -1,5 +1,5 @@
-// Phase 5A / 5B.1 - Transaction Upload / Import (Journal Vouchers, Accounts
-// Payable Vouchers). Every route needs BOTH the document type's own CREATE
+// Phase 5A / 5B.1 / 5B.2 - Transaction Upload / Import (Journal Vouchers,
+// Accounts Payable Vouchers, Cash Vouchers). Every route needs BOTH the document type's own CREATE
 // permission (TRANSACTIONS.JV / TRANSACTIONS.APV) and the dedicated
 // TRANSACTIONS.IMPORT / CREATE permission (granted to no role by default - see
 // phase5a_transaction_import_migration.sql). Importing never posts.
@@ -15,6 +15,7 @@ const Engine = require("../services/transactionImportEngine");
 const TYPES = {
   jv: { importer: require("../services/jvImportService"), moduleKey: "TRANSACTIONS.JV" },
   apv: { importer: require("../services/apvImportService"), moduleKey: "TRANSACTIONS.APV" },
+  cv: { importer: require("../services/cvImportService"), moduleKey: "TRANSACTIONS.CV" }, // Phase 5B.2
 };
 
 const router = express.Router();
