@@ -451,6 +451,19 @@ const ACTIVITY_MODULES = {
   "TRANSACTIONS.PURCHASE_ORDER": "TRANSACTIONS.PURCHASE_ORDER",
   "TRANSACTIONS.QUOTATION": "TRANSACTIONS.QUOTATION",
   BANK_RECON: "REPORTS.BANK_RECONCILIATION",
+  // Test Case 1 A2.1 (DB-17): most document events are logged under these
+  // short module names (logAudit module: "JV", "INV", ...) and were never
+  // matched, so Recent Activities missed them. Same view permissions.
+  JV: "TRANSACTIONS.JV",
+  INV: "TRANSACTIONS.INVOICE",
+  OR: "TRANSACTIONS.OR",
+  APV: "TRANSACTIONS.APV",
+  CV: "TRANSACTIONS.CV",
+  PO: "TRANSACTIONS.PURCHASE_ORDER",
+  QUOTATION: "TRANSACTIONS.QUOTATION",
+  PCV: "TRANSACTIONS.PETTY_CASH",
+  PETTY_CASH: "TRANSACTIONS.PETTY_CASH",
+  MEMO: "TRANSACTIONS.DEBIT_CREDIT_MEMO",
 };
 // Events logged under the generic "TRANSACTIONS" module carry the document
 // type in entity_type.
@@ -484,6 +497,17 @@ const ACTIVITY_MODULE_TABLES = {
   "TRANSACTIONS.DEBIT_CREDIT_MEMO": "memo_headers",
   "TRANSACTIONS.PURCHASE_ORDER": "purchase_order_headers",
   "TRANSACTIONS.QUOTATION": "quotation_headers",
+  // Test Case 1 A2.1: the short module names (see ACTIVITY_MODULES)
+  JV: "jv_headers",
+  INV: "invoice_headers",
+  OR: "or_headers",
+  APV: "apv_headers",
+  CV: "cv_headers",
+  PO: "purchase_order_headers",
+  QUOTATION: "quotation_headers",
+  PCV: "petty_cash_headers",
+  PETTY_CASH: "petty_cash_headers",
+  MEMO: "memo_headers",
 };
 const ACTIVITY_ENTITY_TABLES = {
   INV: "invoice_headers", INVOICE: "invoice_headers", OR: "or_headers", APV: "apv_headers", CV: "cv_headers", JV: "jv_headers",

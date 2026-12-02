@@ -263,7 +263,9 @@ export function activityVerb(action) {
 // user so two people on one browser never share them; with no known user
 // nothing is stored. (The old unscoped keys are never read.)
 
-export const LAYOUT_KEY_PREFIX = "astrea_ai_dashboard_widgets";
+// Test Case 1 A2.1: v2 - the layout follows the dashboard design reference;
+// layouts saved for the previous widget set are not reused.
+export const LAYOUT_KEY_PREFIX = "astrea_ai_dashboard_widgets_v2";
 export const PERIOD_KEY_PREFIX = "astrea_dashboard_period";
 export const COMPANY_KEY_PREFIX = "astrea_dashboard_company"; // Test Case 1 A1
 
@@ -354,6 +356,9 @@ export const PATH_PERMISSIONS = {
   // Test Case 1 A1: the header Settings shortcut opens the existing User
   // Settings page (same permission as its sidebar entry, pathPermissionMap).
   "/admin/user-settings": ["ADMIN.USER_SETTINGS", "VIEW"],
+  // Test Case 1 A2.1: panel links (same rules as their sidebar entries)
+  "/reports/daily-cash-position": ["REPORTS.FINANCIAL", "VIEW"],
+  "/admin/audit-logs": ["ADMIN.AUDIT_LOGS", "VIEW"],
 };
 
 // The header Settings shortcut's destination - an existing page, never a new one.
@@ -507,4 +512,101 @@ export function sparklinePoints(trend, { width = 100, height = 32, pad = 2 } = {
   const y = (v) => pad + (height - pad * 2) * (1 - (v - min) / span);
   const line = (key) => rows.map((r, i) => `${x(i).toFixed(2)},${y(Number(r[key]) || 0).toFixed(2)}`).join(" ");
   return { current: line("revenue"), prior: line("priorRevenue"), max };
+}
+
+// ---------------------------------------------------------------------------
+// Test Case 1 A2.1 (dashboard design reference): chart geometry and display
+// helpers for the redesigned panels. Display arithmetic on server figures
+// only - shares of a total, running balances, scales - never an accounting
+// rule.
+
+// Change of a figure against a reference value, with the SAME rule the
+// server applies to the KPI comparisons (services/dashboardKpiService
+// variance): percent of |reference|, no percent when the reference is zero.
+export function changeFrom(current, reference) {
+  const c = Math.round((Number(current) || 0) * 100) / 100;
+  const r = Math.round((Number(reference) || 0) * 100) / 100;
+  const amount = Math.round((c - r) * 100) / 100;
+  return {
+    amount,
+    percent: Math.abs(r) < 0.005 ? null : Math.round((amount / Math.abs(r)) * 10000) / 100,
+    direction: Math.abs(amount) < 0.005 ? "flat" : amount > 0 ? "up" : "down",
+  };
+}
+
+// For costs a decrease is the good direction (green), an increase red.
+export function invertTone(display) {
+  if (!display) return display;
+  const tone = display.tone === "positive" ? "negative" : display.tone === "negative" ? "positive" : display.tone;
+  return { ...display, tone };
+}
+
+// Bank balance after each chart bucket: opening + cumulative (in - out).
+export function runningBalances(opening, series) {
+  let bal = Number(opening) || 0;
+  return (Array.isArray(series) ? series : []).map((s) => {
+    bal = Math.round((bal + (Number(s.inflows) || 0) - (Number(s.outflows) || 0)) * 100) / 100;
+    return bal;
+  });
+}
+
+// Shares of a total for donut charts: positive parts only; the last share
+// absorbs rounding so the shares add up to exactly 100.
+export function shares(items, key = "amount") {
+  const rows = (Array.isArray(items) ? items : []).filter((x) => Number(x[key]) > 0);
+  const total = rows.reduce((s, x) => s + Number(x[key]), 0);
+  if (total <= 0) return { total: 0, rows: [] };
+  let used = 0;
+  const out = rows.map((x, i) => {
+    const pct = i === rows.length - 1 ? Math.round((100 - used) * 10) / 10 : Math.round((Number(x[key]) / total) * 1000) / 10;
+    used = Math.round((used + pct) * 10) / 10;
+    return { ...x, share: pct };
+  });
+  return { total: Math.round(total * 100) / 100, rows: out };
+}
+
+// Donut arcs (SVG circle stroke-dasharray / dashoffset) for share rows.
+export function donutArcs(shareRows, radius = 40) {
+  const c = 2 * Math.PI * radius;
+  let offset = 0;
+  return (shareRows || []).map((r) => {
+    const len = (Number(r.share) / 100) * c;
+    const arc = { dash: `${len.toFixed(2)} ${(c - len).toFixed(2)}`, offset: (-offset).toFixed(2) };
+    offset += len;
+    return arc;
+  });
+}
+
+// A "nice" axis for values 0..max: up to 4 ticks at round steps.
+export function niceTicks(maxValue, count = 4) {
+  const max = Math.max(Number(maxValue) || 0, 0);
+  if (max === 0) return { max: 1, ticks: [0] };
+  const raw = max / count;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) || 10 * pow;
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = 0; v <= top + 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  return { max: top, ticks };
+}
+
+// "5 minutes ago" for an ISO timestamp (falls back to the date).
+export function relativeTime(iso, now = new Date()) {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return "";
+  const sec = Math.round((now.getTime() - t.getTime()) / 1000);
+  if (sec < 60) return "just now";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} minute${min === 1 ? "" : "s"} ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr} hour${hr === 1 ? "" : "s"} ago`;
+  const day = Math.round(hr / 24);
+  if (day < 7) return `${day} day${day === 1 ? "" : "s"} ago`;
+  return formatDate(String(iso).slice(0, 10));
+}
+
+export function initials(name) {
+  const parts = String(name || "").replace(/[^A-Za-z0-9 ._-]/g, " ").split(/[\s._-]+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }

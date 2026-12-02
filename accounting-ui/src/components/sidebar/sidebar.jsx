@@ -8,6 +8,8 @@ import { ADMINISTRATION_MENU } from "./administrationMenuConfig";
 import usePermissions from "../../hooks/usePermissions";
 import ThemeToggle from "../ThemeToggle";
 import ActiveBranchSelector from "../ActiveBranchSelector";
+// Test Case 1 A2.1: icons for the top-level navigation (dashboard design reference).
+import { BarChart3, BookOpen, CheckCheck, FolderCog, LayoutDashboard, LogOut, ArrowLeftRight, ShieldCheck } from "lucide-react";
 import "./Sidebar.css";
 
 const PHONE_QUERY = "(max-width: 640px)";
@@ -114,6 +116,7 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
           alt="AstreaBlue"
           className="sidebar-logo-image"
         />
+        {sidebarOpen ? <span className="sidebar-logo-caption">Accounting</span> : null}
       </div>
 
       <div className="sidebar-theme-toggle-row">
@@ -130,11 +133,12 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
             onClick={closeAllDropdowns}
             className={location.pathname === "/dashboard" ? "nav-link active" : "nav-link"}
           >
-            Dashboard
+            <LayoutDashboard className="nav-icon" aria-hidden="true" />
+            <span>Dashboard</span>
           </Link>
 
           <button type="button" className="nav-section-btn" onClick={toggleFileSetup}>
-            <span>File Setup</span>
+            <span className="nav-label"><FolderCog className="nav-icon" aria-hidden="true" />File Setup</span>
             <span>{openFileSetup ? "▾" : "▸"}</span>
           </button>
 
@@ -145,7 +149,7 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
           )}
 
           <button type="button" className="nav-section-btn" onClick={toggleTransactions}>
-            <span>Transactions</span>
+            <span className="nav-label"><ArrowLeftRight className="nav-icon" aria-hidden="true" />Transactions</span>
             <span>{openTransactions ? "▾" : "▸"}</span>
           </button>
 
@@ -159,16 +163,18 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
               only (the server refuses everyone else with 403 regardless). */}
           {can("POSTING", "VIEW") && (
             <Link to="/posting" onClick={closeAllDropdowns} className={location.pathname === "/posting" ? "nav-link active" : "nav-link"}>
-              Posting
+              <CheckCheck className="nav-icon" aria-hidden="true" />
+              <span>Posting</span>
             </Link>
           )}
 
           <Link to="/ledger" onClick={closeAllDropdowns} className={location.pathname === "/ledger" ? "nav-link active" : "nav-link"}>
-            Ledger
+            <BookOpen className="nav-icon" aria-hidden="true" />
+            <span>Ledger</span>
           </Link>
 
           <button type="button" className="nav-section-btn" onClick={toggleReports}>
-            <span>Reports</span>
+            <span className="nav-label"><BarChart3 className="nav-icon" aria-hidden="true" />Reports</span>
             <span>{openReports ? "▾" : "▸"}</span>
           </button>
 
@@ -179,7 +185,7 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
           )}
 
           <button type="button" className="nav-section-btn" onClick={toggleAdministration}>
-            <span>Administration</span>
+            <span className="nav-label"><ShieldCheck className="nav-icon" aria-hidden="true" />Administration</span>
             <span>{openAdministration ? "▾" : "▸"}</span>
           </button>
 
@@ -190,7 +196,8 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
           )}
 
           <button type="button" className="nav-link sidebar-logout-button" onClick={handleLogout}>
-            Logout
+            <LogOut className="nav-icon" aria-hidden="true" />
+            <span>Logout</span>
           </button>
         </nav>
       )}

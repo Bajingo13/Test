@@ -117,7 +117,8 @@ describe("A1 no hidden, fake or dead controls (DB-02)", () => {
 
   test("report links inside widgets are shown only with the target page's permission", () => {
     expect(page).toMatch(/canOpen\(access, "\/reports\/balance-sheet"\) \?/);
-    expect(page).toMatch(/canOpen\(access, isAr \? "\/reports\/ar-aging" : "\/reports\/ap-aging"\) \?/);
+    // Test Case 1 A2.1: the AR / AP card moved to the design-reference panels
+    expect(src("pages", "DASHBOARD", "DashboardPanels.jsx")).toMatch(/canOpen\(access, isAr \? "\/reports\/ar-aging" : "\/reports\/ap-aging"\) \?/);
   });
 
   test("header controls are keyboard-visible and the library toggle announces its state", () => {

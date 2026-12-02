@@ -208,9 +208,10 @@ describe("per-user layout and period on one shared browser", () => {
     // a third user on the same browser starts from the defaults
     expect(m.readUserLayout(storage, 11, LIB, DEF)).toEqual(DEF);
     expect(m.readUserPeriod(storage, 11, "2026-11-10")).toEqual({ preset: "month", from: "2026-11-01", to: "2026-11-10" });
+    // Test Case 1 A2.1: the layout key is versioned (v2 = design-reference widget set)
     expect(storage.keys().sort()).toEqual([
-      "astrea_ai_dashboard_widgets:user:7",
-      "astrea_ai_dashboard_widgets:user:9",
+      "astrea_ai_dashboard_widgets_v2:user:7",
+      "astrea_ai_dashboard_widgets_v2:user:9",
       "astrea_dashboard_period:user:7",
       "astrea_dashboard_period:user:9",
     ]);
@@ -240,7 +241,7 @@ describe("per-user layout and period on one shared browser", () => {
     expect(m.readUserLayout(broken, 7, LIB, DEF)).toEqual(DEF);
     expect(m.writeUserLayout(broken, 7, ["a"])).toBe(false);
     const garbage = fakeStorage();
-    garbage.setItem("astrea_ai_dashboard_widgets:user:7", "{not json");
+    garbage.setItem("astrea_ai_dashboard_widgets_v2:user:7", "{not json");
     expect(m.readUserLayout(garbage, 7, LIB, DEF)).toEqual(DEF);
     expect(m.readUserLayout(null, 7, LIB, DEF)).toEqual(DEF);
   });

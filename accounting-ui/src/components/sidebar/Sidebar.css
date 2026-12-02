@@ -437,3 +437,121 @@
 .sidebar.collapsed .theme-toggle:hover {
   background: var(--bg-hover);
 }
+
+/* ---------------------------------------------------------------------
+   Test Case 1 A2.1 - dashboard design reference: a dark navy sidebar in
+   both states (open: icons + labels; collapsed: a navy rail), the
+   AstreaBlue mark in white, a blue active pill and compact items.
+   --------------------------------------------------------------------- */
+.sidebar {
+  --sidebar-active-start: #2563eb;
+  --sidebar-active-end: #3b82f6;
+  --sidebar-active-rgb: 37, 99, 235;
+  --sidebar-hover: rgba(255, 255, 255, 0.08);
+  --sidebar-text: #e6edf8;
+  --sidebar-text-muted: #a9b8d3;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
+}
+
+.sidebar.expanded,
+.sidebar.collapsed {
+  background: linear-gradient(180deg, #0c2350 0%, #0a1c40 55%, #081631 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 4px 0 24px rgba(8, 22, 49, 0.18);
+}
+
+.sidebar.expanded {
+  width: 240px;
+  padding: 20px 14px;
+}
+
+.app-main--sidebar-open {
+  margin-left: 240px;
+}
+
+.sidebar-logo-box {
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+
+.sidebar-logo-image {
+  width: 168px;
+  filter: brightness(0) invert(1);
+}
+
+.sidebar.collapsed .sidebar-logo-image {
+  width: 78px;
+}
+
+.sidebar-logo-caption {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--sidebar-text-muted);
+}
+
+.sidebar-theme-toggle-row {
+  margin: 6px 0 8px;
+}
+
+.sidebar.collapsed .theme-toggle {
+  color: var(--sidebar-text);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.sidebar.collapsed .theme-toggle:hover {
+  background: var(--sidebar-hover);
+}
+
+.sidebar-nav {
+  gap: 4px;
+}
+
+.nav-link,
+.nav-section-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nav-section-btn {
+  font-weight: 600;
+}
+
+.nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  opacity: 0.85;
+}
+
+.nav-link.active {
+  background: #2563eb;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+}
+
+.nav-link.active .nav-icon {
+  opacity: 1;
+}
+
+.sidebar-logout-button {
+  margin-top: 10px;
+  padding-top: 12px;
+}
+
+.nav-link:focus-visible,
+.nav-section-btn:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}

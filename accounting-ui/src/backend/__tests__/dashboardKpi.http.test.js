@@ -42,8 +42,10 @@ async function jv(company, branchId, date, dr, cr, amount, status = "Posted") {
   );
   await pool.query("INSERT INTO jv_lines (jv_id, account_id, account_code, account_title, particulars, debit, credit) VALUES (?, ?, ?, 'x', 'x', ?, 0), (?, ?, ?, 'x', 'x', 0, ?)",
     [h.insertId, acc[dr].id, acc[dr].code, amount, h.insertId, acc[cr].id, acc[cr].code, amount]);
+  return h.insertId;
 }
 const as = (who) => ({ Authorization: `Bearer ${tok[who]}` });
+const round = (n) => Math.round(Number(n) * 100) / 100;
 const AS_OF = "2093-03-20";
 const summary = (who, company, extra = {}) =>
   request(app).get("/api/dashboard/summary").query({ companyId: String(company), from: "2093-03-01", to: AS_OF, ...extra }).set(as(who));
@@ -178,6 +180,31 @@ describe("figures (GET /api/dashboard/summary -> sections.kpis)", () => {
     ]);
   });
 
+  test("KPI-17 (A2.1) revenue breakdown = the Income Statement's REVENUE group lines for the year to date", async () => {
+    expect(k.revenueBreakdown).toEqual({ period: "ytd", total: 1770, groups: [{ label: `${P}REV`, amount: 1770 }] });
+    const is = await incomeStatement("admin", co.A, k.periods.ytd.from, k.periods.ytd.to, { branch: "ALL" });
+    const lines = is.body.nodes.filter((n) => n.kind === "group-line" && n.section === "REVENUE").map((n) => [n.label, n.values.current]);
+    expect(lines).toEqual([[`${P}REV`, 1770]]);
+  });
+
+  test("KPI-18 (A2.1) expense summary = the expense section subtotals this month, shown positive; zero prior -> no percent", async () => {
+    expect(k.expenses).toEqual({
+      period: "mtd",
+      total: 750,
+      priorTotal: 0,
+      variance: { amount: 750, percent: null, direction: "up" },
+      sections: [{ section: "DIRECT_COST", label: "Direct costs", amount: 150 }, { section: "OPERATING_EXPENSE", label: "Operating expenses", amount: 600 }],
+    });
+    const is = await incomeStatement("admin", co.A, k.periods.mtd.from, k.periods.mtd.to, { branch: "ALL" });
+    expect([is.body.sectionSubtotals.DIRECT_COST.current, is.body.sectionSubtotals.OPERATING_EXPENSE.current]).toEqual([-150, -600]);
+    // revenue - expenses = net income (no other income in this data)
+    expect(round(k.mtd.current.revenue - k.expenses.total)).toBe(k.mtd.current.netIncome);
+  });
+
+  test("KPI-19 (A2.1) the monthly trend also carries each month's net income", () => {
+    expect(k.trend.map((t) => [t.month, t.netIncome])).toEqual([["2093-01", 0], ["2093-02", 370], ["2093-03", 650]]);
+  });
+
   test("KPI-9 every figure equals the Income Statement (structured) for the same dates and company", async () => {
     for (const [cmp, range] of [[k.mtd.current, k.periods.mtd], [k.mtd.prior, k.periods.mtdPrior], [k.ytd.current, k.periods.ytd], [k.ytd.prior, k.periods.ytdPrior]]) {
       const is = await incomeStatement("admin", co.A, range.from, range.to, { branch: "ALL" });
@@ -231,6 +258,28 @@ describe("branch and company scope", () => {
     const s = (await summary("noFin", co.A, { branch: "ALL" })).body.sections;
     expect(s.kpis).toEqual({ status: "forbidden" });
     expect(s.income).toEqual({ status: "forbidden" });
+  });
+
+  test("KPI-20 (A2.1, DB-17) Recent Activities include events logged under the real module names (JV, INV), company and branch scoped", async () => {
+    const jvA1 = await jv(co.A, br.A1, "2093-03-11", "BANK", "REV", 1, "Draft");
+    const jvA2 = await jv(co.A, br.A2, "2093-03-11", "BANK", "REV", 1, "Draft");
+    const jvB = await jv(co.B, null, "2093-03-11", "BANK", "REV", 1, "Draft");
+    const log = (company, module, entityType, id, text) =>
+      pool.query("INSERT INTO audit_logs (module, entity_type, entity_id, action, description, company_id) VALUES (?, ?, ?, 'CREATE', ?, ?)", [module, entityType, id, text, company]);
+    await log(co.A, "JV", "JV", jvA1, `${P}A1 JV created`);
+    await log(co.A, "JV", "JV", jvA2, `${P}A2 JV created`);
+    await log(co.B, "JV", "JV", jvB, `${P}B JV created`);
+    const texts = async (company, branch) => {
+      const r = await summary("admin", company, branch ? { branch } : {});
+      return r.body.sections.activity.items.map((i) => i.description);
+    };
+    const all = await texts(co.A, "ALL");
+    expect(all).toEqual(expect.arrayContaining([`${P}A1 JV created`, `${P}A2 JV created`]));
+    expect(all).not.toContain(`${P}B JV created`);
+    const a1 = await texts(co.A, String(br.A1));
+    expect(a1).toContain(`${P}A1 JV created`);
+    expect(a1).not.toContain(`${P}A2 JV created`);
+    expect(await texts(co.B)).toContain(`${P}B JV created`);
   });
 
   test("KPI-16 the as-of date follows the selected period's end (date selection changes the KPIs)", async () => {

@@ -140,7 +140,11 @@ function AppLayout() {
   // scanning a QR code should never see the internal app chrome.
   const isVerifyPage = location.pathname.startsWith("/verify/");
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Test Case 1 A2.1 (dashboard design reference): the navigation starts open
+  // on desktop widths; tablets and phones keep the collapsed rail.
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1280px)").matches
+  );
 
   return (
     <div

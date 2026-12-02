@@ -10,7 +10,6 @@ import {
   PRESETS,
   accessFromMe,
   activityVerb,
-  bankAccountsSearchable,
   canOpen,
   bucketLabel,
   cashOutlook,
@@ -23,7 +22,6 @@ import {
   formatCompact,
   formatDate,
   formatDateTime,
-  filterBankAccounts,
   formatMoney,
   hasSeriesData,
   moveItem,
@@ -46,7 +44,42 @@ import {
   validateRange,
   writeUserLayout,
   writeUserPeriod,
+  initials,
 } from "../../utils/dashboardModel.mjs";
+import {
+  Activity,
+  ArrowLeftRight,
+  CalendarDays,
+  ChartColumn,
+  ChartLine,
+  ChartPie,
+  CreditCard,
+  HandCoins,
+  Landmark,
+  LayoutDashboard,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Settings,
+  SlidersHorizontal,
+  TrendingUp,
+  Wallet,
+  Building2,
+} from "lucide-react";
+import {
+  ActivityPanel,
+  AgingPanel,
+  BankAccountsPanel,
+  CashFlowPanel,
+  CashPositionCard,
+  ExpenseSummaryPanel,
+  NetIncomeYtdCard,
+  RevenueBreakdownPanel,
+  RevenueMtdCard,
+  RevenueTrendPanel,
+  RevenueYtdCard,
+  YearComparisonPanel,
+} from "./DashboardPanels";
 import "./Dashboard.css";
 
 // The Dashboard is a VIEW of the accounting system: every figure below is
@@ -58,42 +91,55 @@ import "./Dashboard.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 
+// Test Case 1 A2.1: the default layout follows the approved dashboard design
+// reference - four KPI cards; revenue trend / revenue breakdown / expense
+// summary; AR / AP / bank accounts; cash flow / year-to-year / recent
+// activities - on a 12-column grid (span = columns at desktop width). kpi /
+// frame "none" widgets are self-contained cards without a title bar.
 const WIDGET_LIBRARY = [
-  { id: "aiAssistant", title: "Accounting Summary", category: "Overview", size: "hero" },
-  { id: "revenue", title: "Revenue", category: "Income Statement · month and year to date", size: "medium" },
-  { id: "profit", title: "Net Profit", category: "Income Statement · gross profit and net income", size: "medium" },
-  { id: "cashForecast", title: "Cash Outlook", category: "Cash", size: "small" },
-  { id: "revenueChart", title: "Revenue Overview", category: "Income Statement", size: "large" },
-  { id: "accountOverview", title: "Account Overview", category: "Balance Sheet", size: "small" },
-  { id: "receivables", title: "Receivables", category: "AR Aging", size: "medium" },
-  { id: "payables", title: "Payables", category: "AP Aging", size: "medium" },
-  { id: "cashFlowChart", title: "Cash Flow", category: "Bank & cash accounts (COA: BANK / CASH)", size: "large" },
-  { id: "bankAccounts", title: "Bank & Cash Accounts", category: "COA: BANK / CASH", size: "small" },
-  { id: "topCustomers", title: "Top Customers", category: "AR Aging", size: "medium" },
-  { id: "financialHealth", title: "Financial Indicators", category: "Ratios", size: "medium" },
-  { id: "aiAlerts", title: "Accounting Alerts", category: "Warnings", size: "medium" },
-  { id: "quickActions", title: "Quick Actions", category: "Shortcuts", size: "medium" },
-  { id: "recentTransactions", title: "Recent Transactions", category: "Latest records · not limited to the period", size: "large" },
-  { id: "recentActivity", title: "Activity Timeline", category: "Latest company activity · not limited to the period", size: "large" },
-  { id: "systemStatus", title: "System Status", category: "System", size: "medium" },
+  { id: "revenueMtd", title: "Revenue This Month", category: "Income Statement · vs last month", span: 3, kind: "kpi", icon: TrendingUp },
+  { id: "revenueYtd", title: "Revenue Year to Date", category: "Income Statement · vs last year", span: 3, kind: "kpi", icon: CalendarDays },
+  { id: "netIncomeYtd", title: "Net Income (YTD)", category: "Income Statement · vs last year", span: 3, kind: "kpi", icon: ChartPie },
+  { id: "cashPosition", title: "Total Cash Position", category: "Bank & cash accounts · vs start of period", span: 3, kind: "kpi", icon: Wallet },
+  { id: "revenueTrend", title: "Monthly Revenue Trend", category: "Income Statement · this year vs last year", span: 5, icon: ChartLine },
+  { id: "revenueBreakdown", title: "Revenue Breakdown", category: "Income Statement · year to date by Group Code", span: 4, icon: ChartPie },
+  { id: "expenseSummary", title: "Expenses Summary", category: "Income Statement · this month", span: 3, icon: Receipt },
+  { id: "receivables", title: "Accounts Receivable (AR)", category: "AR Aging", span: 4, icon: HandCoins },
+  { id: "payables", title: "Accounts Payable (AP)", category: "AP Aging", span: 4, icon: CreditCard },
+  { id: "bankAccounts", title: "Bank Accounts", category: "COA: BANK / CASH", span: 4, icon: Landmark },
+  { id: "cashFlowChart", title: "Cash Flow", category: "Bank & cash accounts (COA: BANK / CASH)", span: 4, icon: ArrowLeftRight },
+  { id: "yearComparison", title: "Year to Year Comparison", category: "Income Statement · monthly revenue", span: 4, icon: ChartColumn },
+  { id: "recentActivity", title: "Recent Activities", category: "Latest company activity · not limited to the period", span: 4, icon: Activity },
+  // more widgets (Widget Library)
+  { id: "aiAssistant", title: "Accounting Summary", category: "Overview", span: 12, kind: "hero", icon: LayoutDashboard },
+  { id: "revenue", title: "Revenue Detail", category: "Income Statement · month and year to date", span: 6, icon: TrendingUp },
+  { id: "profit", title: "Net Profit", category: "Income Statement · gross profit and net income", span: 6, icon: ChartPie },
+  { id: "cashForecast", title: "Cash Outlook", category: "Cash", span: 4, icon: Wallet },
+  { id: "revenueChart", title: "Revenue Overview", category: "Income Statement", span: 8, icon: ChartColumn },
+  { id: "accountOverview", title: "Account Overview", category: "Balance Sheet", span: 4, icon: Building2 },
+  { id: "topCustomers", title: "Top Customers", category: "AR Aging", span: 6, icon: HandCoins },
+  { id: "financialHealth", title: "Financial Indicators", category: "Ratios", span: 6, icon: Activity },
+  { id: "aiAlerts", title: "Accounting Alerts", category: "Warnings", span: 6, icon: Activity },
+  { id: "quickActions", title: "Quick Actions", category: "Shortcuts", span: 6, icon: LayoutDashboard },
+  { id: "recentTransactions", title: "Recent Transactions", category: "Latest records · not limited to the period", span: 12, icon: Receipt },
+  { id: "systemStatus", title: "System Status", category: "System", span: 6, icon: Settings },
 ];
 const LIBRARY_IDS = WIDGET_LIBRARY.map((w) => w.id);
 
 const DEFAULT_WIDGETS = [
-  "aiAssistant",
-  "revenue",
-  "profit",
-  "cashForecast",
-  "revenueChart",
-  "accountOverview",
+  "revenueMtd",
+  "revenueYtd",
+  "netIncomeYtd",
+  "cashPosition",
+  "revenueTrend",
+  "revenueBreakdown",
+  "expenseSummary",
   "receivables",
   "payables",
-  "cashFlowChart",
   "bankAccounts",
-  "financialHealth",
-  "aiAlerts",
-  "recentTransactions",
-  "quickActions",
+  "cashFlowChart",
+  "yearComparison",
+  "recentActivity",
 ];
 
 // The browser's localStorage, or null where it is unavailable (the
@@ -122,21 +168,33 @@ function currentUsername(serverUsername) {
   return greetingName({ serverUsername, sessionUser: sessionUser() });
 }
 
-function WidgetFrame({ widget, children, onRemove, onMoveUp, onMoveDown }) {
+// Test Case 1 A2.1: cards like the design reference - an icon and a title, no
+// edit buttons. "Customize Dashboard" (customizing) reveals the real layout
+// controls (move up / down, remove) and each widget's data source.
+function WidgetFrame({ widget, children, onRemove, onMoveUp, onMoveDown, customizing }) {
+  const Icon = widget.icon;
+  const controls = customizing ? (
+    <div className="widget-controls">
+      <button type="button" onClick={onMoveUp} title="Move up" aria-label={`Move ${widget.title} up`}>↑</button>
+      <button type="button" onClick={onMoveDown} title="Move down" aria-label={`Move ${widget.title} down`}>↓</button>
+      <button type="button" onClick={onRemove} title="Remove" aria-label={`Remove ${widget.title}`}>×</button>
+    </div>
+  ) : null;
+  const kind = widget.kind || "panel";
   return (
-    <section className={`dashboard-widget ${widget.size}`} aria-label={widget.title}>
-      <div className="widget-toolbar">
-        <div className="widget-title">
-          <h3>{widget.title}</h3>
-          <span>{widget.category}</span>
+    <section className={`dashboard-widget dx-span-${widget.span} dx-kind-${kind}${kind === "hero" ? " hero" : ""}${customizing ? " dx-customizing" : ""}`} aria-label={widget.title}>
+      {kind === "kpi" ? (
+        controls ? <div className="widget-toolbar dx-kpi-toolbar">{controls}</div> : null
+      ) : (
+        <div className="widget-toolbar">
+          <div className="widget-title">
+            {Icon ? <span className="dx-title-icon" aria-hidden="true"><Icon size={18} strokeWidth={2.2} /></span> : null}
+            <h3>{widget.title}</h3>
+            {customizing ? <span className="dx-title-source">{widget.category}</span> : null}
+          </div>
+          {controls}
         </div>
-
-        <div className="widget-controls">
-          <button type="button" onClick={onMoveUp} title="Move up" aria-label={`Move ${widget.title} up`}>↑</button>
-          <button type="button" onClick={onMoveDown} title="Move down" aria-label={`Move ${widget.title} down`}>↓</button>
-          <button type="button" onClick={onRemove} title="Remove" aria-label={`Remove ${widget.title}`}>×</button>
-        </div>
-      </div>
+      )}
 
       <div className="widget-body">{children}</div>
     </section>
@@ -188,6 +246,8 @@ function ScrollRegion({ label, className, children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const [showLibrary, setShowLibrary] = useState(false);
+  // Test Case 1 A2.1: layout editing (move / remove controls) is a mode.
+  const [customizing, setCustomizing] = useState(false);
   // Test Case 1 A1: the signed-in user and effective role, from /api/me/permissions.
   const [profile, setProfile] = useState({ status: "loading", username: "", roleName: "", roleCode: "", customAccess: false });
   // Layout and period are saved per user (see dashboardModel storageKeys).
@@ -390,7 +450,25 @@ export default function Dashboard() {
 
   function renderWidget(id) {
     const props = { st, currency, navigate, retry: loadSummary, summary, request: shownRequest, access, signedInUsername };
+    const icon = WIDGET_LIBRARY.find((w) => w.id === id)?.icon;
     switch (id) {
+      // Test Case 1 A2.1 - the design reference panels (DashboardPanels.jsx)
+      case "revenueMtd":
+        return <RevenueMtdCard {...props} icon={icon} />;
+      case "revenueYtd":
+        return <RevenueYtdCard {...props} icon={icon} />;
+      case "netIncomeYtd":
+        return <NetIncomeYtdCard {...props} icon={icon} />;
+      case "cashPosition":
+        return <CashPositionCard {...props} icon={icon} />;
+      case "revenueTrend":
+        return <RevenueTrendPanel {...props} />;
+      case "revenueBreakdown":
+        return <RevenueBreakdownPanel {...props} />;
+      case "expenseSummary":
+        return <ExpenseSummaryPanel {...props} />;
+      case "yearComparison":
+        return <YearComparisonPanel {...props} />;
       case "aiAssistant":
         return <SummaryWidget {...props} />;
       case "revenue":
@@ -404,13 +482,13 @@ export default function Dashboard() {
       case "accountOverview":
         return <AccountOverviewWidget {...props} />;
       case "receivables":
-        return <AgingWidget {...props} sectionKey="receivables" kind="AR" />;
+        return <AgingPanel {...props} sectionKey="receivables" kind="AR" />;
       case "payables":
-        return <AgingWidget {...props} sectionKey="payables" kind="AP" />;
+        return <AgingPanel {...props} sectionKey="payables" kind="AP" />;
       case "cashFlowChart":
-        return <CashFlowWidget {...props} />;
+        return <CashFlowPanel {...props} />;
       case "bankAccounts":
-        return <BankAccountsWidget {...props} />;
+        return <BankAccountsPanel {...props} />;
       case "topCustomers":
         return <TopCustomersWidget {...props} />;
       case "financialHealth":
@@ -422,7 +500,7 @@ export default function Dashboard() {
       case "recentTransactions":
         return <RecentTransactionsWidget {...props} />;
       case "recentActivity":
-        return <ActivityWidget {...props} />;
+        return <ActivityPanel {...props} />;
       case "systemStatus":
         return <SystemStatusWidget {...props} companyState={companyState} />;
       default:
@@ -432,16 +510,96 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard-page">
-      <header className="dashboard-hero">
-        <div className="hero-glow"></div>
+      {/* Test Case 1 A2.1: compact white header (design reference) - company,
+          branch and period selectors, Settings and the signed-in user. No
+          global search or notifications: there is no backend for either. */}
+      <header className="dx-topbar" aria-label="Dashboard header">
+        <div className="dx-topbar-left">
+          <div className="dash-company dx-field">
+            <label htmlFor="dash-company"><Building2 size={15} aria-hidden="true" /> Company</label>
+            {companyState.status === "error" ? (
+              <span className="dash-inline-error" role="alert">
+                Unable to load companies. <button type="button" onClick={loadCompanies}>Retry</button>
+              </span>
+            ) : locked ? (
+              <strong id="dash-company">{company?.name || ""}</strong>
+            ) : (
+              <select id="dash-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)} disabled={companyState.status !== "ready"}>
+                <option value="">Select a company</option>
+                {companyState.companies.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
 
-        <div className="dashboard-hero-text">
-          <p className="dashboard-mini-label">AstreaBlue Accounting</p>
-          <h1>DASHBOARD</h1>
+        <div className="dx-topbar-right">
+          {branchOpts.length ? (
+            <div className="dash-company dash-branch dx-field">
+              <label htmlFor="dash-branch">Branch</label>
+              {branchOpts.length > 1 ? (
+                <select id="dash-branch" value={branchValue} onChange={(e) => setBranchValue(e.target.value)} aria-invalid={branchNeeded ? "true" : undefined}>
+                  {branchValue === "" ? <option value="" disabled>Select a branch...</option> : null}
+                  {branchOpts.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <strong id="dash-branch">{branchOpts[0].label}</strong>
+              )}
+            </div>
+          ) : null}
 
-          <p className="dashboard-subtext">Figures from your posted accounting records.</p>
+          <div className="dx-field dx-period">
+            <label htmlFor="dash-period"><CalendarDays size={15} aria-hidden="true" /> <span className="dash-sr-only">Period</span></label>
+            <select id="dash-period" value={period.preset} onChange={(e) => choosePreset(e.target.value)}>
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          </div>
 
-          <div className="ai-status-row" aria-live="polite">
+          {canOpen(access, SETTINGS_PATH) ? (
+            <button type="button" onClick={() => navigate(SETTINGS_PATH)} data-testid="dash-settings" className="dx-icon-button" aria-label="Settings" title="Settings">
+              <Settings size={18} aria-hidden="true" />
+            </button>
+          ) : null}
+
+          {/* Test Case 1 A1 (DB-02 / DB-20): the signed-in user and the
+              effective role exactly as the server reports them; Settings only
+              for users who may open the existing User Settings page.
+              Notifications and Support have no backend service, so no
+              control is shown for them. */}
+          <div className="dash-identity" role="group" aria-label="Signed-in user" data-testid="dash-identity">
+            <span className="dx-avatar" aria-hidden="true">{initials(profile.username)}</span>
+            <span className="dx-identity-text">
+              {profile.status === "loading" ? (
+                <span className="dash-identity-role" role="status">Loading your profile...</span>
+              ) : profile.status === "error" ? (
+                <span className="dash-identity-role" role="alert">
+                  Your profile could not be loaded.{" "}
+                  <button type="button" className="dash-identity-retry" onClick={loadCompanies}>Retry</button>
+                </span>
+              ) : (
+                <>
+                  <span className="dash-identity-name" data-testid="dash-identity-name">{profile.username || "Unknown user"}</span>
+                  <span className="dash-identity-role" data-testid="dash-identity-role">
+                    Role: {profile.roleName || "No role assigned"}
+                    {profile.customAccess ? <span className="dash-identity-note"> · individual permission changes apply</span> : null}
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <section className="dx-welcome">
+        <div className="dx-welcome-text">
+          <h1>{currentUsername(signedInUsername) ? `Welcome back, ${currentUsername(signedInUsername)}` : "Welcome back"}</h1>
+          <p>Here's what's happening with your business - figures from your posted accounting records.</p>
+          <div className="ai-status-row dx-context" aria-live="polite">
             <span className={`ai-pulse${request.status === "error" ? " dash-pulse-error" : ""}`}></span>
             <span className="dash-context-company">{company ? `Company: ${company.name}` : companyState.status === "loading" ? "Loading companies..." : "No company selected"}</span>
             {company && branch ? <span className="dash-context-branch">{`Branch: ${branch.label}`}</span> : null}
@@ -457,98 +615,20 @@ export default function Dashboard() {
             </span>
           </div>
         </div>
-
-        <div className="dashboard-header-side">
-          {/* Test Case 1 A1 (DB-02 / DB-20): the signed-in user and the
-              effective role exactly as the server reports them; Settings only
-              for users who may open the existing User Settings page.
-              Notifications and Support have no backend service, so no
-              control is shown for them. */}
-          <div className="dash-identity" role="group" aria-label="Signed-in user" data-testid="dash-identity">
-            {profile.status === "loading" ? (
-              <span className="dash-identity-role" role="status">Loading your profile...</span>
-            ) : profile.status === "error" ? (
-              <span className="dash-identity-role" role="alert">
-                Your profile could not be loaded.{" "}
-                <button type="button" className="dash-identity-retry" onClick={loadCompanies}>Retry</button>
-              </span>
-            ) : (
-              <>
-                <span className="dash-identity-name" data-testid="dash-identity-name">{profile.username || "Unknown user"}</span>
-                <span className="dash-identity-role" data-testid="dash-identity-role">
-                  Role: {profile.roleName || "No role assigned"}
-                  {profile.customAccess ? <span className="dash-identity-note"> · individual permission changes apply</span> : null}
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="dashboard-header-actions">
-            {canOpen(access, SETTINGS_PATH) ? (
-              <button type="button" onClick={() => navigate(SETTINGS_PATH)} data-testid="dash-settings">
-                Settings
-              </button>
-            ) : null}
-            <button type="button" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
-              Refresh
-            </button>
-            <button type="button" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
-              + Add Widget
-            </button>
-            <button type="button" onClick={() => saveLayout(DEFAULT_WIDGETS)}>Reset Layout</button>
-          </div>
+        <div className="dashboard-header-actions">
+          <button type="button" className="dx-btn" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} data-testid="dash-customize">
+            <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Done Customizing" : "Customize Dashboard"}
+          </button>
+          <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
+            <RefreshCw size={16} aria-hidden="true" /> Refresh
+          </button>
+          <button type="button" className="dx-btn dx-btn-primary" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
+            <Plus size={16} aria-hidden="true" /> Add Widget
+          </button>
         </div>
-      </header>
+      </section>
 
-      <section className="dash-filters" aria-label="Dashboard filters">
-        <div className="dash-company">
-          <label htmlFor="dash-company">Company</label>
-          {companyState.status === "error" ? (
-            <span className="dash-inline-error" role="alert">
-              Unable to load companies. <button type="button" onClick={loadCompanies}>Retry</button>
-            </span>
-          ) : locked ? (
-            <strong id="dash-company">{company?.name || ""}</strong>
-          ) : (
-            <select id="dash-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)} disabled={companyState.status !== "ready"}>
-              <option value="">Select a company</option>
-              {companyState.companies.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        {branchOpts.length ? (
-          <div className="dash-company dash-branch">
-            <label htmlFor="dash-branch">Branch</label>
-            {branchOpts.length > 1 ? (
-              <select id="dash-branch" value={branchValue} onChange={(e) => setBranchValue(e.target.value)} aria-invalid={branchNeeded ? "true" : undefined}>
-                {branchValue === "" ? <option value="" disabled>Select a branch...</option> : null}
-                {branchOpts.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-            ) : (
-              <strong id="dash-branch">{branchOpts[0].label}</strong>
-            )}
-          </div>
-        ) : null}
-
-        <div className="dash-presets" role="group" aria-label="Period">
-          {PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={period.preset === p.id ? "active" : ""}
-              aria-pressed={period.preset === p.id}
-              onClick={() => choosePreset(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
+      <section className="dash-filters dx-filters" aria-label="Dashboard filters">
         {period.preset === "custom" ? (
           <form className="dash-custom" onSubmit={applyCustom}>
             <label>
@@ -583,6 +663,10 @@ export default function Dashboard() {
               <h2>Widget Library</h2>
               <p>Choose the widgets shown on your dashboard. The layout is saved in this browser.</p>
             </div>
+            <div className="dx-library-actions">
+              <button type="button" className="dx-btn" onClick={() => saveLayout(DEFAULT_WIDGETS)}>Reset Layout</button>
+              <button type="button" className="dx-btn" onClick={() => setShowLibrary(false)}>Close</button>
+            </div>
           </div>
 
           <div className="library-grid">
@@ -608,12 +692,13 @@ export default function Dashboard() {
 
       <main className="dashboard-widget-grid">
         {activeWidgets.length === 0 ? (
-          <p className="dash-state dash-empty-grid">No widgets selected. Use + Add Widget or Reset Layout.</p>
+          <p className="dash-state dash-empty-grid">No widgets selected. Use Add Widget, then Reset Layout to restore the default.</p>
         ) : null}
         {activeWidgets.map((widget) => (
           <WidgetFrame
             key={widget.id}
             widget={widget}
+            customizing={customizing}
             onRemove={() => saveLayout(activeWidgetIds.filter((w) => w !== widget.id))}
             onMoveUp={() => saveLayout(moveItem(activeWidgetIds, widget.id, "up"))}
             onMoveDown={() => saveLayout(moveItem(activeWidgetIds, widget.id, "down"))}
@@ -960,39 +1045,6 @@ function RevenueChartWidget({ st, currency, retry }) {
   );
 }
 
-function CashFlowWidget({ st, currency, retry }) {
-  return (
-    <SectionGate state={st("cash")} onRetry={retry}>
-      {(c) => {
-        if (!c.accounts.length) return <p className="dash-state">No bank accounts available.</p>;
-        return (
-          <>
-            <div className="dash-figures">
-              <div><span>Opening</span><strong>{formatMoney(c.openingBalance, currency)}</strong></div>
-              <div><span>Inflows</span><strong>{formatMoney(c.inflows, currency)}</strong></div>
-              <div><span>Outflows</span><strong>{formatMoney(c.outflows, currency)}</strong></div>
-              <div><span>Ending</span><strong>{formatMoney(c.endingBalance, currency)}</strong></div>
-            </div>
-            {hasSeriesData(c.series, ["inflows", "outflows"]) ? (
-              <BarChart
-                series={c.series}
-                granularity={c.granularity}
-                currency={currency}
-                ariaLabel="Bank inflows and outflows by period"
-                bars={[
-                  { key: "inflows", label: "Inflows", className: "dash-bar-in" },
-                  { key: "outflows", label: "Outflows", className: "dash-bar-out" },
-                ]}
-              />
-            ) : (
-              <p className="dash-state">No bank transactions recorded in this period.</p>
-            )}
-          </>
-        );
-      }}
-    </SectionGate>
-  );
-}
 
 function AccountOverviewWidget({ st, currency, retry, navigate, access }) {
   return (
@@ -1015,145 +1067,9 @@ function AccountOverviewWidget({ st, currency, retry, navigate, access }) {
   );
 }
 
-function AgingWidget({ st, currency, retry, navigate, access, sectionKey, kind }) {
-  const isAr = kind === "AR";
-  return (
-    <SectionGate state={st(sectionKey)} onRetry={retry}>
-      {(a) =>
-        a.documentCount === 0 ? (
-          <p className="dash-state">{isAr ? "No open receivables." : "No open payables."}</p>
-        ) : (
-          <div className="smart-list">
-            <div className="smart-summary">
-              <h2>{formatMoney(a.total, currency)}</h2>
-              <span>{isAr ? "Open receivables" : "Open payables"} · {a.documentCount} document(s) as of {formatDate(a.asOf)}</span>
-            </div>
 
-            <div className={`smart-item${a.overdue > 0 ? " warning" : ""}`}>
-              <strong>{isAr ? "Overdue" : "Past due"}</strong>
-              <span>{formatMoney(a.overdue, currency)} · {a.overdueCount} document(s)</span>
-            </div>
 
-            <div className="smart-item">
-              <strong>Due within 7 days</strong>
-              <span>{formatMoney(a.dueSoon, currency)} · {a.dueSoonCount} document(s)</span>
-            </div>
 
-            {a.largestOverdue ? (
-              <div className="smart-item">
-                <strong>Largest {isAr ? "overdue" : "past due"}</strong>
-                <span>{a.largestOverdue.partyName || "-"} · {a.largestOverdue.referenceNo} · {formatMoney(a.largestOverdue.balance, currency)} ({a.largestOverdue.daysOverdue} days)</span>
-              </div>
-            ) : null}
-
-            {canOpen(access, isAr ? "/reports/ar-aging" : "/reports/ap-aging") ? (
-              <button type="button" className="dash-link" onClick={() => navigate(isAr ? "/reports/ar-aging" : "/reports/ap-aging")}>
-                Open {isAr ? "AR" : "AP"} Aging
-              </button>
-            ) : null}
-          </div>
-        )
-      }
-    </SectionGate>
-  );
-}
-
-function BankAccountsWidget({ st, currency, retry }) {
-  return (
-    <SectionGate state={st("cash")} onRetry={retry}>
-      {(c) =>
-        c.accounts.length === 0 ? (
-          <p className="dash-state">No bank accounts available.</p>
-        ) : (
-          <BankAccountList accounts={c.accounts} currency={currency} />
-        )
-      }
-    </SectionGate>
-  );
-}
-
-// Up to BANK_SEARCH_THRESHOLD accounts: the plain list. Above it: a search box
-// (filters the rows already loaded - no extra request), a count, and a
-// height-capped scrolling list.
-function BankAccountList({ accounts, currency }) {
-  const [query, setQuery] = useState("");
-  const inputRef = useRef(null);
-  if (!bankAccountsSearchable(accounts)) return <BankAccountRows accounts={accounts} currency={currency} />;
-
-  const shown = filterBankAccounts(accounts, query);
-  const typed = query.trim();
-  const clear = () => {
-    setQuery("");
-    inputRef.current?.focus();
-  };
-  return (
-    <div className="dash-list-panel">
-      <div className="dash-list-tools">
-        <label className="dash-visually-hidden" htmlFor="dash-bank-search">Search bank and cash accounts</label>
-        <input
-          id="dash-bank-search"
-          ref={inputRef}
-          type="search"
-          value={query}
-          placeholder="Search name, bank, code, last 4, GL"
-          autoComplete="off"
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && query) {
-              e.preventDefault();
-              setQuery("");
-            }
-          }}
-        />
-        {query ? <button type="button" onClick={clear}>Clear</button> : null}
-      </div>
-      <p className="dash-list-count" aria-live="polite">
-        Showing {shown.length} of {accounts.length} accounts
-      </p>
-      {shown.length === 0 ? (
-        <div className="dash-state dash-no-match">
-          <span>No accounts match “{typed}”.</span>
-          <button type="button" onClick={clear}>Clear</button>
-        </div>
-      ) : (
-        <ScrollRegion label="Bank and cash accounts list" className="dash-scroll-bank">
-          <BankAccountRows accounts={shown} currency={currency} />
-        </ScrollRegion>
-      )}
-    </div>
-  );
-}
-
-function BankAccountRows({ accounts, currency }) {
-  return (
-    <div className="bank-list">
-      {accounts.map((a) => (
-        <div className="bank-item" key={a.id}>
-          <div>
-            <strong>{a.name}</strong>
-            <span>
-              {" "}{[a.bankName, a.accountNoLast4 ? `••${a.accountNoLast4}` : null, a.accountType ? a.accountType.toLowerCase() : null, `GL ${a.coaCode}`]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          </div>
-          <div className="bank-right">
-            <strong className={a.balance < 0 ? "dash-negative" : undefined}>{formatMoney(a.balance, currency)}</strong>
-            <span>
-              {a.recon === null
-                ? a.status
-                : a.recon.inProgress
-                ? `${a.recon.inProgress} reconciliation(s) in progress`
-                : a.recon.lastFinalizedThrough
-                ? `Reconciled through ${formatDate(a.recon.lastFinalizedThrough)}`
-                : "Not reconciled yet"}
-            </span>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function TopCustomersWidget({ st, currency, retry }) {
   return (
@@ -1298,32 +1214,6 @@ function RecentTransactionsWidget({ st, currency, retry, navigate }) {
   );
 }
 
-function ActivityWidget({ st, retry }) {
-  return (
-    <SectionGate state={st("activity")} onRetry={retry}>
-      {(a) =>
-        a.items.length === 0 ? (
-          <p className="dash-state">No recent activity.</p>
-        ) : (
-          <div className="activity-list">
-            {a.items.map((item) => (
-              <div className="activity-item" key={item.id}>
-                <span className="activity-dot"></span>
-                <p>
-                  <strong>{item.username || "System"}</strong> {activityVerb(item.action)} {String(item.entityType || item.module || "").toLowerCase()}
-                  {item.entityId ? ` #${item.entityId}` : ""}
-                  {item.description ? <span className="dash-activity-desc"> - {item.description}</span> : null}
-                  <small>{formatDateTime(item.createdAt)}</small>
-                </p>
-              </div>
-            ))}
-            <p className="dash-footnote">Latest activity on records you can view - not limited to the dashboard period.</p>
-          </div>
-        )
-      }
-    </SectionGate>
-  );
-}
 
 function SystemStatusWidget({ summary, request, companyState, retry }) {
   const p = summary?.sections?.period;

@@ -97,6 +97,8 @@ async function incomeColumns(companyId, columns) {
   const groups = [];
   for (let i = 0; i < columns.length; i += BUILD_COLUMNS_PER_CALL) groups.push(columns.slice(i, i + BUILD_COLUMNS_PER_CALL));
   const models = await Promise.all(groups.map((periods) => FinancialStatementStructureService.buildIncomeStatement({ companyId, mode: "condensed", periods })));
+  const byKey = {}; // column key -> the model that holds it (group lines, section subtotals)
+  for (const model of models) for (const p of model.meta?.periods || []) byKey[p.key] = model;
   const out = {};
   for (const model of models) {
     for (const p of model.meta?.periods || []) {
@@ -109,9 +111,41 @@ async function incomeColumns(companyId, columns) {
   }
   return {
     values: out,
+    byKey,
     unclassified: models.some((m) => Boolean(m.unclassified?.present)),
     crossCheckOk: models.every((m) => (m.crossCheck ? Boolean(m.crossCheck.ok) : true)),
   };
+}
+
+// Test Case 1 A2.1 (dashboard design): breakdowns read straight off the same
+// Income Statement model - no new formula.
+//   revenue breakdown = the condensed REVENUE group lines (Group Code
+//                       descriptions) for one column
+//   expense summary   = the DIRECT_COST, OPERATING_EXPENSE, OTHER_EXPENSE and
+//                       TAX_EXPENSE section subtotals. The engine keeps
+//                       expenses signed (negative, printed with "LESS"); the
+//                       dashboard shows them as positive amounts, i.e. the
+//                       presentation sign is flipped - nothing is recomputed.
+const EXPENSE_SECTIONS = [
+  ["DIRECT_COST", "Direct costs"],
+  ["OPERATING_EXPENSE", "Operating expenses"],
+  ["OTHER_EXPENSE", "Other expenses"],
+  ["TAX_EXPENSE", "Income tax"],
+];
+
+function revenueGroups(model, key) {
+  if (!model) return [];
+  return (model.nodes || [])
+    .filter((n) => n.kind === "group-line" && n.section === "REVENUE")
+    .map((n) => ({ label: n.label, amount: round2(n.values?.[key] || 0) }))
+    .filter((g) => Math.abs(g.amount) >= 0.005)
+    .sort((a, b) => b.amount - a.amount);
+}
+
+function expenseTotals(model, key) {
+  if (!model) return { total: 0, sections: [] };
+  const sections = EXPENSE_SECTIONS.map(([code, label]) => ({ section: code, label, amount: round2(-(model.sectionSubtotals?.[code]?.[key] || 0)) }));
+  return { total: round2(sections.reduce((s, x) => s + x.amount, 0)), sections: sections.filter((x) => Math.abs(x.amount) >= 0.005) };
 }
 
 const METRICS = ["revenue", "grossProfit", "netIncome"];
@@ -134,13 +168,27 @@ async function kpiSection(companyId, asOf) {
     { key: "ytdPrior", ...p.ytdPrior },
     ...trend.flatMap((t, i) => [{ key: `t${i}`, ...t.current }, { key: `tp${i}`, ...t.prior }]),
   ];
-  const { values, unclassified, crossCheckOk } = await incomeColumns(companyId, columns);
+  const { values, byKey, unclassified, crossCheckOk } = await incomeColumns(companyId, columns);
+  const expMtd = expenseTotals(byKey.mtd, "mtd");
+  const expPrior = expenseTotals(byKey.mtdPrior, "mtdPrior");
   return {
     asOf,
     periods: p,
     mtd: comparison(values.mtd, values.mtdPrior),
     ytd: comparison(values.ytd, values.ytdPrior),
-    trend: trend.map((t, i) => ({ month: t.month, label: t.label, current: t.current, prior: t.prior, revenue: values[`t${i}`].revenue, priorRevenue: values[`tp${i}`].revenue })),
+    trend: trend.map((t, i) => ({
+      month: t.month, label: t.label, current: t.current, prior: t.prior,
+      revenue: values[`t${i}`].revenue, priorRevenue: values[`tp${i}`].revenue, netIncome: values[`t${i}`].netIncome,
+    })),
+    // Test Case 1 A2.1
+    revenueBreakdown: { period: "ytd", total: values.ytd.revenue, groups: revenueGroups(byKey.ytd, "ytd") },
+    expenses: {
+      period: "mtd",
+      total: expMtd.total,
+      priorTotal: expPrior.total,
+      variance: variance(expMtd.total, expPrior.total),
+      sections: expMtd.sections,
+    },
     unclassified,
     crossCheckOk,
   };
