@@ -29,6 +29,11 @@ import {
   moveItem,
   periodText,
   presetRange,
+  profileFromMe,
+  SETTINGS_PATH,
+  summaryForCompany,
+  readUserCompany,
+  writeUserCompany,
   readUserLayout,
   readUserPeriod,
   sectionState,
@@ -180,7 +185,8 @@ function ScrollRegion({ label, className, children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const [showLibrary, setShowLibrary] = useState(false);
-  const [showDeveloperModal, setShowDeveloperModal] = useState(false);
+  // Test Case 1 A1: the signed-in user and effective role, from /api/me/permissions.
+  const [profile, setProfile] = useState({ status: "loading", username: "", roleName: "", roleCode: "", customAccess: false });
   // Layout and period are saved per user (see dashboardModel storageKeys).
   const [userId, setUserId] = useState(() => (sessionUser()?.id ? String(sessionUser().id) : ""));
   const userIdRef = useRef(userId);
@@ -233,6 +239,7 @@ export default function Dashboard() {
   // automatic; Super Admin / several companies must choose) -------------
   const loadCompanies = useCallback(async () => {
     setCompanyState((s) => ({ ...s, status: "loading" }));
+    setProfile((p) => ({ ...p, status: "loading" }));
     try {
       const [meRes, companiesRes] = await Promise.all([
         fetch(`${API_URL}/api/me/permissions`, { credentials: "include", headers: authHeaders() }),
@@ -246,6 +253,7 @@ export default function Dashboard() {
       const isSuperAdmin = me?.user?.roleCode === "SUPER_ADMIN";
       setAccess(accessFromMe(me));
       setSignedInUsername(me?.user?.username || "");
+      setProfile({ status: "ready", ...profileFromMe(me) });
       // The server's word on who is signed in wins over the saved session:
       // if they differ, show this user's own layout and period.
       const confirmedId = me?.user?.id ? String(me.user.id) : "";
@@ -259,10 +267,13 @@ export default function Dashboard() {
         setCustomDraft({ from: nextPeriod.from, to: nextPeriod.to });
       }
       setCompanyState({ status: "ready", companies: list, isSuperAdmin });
-      setCompanyId((current) => dashboardCompanyChoice({ companies: list, current }));
+      // Test Case 1 A1: the company this user last chose here is restored -
+      // only if it is still among the companies the server allows them.
+      setCompanyId((current) => dashboardCompanyChoice({ companies: list, current: current || readUserCompany(browserStorage(), confirmedId) }));
     } catch {
       setCompanyState({ status: "error", companies: [], isSuperAdmin: false });
       setAccess({ ready: false, superAdmin: false, granted: new Set() });
+      setProfile({ status: "error", username: "", roleName: "", roleCode: "", customAccess: false });
       setCompanyId("");
     }
   }, []);
@@ -275,6 +286,13 @@ export default function Dashboard() {
   // branches (GET /api/branch-scope/branches) ---------------------------
   const setActiveCompany = activeBranch.setCompanyId;
   useEffect(() => {
+    // Test Case 1 A1 (DB-19): a company switch drops the previous company's
+    // figures at once and cancels any response still in flight for it - the
+    // new company's branches load first, and nothing of the old company is
+    // shown meanwhile.
+    guard.current.invalidate();
+    setRequest({ status: companyId ? "loading" : "idle", data: null, message: "" });
+    if (companyId) writeUserCompany(browserStorage(), userIdRef.current, companyId);
     setActiveCompany(companyId || "");
     // setActiveCompany is recreated with the context value; the company is the trigger
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -355,16 +373,20 @@ export default function Dashboard() {
     writeUserPeriod(browserStorage(), userId, next);
   }
 
-  const summary = request.data;
+  // Only the selected company's figures, ever (DB-19).
+  const summary = summaryForCompany(request.data, companyId);
+  // Every widget reads through this guarded request: data of another company
+  // is treated as "still loading" (never drawn), even for a single render.
+  const shownRequest = request.data && !summary ? { ...request, status: "loading", data: null } : request;
   const currency = summary?.meta?.currency || null;
-  const st = (key) => sectionState(request, key);
+  const st = (key) => sectionState(shownRequest, key);
   const company = companyState.companies.find((c) => String(c.id) === String(companyId)) || null;
   const locked = companyState.status === "ready" && dashboardCompanyLocked(companyState);
   const branchOpts = branchState.companyId === companyId ? branchState.options : [];
   const branch = branchOpts.find((o) => o.value === branchValue) || null;
 
   function renderWidget(id) {
-    const props = { st, currency, navigate, retry: loadSummary, summary, request, access, signedInUsername };
+    const props = { st, currency, navigate, retry: loadSummary, summary, request: shownRequest, access, signedInUsername };
     switch (id) {
       case "aiAssistant":
         return <SummaryWidget {...props} />;
@@ -414,12 +436,7 @@ export default function Dashboard() {
           <p className="dashboard-mini-label">AstreaBlue Accounting</p>
           <h1>DASHBOARD</h1>
 
-          <p className="dashboard-subtext">
-            Figures from your posted accounting records
-            <span className="secret-period" onClick={() => setShowDeveloperModal(true)} title="Developer Info">
-              .
-            </span>
-          </p>
+          <p className="dashboard-subtext">Figures from your posted accounting records.</p>
 
           <div className="ai-status-row" aria-live="polite">
             <span className={`ai-pulse${request.status === "error" ? " dash-pulse-error" : ""}`}></span>
@@ -438,12 +455,45 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="dashboard-header-actions">
-          <button type="button" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
-            Refresh
-          </button>
-          <button type="button" onClick={() => setShowLibrary((prev) => !prev)}>+ Add Widget</button>
-          <button type="button" onClick={() => saveLayout(DEFAULT_WIDGETS)}>Reset Layout</button>
+        <div className="dashboard-header-side">
+          {/* Test Case 1 A1 (DB-02 / DB-20): the signed-in user and the
+              effective role exactly as the server reports them; Settings only
+              for users who may open the existing User Settings page.
+              Notifications and Support have no backend service, so no
+              control is shown for them. */}
+          <div className="dash-identity" role="group" aria-label="Signed-in user" data-testid="dash-identity">
+            {profile.status === "loading" ? (
+              <span className="dash-identity-role" role="status">Loading your profile...</span>
+            ) : profile.status === "error" ? (
+              <span className="dash-identity-role" role="alert">
+                Your profile could not be loaded.{" "}
+                <button type="button" className="dash-identity-retry" onClick={loadCompanies}>Retry</button>
+              </span>
+            ) : (
+              <>
+                <span className="dash-identity-name" data-testid="dash-identity-name">{profile.username || "Unknown user"}</span>
+                <span className="dash-identity-role" data-testid="dash-identity-role">
+                  Role: {profile.roleName || "No role assigned"}
+                  {profile.customAccess ? <span className="dash-identity-note"> · individual permission changes apply</span> : null}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="dashboard-header-actions">
+            {canOpen(access, SETTINGS_PATH) ? (
+              <button type="button" onClick={() => navigate(SETTINGS_PATH)} data-testid="dash-settings">
+                Settings
+              </button>
+            ) : null}
+            <button type="button" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
+              Refresh
+            </button>
+            <button type="button" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
+              + Add Widget
+            </button>
+            <button type="button" onClick={() => saveLayout(DEFAULT_WIDGETS)}>Reset Layout</button>
+          </div>
         </div>
       </header>
 
@@ -524,7 +574,7 @@ export default function Dashboard() {
       </section>
 
       {showLibrary && (
-        <section className="widget-library">
+        <section className="widget-library" id="dash-widget-library" aria-label="Widget Library">
           <div className="library-header">
             <div>
               <h2>Widget Library</h2>
@@ -569,18 +619,6 @@ export default function Dashboard() {
           </WidgetFrame>
         ))}
       </main>
-
-      {showDeveloperModal && (
-        <div className="simple-dev-modal" onClick={() => setShowDeveloperModal(false)}>
-          <div className="simple-dev-box" onClick={(e) => e.stopPropagation()}>
-            <button className="simple-dev-close" onClick={() => setShowDeveloperModal(false)}>
-              ×
-            </button>
-
-            <p>Developed by JJ and DJ with JR </p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -818,7 +856,7 @@ function CashFlowWidget({ st, currency, retry }) {
   );
 }
 
-function AccountOverviewWidget({ st, currency, retry, navigate }) {
+function AccountOverviewWidget({ st, currency, retry, navigate, access }) {
   return (
     <SectionGate state={st("balance")} onRetry={retry}>
       {(b) => (
@@ -826,16 +864,20 @@ function AccountOverviewWidget({ st, currency, retry, navigate }) {
           <div><span>Total assets</span><strong>{formatMoney(b.totalAssets, currency)}</strong></div>
           <div><span>Total liabilities</span><strong>{formatMoney(b.totalLiabilities, currency)}</strong></div>
           <div><span>Total equity</span><strong>{formatMoney(b.totalEquity, currency)}</strong></div>
-          <button type="button" className={`dash-link${b.balanced ? "" : " dash-danger-text"}`} onClick={() => navigate("/reports/balance-sheet")}>
-            {b.balanced ? `Balanced as of ${formatDate(b.asOf)}` : "Out of balance - open Balance Sheet"}
-          </button>
+          {canOpen(access, "/reports/balance-sheet") ? (
+            <button type="button" className={`dash-link${b.balanced ? "" : " dash-danger-text"}`} onClick={() => navigate("/reports/balance-sheet")}>
+              {b.balanced ? `Balanced as of ${formatDate(b.asOf)}` : "Out of balance - open Balance Sheet"}
+            </button>
+          ) : (
+            <span className={b.balanced ? "" : "dash-danger-text"}>{b.balanced ? `Balanced as of ${formatDate(b.asOf)}` : "Out of balance"}</span>
+          )}
         </div>
       )}
     </SectionGate>
   );
 }
 
-function AgingWidget({ st, currency, retry, navigate, sectionKey, kind }) {
+function AgingWidget({ st, currency, retry, navigate, access, sectionKey, kind }) {
   const isAr = kind === "AR";
   return (
     <SectionGate state={st(sectionKey)} onRetry={retry}>
@@ -866,9 +908,11 @@ function AgingWidget({ st, currency, retry, navigate, sectionKey, kind }) {
               </div>
             ) : null}
 
-            <button type="button" className="dash-link" onClick={() => navigate(isAr ? "/reports/ar-aging" : "/reports/ap-aging")}>
-              Open {isAr ? "AR" : "AP"} Aging
-            </button>
+            {canOpen(access, isAr ? "/reports/ar-aging" : "/reports/ap-aging") ? (
+              <button type="button" className="dash-link" onClick={() => navigate(isAr ? "/reports/ar-aging" : "/reports/ap-aging")}>
+                Open {isAr ? "AR" : "AP"} Aging
+              </button>
+            ) : null}
           </div>
         )
       }

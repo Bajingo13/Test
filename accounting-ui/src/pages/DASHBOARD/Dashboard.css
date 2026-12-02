@@ -91,10 +91,73 @@
   100% { box-shadow: 0 0 0 12px rgba(52, 211, 153, 0); }
 }
 
-.secret-period {
+/* Test Case 1 A1: header side - signed-in user / effective role, then the
+   actions. Stacks under the title on narrow screens. */
+.dashboard-header-side {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dash-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 100%;
+  text-align: right;
+  padding: 8px 14px;
+  border-radius: 12px;
+  /* same darkened glass as the header buttons: white text stays readable
+     over the light end of the hero gradient, in both themes */
+  background: rgba(7, 27, 58, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+.dash-identity-name {
+  font-size: 15px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.dash-identity-role {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.95;
+  overflow-wrap: anywhere;
+}
+
+.dash-identity-note {
+  font-weight: 600;
+}
+
+.dash-identity-retry {
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: transparent;
   color: inherit;
+  border-radius: 8px;
+  padding: 2px 8px;
+  font: inherit;
   cursor: pointer;
-  padding-left: 1px;
+}
+
+.dashboard-header-actions button:focus-visible,
+.dash-identity-retry:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(7, 27, 58, 0.55);
+}
+
+.dashboard-header-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .dashboard-header-actions {
@@ -653,46 +716,6 @@
   box-shadow: 0 0 0 5px rgba(19,181,200,.12);
 }
 
-/* Modal */
-
-.simple-dev-modal {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.18);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-
-.simple-dev-box {
-  position: relative;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  padding: 18px 24px;
-  border-radius: 14px;
-  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.22);
-  min-width: 230px;
-  text-align: center;
-}
-
-.simple-dev-box p {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 800;
-}
-
-.simple-dev-close {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  border: none;
-  background: transparent;
-  font-size: 18px;
-  cursor: pointer;
-  color: var(--text-primary);
-}
-
 @media (max-width: 1100px) {
   .dashboard-widget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -749,6 +772,16 @@
 
   .dashboard-header-actions {
     justify-content: flex-start;
+  }
+
+  .dashboard-header-side,
+  .dash-identity {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .dashboard-header-side {
+    width: 100%;
   }
 
   .bank-right {

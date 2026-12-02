@@ -265,11 +265,28 @@ export function activityVerb(action) {
 
 export const LAYOUT_KEY_PREFIX = "astrea_ai_dashboard_widgets";
 export const PERIOD_KEY_PREFIX = "astrea_dashboard_period";
+export const COMPANY_KEY_PREFIX = "astrea_dashboard_company"; // Test Case 1 A1
 
 export function storageKeys(userId) {
   const id = String(userId ?? "").trim();
   if (!/^[1-9]\d*$/.test(id)) return null;
-  return { layout: `${LAYOUT_KEY_PREFIX}:user:${id}`, period: `${PERIOD_KEY_PREFIX}:user:${id}` };
+  return { layout: `${LAYOUT_KEY_PREFIX}:user:${id}`, period: `${PERIOD_KEY_PREFIX}:user:${id}`, company: `${COMPANY_KEY_PREFIX}:user:${id}` };
+}
+
+// Test Case 1 A1 (DB-19 / persistence): the company last chosen on the
+// dashboard, per user, in this browser. Only a hint - it is used only when it
+// is still one of the companies GET /api/companies returns for this user
+// (dashboardCompanyChoice), so a revoked company is never selected.
+export function readUserCompany(storage, userId) {
+  const keys = storageKeys(userId);
+  const saved = keys ? readJson(storage, keys.company) : null;
+  return saved && /^[1-9]\d*$/.test(String(saved)) ? String(saved) : "";
+}
+
+export function writeUserCompany(storage, userId, companyId) {
+  const keys = storageKeys(userId);
+  if (!keys || !/^[1-9]\d*$/.test(String(companyId ?? ""))) return false;
+  return writeJson(storage, keys.company, String(companyId));
 }
 
 function readJson(storage, key) {
@@ -334,13 +351,39 @@ export const PATH_PERMISSIONS = {
   "/reports/ar-aging": ["REPORTS.AR", "VIEW"],
   "/reports/ap-aging": ["REPORTS.AP", "VIEW"],
   "/reports/bank-reconciliation": ["REPORTS.BANK_RECONCILIATION", "VIEW"],
+  // Test Case 1 A1: the header Settings shortcut opens the existing User
+  // Settings page (same permission as its sidebar entry, pathPermissionMap).
+  "/admin/user-settings": ["ADMIN.USER_SETTINGS", "VIEW"],
 };
+
+// The header Settings shortcut's destination - an existing page, never a new one.
+export const SETTINGS_PATH = "/admin/user-settings";
 
 // From the GET /api/me/permissions body: { user: { roleCode }, permissions: [{ moduleKey, action, granted }] }.
 export function accessFromMe(me) {
   const granted = new Set();
   for (const p of me?.permissions || []) if (p?.granted) granted.add(`${p.moduleKey}.${p.action}`);
   return { ready: true, superAdmin: me?.user?.roleCode === "SUPER_ADMIN", granted };
+}
+
+// Test Case 1 A1 (DB-02 / DB-20): who is signed in and their EFFECTIVE role,
+// exactly as GET /api/me/permissions reports it - the role's own name from the
+// roles table (never a hard-coded label; the code only when it has no name)
+// and whether individual permission overrides change what the role grants.
+export function profileFromMe(me) {
+  const u = me?.user || {};
+  const username = String(u.username || "").trim();
+  const roleName = String(u.roleName || "").trim() || String(u.roleCode || "").trim();
+  const customAccess = (me?.permissions || []).some((p) => p?.source === "override");
+  return { username, roleName, roleCode: u.roleCode || "", customAccess };
+}
+
+// Test Case 1 A1 (DB-19): a summary is shown only for the company currently
+// selected - figures of the previous company are never rendered under the new
+// company's name while its branches / figures are still loading.
+export function summaryForCompany(data, companyId) {
+  if (!data || !companyId) return null;
+  return String(data?.meta?.companyId) === String(companyId) ? data : null;
 }
 
 export function canOpen(access, path) {
