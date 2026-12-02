@@ -460,3 +460,51 @@ export function greetingName({ serverUsername = "", sessionUser = null } = {}) {
   const fromSession = typeof sessionUser?.username === "string" ? sessionUser.username.trim() : "";
   return fromSession;
 }
+
+// ---------------------------------------------------------------------------
+// Test Case 1 A2 (DB-04 / DB-05): month-to-date / year-to-date comparison
+// display. The figures and the variance (amount, percent, direction) come
+// from the server (services/dashboardKpiService.js); these helpers only
+// format them. A missing percent means the prior figure was zero.
+
+// tone: for these income figures a higher value is better.
+export function varianceDisplay(v, currency) {
+  if (!v || typeof v.amount !== "number") return { arrow: "", tone: "neutral", amountText: "-", percentText: "", label: "No comparison" };
+  const sign = v.amount > 0 ? "+" : "";
+  const amountText = `${sign}${formatMoney(v.amount, currency)}`;
+  const percentText = v.percent === null || v.percent === undefined ? "n/a" : `${v.percent > 0 ? "+" : ""}${v.percent.toFixed(2)}%`;
+  const arrow = v.direction === "up" ? "▲" : v.direction === "down" ? "▼" : "▬";
+  const tone = v.direction === "up" ? "positive" : v.direction === "down" ? "negative" : "neutral";
+  const word = v.direction === "up" ? "Up" : v.direction === "down" ? "Down" : "No change";
+  const label = v.percent === null || v.percent === undefined
+    ? `${word} ${formatMoney(Math.abs(v.amount), currency)} - no percentage, the prior period is zero`
+    : `${word} ${formatMoney(Math.abs(v.amount), currency)} (${Math.abs(v.percent).toFixed(2)}%)`;
+  return { arrow, tone, amountText, percentText, label };
+}
+
+// Drill-down: the Income Statement for exactly the KPI's dates and company
+// (pages/REPORTS/IncomeStatement.jsx reads these parameters).
+export function incomeStatementLink({ from, to, companyId }) {
+  const params = new URLSearchParams();
+  if (DATE_ONLY.test(String(from || ""))) params.set("from", from);
+  if (DATE_ONLY.test(String(to || ""))) params.set("to", to);
+  if (/^[1-9]\d*$/.test(String(companyId ?? "").trim())) params.set("companyId", String(companyId).trim());
+  const qs = params.toString();
+  return qs ? `/reports/income-statement?${qs}` : "/reports/income-statement";
+}
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+// Sparkline geometry for the monthly revenue trend: two series on one scale
+// (0 .. the largest absolute value), x spread evenly. Returns SVG point lists.
+export function sparklinePoints(trend, { width = 100, height = 32, pad = 2 } = {}) {
+  const rows = Array.isArray(trend) ? trend : [];
+  if (!rows.length) return { current: "", prior: "", max: 0 };
+  const values = rows.flatMap((r) => [Number(r.revenue) || 0, Number(r.priorRevenue) || 0]);
+  const max = Math.max(...values.map((v) => Math.abs(v)), 0);
+  const min = Math.min(0, ...values);
+  const span = max - min || 1;
+  const x = (i) => (rows.length === 1 ? width / 2 : pad + (i * (width - pad * 2)) / (rows.length - 1));
+  const y = (v) => pad + (height - pad * 2) * (1 - (v - min) / span);
+  const line = (key) => rows.map((r, i) => `${x(i).toFixed(2)},${y(Number(r[key]) || 0).toFixed(2)}`).join(" ");
+  return { current: line("revenue"), prior: line("priorRevenue"), max };
+}

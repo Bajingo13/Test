@@ -6,6 +6,7 @@ const FinancialStatementStructureService = require("./financialStatementStructur
 const LedgerReportService = require("./LedgerReportService");
 const AgingReportService = require("./agingReportService");
 const AuditLogService = require("./auditLogService"); // sanitize() only
+const DashboardKpiService = require("./dashboardKpiService"); // Test Case 1 A2: MTD / YTD comparisons
 const { HttpError } = require("../lib/httpError");
 // Multi-Branch: the request's branch scope, resolved and authorized ONCE by
 // lib/reportBranchContext.middleware (mounted on /api/dashboard exactly as on
@@ -622,8 +623,12 @@ async function getDashboardSummary(user, query = {}) {
   const txPerms = { apv: has("TRANSACTIONS.APV"), invoice: has("TRANSACTIONS.INVOICE"), rfp: has("TRANSACTIONS.RFP") };
   const anyTx = TRANSACTION_SOURCES.some((t) => has(t.perm));
 
-  const [income, balance, cash, receivables, payables, workflow, transactions, activity, periodStatus] = await Promise.all([
+  const [income, kpis, balance, cash, receivables, payables, workflow, transactions, activity, periodStatus] = await Promise.all([
     section(has("REPORTS.FINANCIAL"), () => incomeSection(companyId, period, buckets), "INCOME"),
+    // Test Case 1 A2: Revenue / Gross Profit / Net Income this month and year to
+    // date vs the prior equivalent periods, as of the period's end date - the
+    // Income Statement engine, same permission as the Income Statement.
+    section(has("REPORTS.FINANCIAL"), () => DashboardKpiService.kpiSection(companyId, period.to), "KPIS"),
     section(has("REPORTS.FINANCIAL"), () => balanceSection(companyId, period), "BALANCE"),
     section(has("REPORTS.FINANCIAL"), () => cashSection(companyId, period, buckets, { reconAllowed: has("REPORTS.BANK_RECONCILIATION") }), "CASH"),
     section(has("REPORTS.AR"), () => agingSection("AR", companyId, period), "RECEIVABLES"),
@@ -633,7 +638,7 @@ async function getDashboardSummary(user, query = {}) {
     section(has("DASHBOARD.ACTIVITY") || has("ADMIN.AUDIT_LOGS"), () => activitySection(companyId, viewable), "ACTIVITY"),
     section(true, () => periodSection(companyId, period), "PERIOD"),
   ]);
-  const sections = { income, balance, cash, receivables, payables, workflow, transactions, activity, period: periodStatus };
+  const sections = { income, kpis, balance, cash, receivables, payables, workflow, transactions, activity, period: periodStatus };
 
   return {
     meta: {

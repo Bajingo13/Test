@@ -1,0 +1,149 @@
+// Test Case 1 - Dashboard Phase A2 (DB-04 / DB-05): Revenue This Month and
+// Revenue Year-to-Date with prior-period comparisons, plus Gross Profit and
+// Net Income for the same periods.
+//
+// No financial formula lives here. Every figure is a column of
+// financialStatementStructureService.buildIncomeStatement - the engine behind
+// the Income Statement screen (structured view) - called with the same
+// company, the request's branch scope (lib/reportBranchContext, exactly as the
+// rest of the dashboard and the reports) and plain date ranges:
+//   revenue      = sectionSubtotals.REVENUE        (TOTAL REVENUE)
+//   gross profit = computed.GROSS_PROFIT           (GROSS PROFIT)
+//   net income   = computed.NET_INCOME             (NET INCOME/(LOSS))
+// so Posted-only recognition, reversals, company ownership and branches are
+// whatever the Income Statement already applies.
+//
+// Period definitions (all dates are accounting dates, YYYY-MM-DD, compared as
+// calendar dates - no clock or timezone is involved on the server):
+//   as of            = the dashboard period's end date (`to`)
+//   this month (MTD) = 1st of the as-of month .. as of
+//   prior month      = 1st of the previous month .. the same day of that month
+//                      (clamped to its last day: Mar 31 -> Feb 28/29)
+//   year to date     = Jan 1 of the as-of year .. as of (calendar year - the
+//                      system has no fiscal-year setting; the Income
+//                      Statement's AS OF is also calendar year to date)
+//   prior YTD        = Jan 1 of the previous year .. the same month/day of the
+//                      previous year (Feb 29 -> Feb 28)
+//   trend            = each month of the as-of year up to the as-of month, the
+//                      last month cut at the as-of day; the prior-year series
+//                      uses the same day spans one year earlier
+//
+// Variance = current - prior; percent = variance / |prior| x 100 (so a loss
+// that shrinks reads as an improvement), and NO percent (null) when the prior
+// figure is zero - never a division by zero or an invented 100%.
+
+const FinancialStatementStructureService = require("./financialStatementStructureService");
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BUILD_COLUMNS_PER_CALL = 4; // same split as the dashboard income chart
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const pad = (n) => String(n).padStart(2, "0");
+const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m: 1..12
+const ymd = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function parts(asOf) {
+  if (typeof asOf !== "string" || !DATE_RE.test(asOf)) throw new Error(`dashboardKpiService: invalid as-of date ${asOf}`);
+  const [y, m, d] = asOf.split("-").map(Number);
+  return { y, m, d };
+}
+
+// The four comparison windows for one as-of date.
+function kpiPeriods(asOf) {
+  const { y, m, d } = parts(asOf);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  return {
+    asOf,
+    mtd: { from: ymd(y, m, 1), to: asOf },
+    mtdPrior: { from: ymd(py, pm, 1), to: ymd(py, pm, Math.min(d, lastDay(py, pm))) },
+    ytd: { from: ymd(y, 1, 1), to: asOf },
+    ytdPrior: { from: ymd(y - 1, 1, 1), to: ymd(y - 1, m, Math.min(d, lastDay(y - 1, m))) },
+  };
+}
+
+// Monthly trend windows for the as-of year and the same spans a year earlier.
+function trendWindows(asOf) {
+  const { y, m, d } = parts(asOf);
+  const out = [];
+  for (let month = 1; month <= m; month += 1) {
+    const end = month === m ? d : lastDay(y, month);
+    const priorEnd = month === m ? Math.min(d, lastDay(y - 1, month)) : lastDay(y - 1, month);
+    out.push({
+      month: `${y}-${pad(month)}`,
+      label: MONTHS[month - 1],
+      current: { from: ymd(y, month, 1), to: ymd(y, month, Math.min(end, lastDay(y, month))) },
+      prior: { from: ymd(y - 1, month, 1), to: ymd(y - 1, month, priorEnd) },
+    });
+  }
+  return out;
+}
+
+function variance(current, prior) {
+  const c = round2(current);
+  const p = round2(prior);
+  const amount = round2(c - p);
+  return {
+    amount,
+    percent: Math.abs(p) < 0.005 ? null : round2((amount / Math.abs(p)) * 100),
+    direction: Math.abs(amount) < 0.005 ? "flat" : amount > 0 ? "up" : "down",
+  };
+}
+
+// buildIncomeStatement over named columns, split like the dashboard chart;
+// returns { key: { revenue, grossProfit, netIncome } } plus the engine's own
+// diagnostics (unclassified accounts, net-income cross-check).
+async function incomeColumns(companyId, columns) {
+  const groups = [];
+  for (let i = 0; i < columns.length; i += BUILD_COLUMNS_PER_CALL) groups.push(columns.slice(i, i + BUILD_COLUMNS_PER_CALL));
+  const models = await Promise.all(groups.map((periods) => FinancialStatementStructureService.buildIncomeStatement({ companyId, mode: "condensed", periods })));
+  const out = {};
+  for (const model of models) {
+    for (const p of model.meta?.periods || []) {
+      out[p.key] = {
+        revenue: round2(model.sectionSubtotals?.REVENUE?.[p.key] || 0),
+        grossProfit: round2(model.computed?.GROSS_PROFIT?.[p.key] || 0),
+        netIncome: round2(model.computed?.NET_INCOME?.[p.key] || 0),
+      };
+    }
+  }
+  return {
+    values: out,
+    unclassified: models.some((m) => Boolean(m.unclassified?.present)),
+    crossCheckOk: models.every((m) => (m.crossCheck ? Boolean(m.crossCheck.ok) : true)),
+  };
+}
+
+const METRICS = ["revenue", "grossProfit", "netIncome"];
+
+function comparison(cur, prior) {
+  return {
+    current: cur,
+    prior,
+    variance: Object.fromEntries(METRICS.map((k) => [k, variance(cur[k], prior[k])])),
+  };
+}
+
+async function kpiSection(companyId, asOf) {
+  const p = kpiPeriods(asOf);
+  const trend = trendWindows(asOf);
+  const columns = [
+    { key: "mtd", ...p.mtd },
+    { key: "mtdPrior", ...p.mtdPrior },
+    { key: "ytd", ...p.ytd },
+    { key: "ytdPrior", ...p.ytdPrior },
+    ...trend.flatMap((t, i) => [{ key: `t${i}`, ...t.current }, { key: `tp${i}`, ...t.prior }]),
+  ];
+  const { values, unclassified, crossCheckOk } = await incomeColumns(companyId, columns);
+  return {
+    asOf,
+    periods: p,
+    mtd: comparison(values.mtd, values.mtdPrior),
+    ytd: comparison(values.ytd, values.ytdPrior),
+    trend: trend.map((t, i) => ({ month: t.month, label: t.label, current: t.current, prior: t.prior, revenue: values[`t${i}`].revenue, priorRevenue: values[`tp${i}`].revenue })),
+    unclassified,
+    crossCheckOk,
+  };
+}
+
+module.exports = { kpiPeriods, trendWindows, variance, kpiSection };

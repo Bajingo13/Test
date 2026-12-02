@@ -31,6 +31,9 @@ import {
   presetRange,
   profileFromMe,
   SETTINGS_PATH,
+  varianceDisplay,
+  incomeStatementLink,
+  sparklinePoints,
   summaryForCompany,
   readUserCompany,
   writeUserCompany,
@@ -57,8 +60,8 @@ const API_URL = import.meta.env.VITE_API_URL || "";
 
 const WIDGET_LIBRARY = [
   { id: "aiAssistant", title: "Accounting Summary", category: "Overview", size: "hero" },
-  { id: "revenue", title: "Revenue", category: "Income Statement", size: "small" },
-  { id: "profit", title: "Net Profit", category: "Income Statement", size: "small" },
+  { id: "revenue", title: "Revenue", category: "Income Statement · month and year to date", size: "medium" },
+  { id: "profit", title: "Net Profit", category: "Income Statement · gross profit and net income", size: "medium" },
   { id: "cashForecast", title: "Cash Outlook", category: "Cash", size: "small" },
   { id: "revenueChart", title: "Revenue Overview", category: "Income Statement", size: "large" },
   { id: "accountOverview", title: "Account Overview", category: "Balance Sheet", size: "small" },
@@ -694,32 +697,167 @@ function KpiValue({ label, amount, currency, note, tone }) {
   );
 }
 
-function RevenueWidget({ st, currency, retry, summary }) {
+// ---------------------------------------------------------------------------
+// Test Case 1 A2 (DB-04 / DB-05): this month and year to date vs the prior
+// equivalent periods. Every figure and variance comes from the "kpis" section
+// (services/dashboardKpiService.js -> the Income Statement engine).
+
+function VarianceChip({ v, currency, testId }) {
+  const d = varianceDisplay(v, currency);
   return (
-    <SectionGate state={st("income")} onRetry={retry}>
-      {(inc) => (
-        <KpiValue
-          label="Revenue (Income Statement)"
-          amount={inc.revenue}
-          currency={currency}
-          note={`Gross profit ${formatMoney(inc.grossProfit, currency)} · ${periodText(summary.meta.from, summary.meta.to)}`}
-        />
+    <span className={`kpi-chip kpi-chip-${d.tone}`} aria-label={d.label} title={d.label} data-testid={testId}>
+      <span aria-hidden="true">{d.arrow}</span> {d.percentText} <span className="kpi-chip-amount">{d.amountText}</span>
+    </span>
+  );
+}
+
+function RevenueSparkline({ trend, currency }) {
+  const pts = sparklinePoints(trend, { width: 100, height: 34 });
+  if (!pts.current) return null;
+  return (
+    <figure className="kpi-spark">
+      <svg viewBox="0 0 100 34" preserveAspectRatio="none" role="img" aria-label="Monthly revenue this year (solid) and the same months last year (dashed)" data-testid="kpi-sparkline">
+        <polyline className="kpi-spark-prior" points={pts.prior} />
+        <polyline className="kpi-spark-current" points={pts.current} />
+      </svg>
+      <figcaption className="kpi-spark-legend">
+        <span><i className="kpi-spark-key kpi-spark-key-current" aria-hidden="true"></i>{trend[trend.length - 1].month.slice(0, 4)}</span>
+        <span><i className="kpi-spark-key kpi-spark-key-prior" aria-hidden="true"></i>{Number(trend[trend.length - 1].month.slice(0, 4)) - 1}</span>
+      </figcaption>
+      <table className="dash-sr-only">
+        <caption>Monthly revenue, this year and last year</caption>
+        <thead><tr><th scope="col">Month</th><th scope="col">This year</th><th scope="col">Last year</th></tr></thead>
+        <tbody>
+          {trend.map((t) => (
+            <tr key={t.month}><th scope="row">{t.label}</th><td>{formatMoney(t.revenue, currency)}</td><td>{formatMoney(t.priorRevenue, currency)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
+  );
+}
+
+function KpiCompareCard({ title, range, priorRange, current, prior, variance, currency, testId, children, drill }) {
+  return (
+    <article className="kpi-compare" data-testid={testId}>
+      <header className="kpi-compare-head">
+        <h4>{title}</h4>
+        <span className="kpi-compare-range">{periodText(range.from, range.to)}</span>
+      </header>
+      <p className={`kpi-compare-value${current < 0 ? " dash-negative" : ""}`} data-testid={`${testId}-value`}>{formatMoney(current, currency)}</p>
+      <div className="kpi-compare-row">
+        <VarianceChip v={variance} currency={currency} testId={`${testId}-variance`} />
+      </div>
+      <p className="kpi-compare-prior" data-testid={`${testId}-prior`}>
+        vs {formatMoney(prior, currency)} <span>({periodText(priorRange.from, priorRange.to)})</span>
+      </p>
+      {children}
+      {drill}
+    </article>
+  );
+}
+
+function RevenueWidget({ st, currency, retry, summary, navigate, access }) {
+  const inc = st("income");
+  const canDrill = canOpen(access, "/reports/income-statement");
+  const drill = (range, what) =>
+    canDrill ? (
+      <button type="button" className="dash-link kpi-drill" onClick={() => navigate(incomeStatementLink({ ...range, companyId: summary?.meta?.companyId }))}>
+        Open Income Statement · {what}
+      </button>
+    ) : null;
+  return (
+    <SectionGate state={st("kpis")} onRetry={retry}>
+      {(k) => (
+        <div className="kpi-compare-wrap">
+          <div className="kpi-compare-grid">
+            <KpiCompareCard
+              title="Revenue this month"
+              range={k.periods.mtd}
+              priorRange={k.periods.mtdPrior}
+              current={k.mtd.current.revenue}
+              prior={k.mtd.prior.revenue}
+              variance={k.mtd.variance.revenue}
+              currency={currency}
+              testId="kpi-revenue-mtd"
+              drill={drill(k.periods.mtd, "this month")}
+            />
+            <KpiCompareCard
+              title="Revenue year to date"
+              range={k.periods.ytd}
+              priorRange={k.periods.ytdPrior}
+              current={k.ytd.current.revenue}
+              prior={k.ytd.prior.revenue}
+              variance={k.ytd.variance.revenue}
+              currency={currency}
+              testId="kpi-revenue-ytd"
+              drill={drill(k.periods.ytd, "year to date")}
+            >
+              <RevenueSparkline trend={k.trend} currency={currency} />
+            </KpiCompareCard>
+          </div>
+          {inc.kind === "ok" ? (
+            <p className="dash-footnote" data-testid="kpi-revenue-selected">
+              Selected period {periodText(summary.meta.from, summary.meta.to)}: {formatMoney(inc.data.revenue, currency)}
+            </p>
+          ) : null}
+          <p className="dash-footnote">As of {formatDate(k.asOf)} (end of the selected period) · posted entries · Income Statement total revenue.</p>
+          {k.unclassified ? <p className="dash-footnote dash-danger-text">Some income or expense accounts have no Report Section, so they are not in these figures - see the Income Statement.</p> : null}
+        </div>
       )}
     </SectionGate>
   );
 }
 
-function ProfitWidget({ st, currency, retry }) {
+function ProfitRow({ label, cmp, metric, currency, testId }) {
+  const cur = cmp.current[metric];
   return (
-    <SectionGate state={st("income")} onRetry={retry}>
-      {(inc) => (
-        <KpiValue
-          label="Net income"
-          amount={inc.netIncome}
-          currency={currency}
-          tone={inc.netIncome < 0 ? "negative" : undefined}
-          note={inc.netMargin === null ? "No revenue in this period" : `Net margin ${inc.netMargin.toFixed(2)}%`}
-        />
+    <div className="kpi-profit-row" data-testid={testId}>
+      <span className="kpi-profit-label">{label}</span>
+      <strong className={cur < 0 ? "dash-negative" : undefined} data-testid={`${testId}-value`}>{formatMoney(cur, currency)}</strong>
+      <VarianceChip v={cmp.variance[metric]} currency={currency} testId={`${testId}-variance`} />
+      <span className="kpi-profit-prior">vs {formatMoney(cmp.prior[metric], currency)}</span>
+    </div>
+  );
+}
+
+function ProfitWidget({ st, currency, retry, summary, navigate, access }) {
+  const inc = st("income");
+  const kpi = st("kpis");
+  return (
+    <SectionGate state={inc} onRetry={retry}>
+      {(i) => (
+        <div className="kpi-profit">
+          <KpiValue
+            label={`Net income · ${periodText(summary.meta.from, summary.meta.to)}`}
+            amount={i.netIncome}
+            currency={currency}
+            tone={i.netIncome < 0 ? "negative" : undefined}
+            note={i.netMargin === null ? "No revenue in this period" : `Net margin ${i.netMargin.toFixed(2)}% · Gross profit ${formatMoney(i.grossProfit, currency)}`}
+          />
+          {kpi.kind === "ok" ? (
+            <div className="kpi-profit-table">
+              <div className="kpi-profit-group">
+                <h4>This month <span>{periodText(kpi.data.periods.mtd.from, kpi.data.periods.mtd.to)}</span></h4>
+                <ProfitRow label="Gross profit" cmp={kpi.data.mtd} metric="grossProfit" currency={currency} testId="kpi-gp-mtd" />
+                <ProfitRow label="Net income" cmp={kpi.data.mtd} metric="netIncome" currency={currency} testId="kpi-ni-mtd" />
+              </div>
+              <div className="kpi-profit-group">
+                <h4>Year to date <span>{periodText(kpi.data.periods.ytd.from, kpi.data.periods.ytd.to)}</span></h4>
+                <ProfitRow label="Gross profit" cmp={kpi.data.ytd} metric="grossProfit" currency={currency} testId="kpi-gp-ytd" />
+                <ProfitRow label="Net income" cmp={kpi.data.ytd} metric="netIncome" currency={currency} testId="kpi-ni-ytd" />
+              </div>
+              <p className="dash-footnote">Compared with the same days of the prior month / prior year.</p>
+            </div>
+          ) : kpi.kind === "error" ? (
+            <p className="dash-state dash-error">Month and year-to-date comparisons could not be loaded. <button type="button" onClick={retry}>Retry</button></p>
+          ) : null}
+          {canOpen(access, "/reports/income-statement") ? (
+            <button type="button" className="dash-link kpi-drill" onClick={() => navigate(incomeStatementLink({ from: summary.meta.from, to: summary.meta.to, companyId: summary.meta.companyId }))}>
+              Open Income Statement · selected period
+            </button>
+          ) : null}
+        </div>
       )}
     </SectionGate>
   );

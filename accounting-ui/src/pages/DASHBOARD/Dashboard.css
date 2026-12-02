@@ -1473,3 +1473,309 @@
   border: 1px solid var(--accent-indigo-border);
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------------
+   Test Case 1 A2: month / year-to-date KPI comparison cards
+   --------------------------------------------------------------------- */
+
+.dash-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.kpi-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-compare {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 16px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-color-strong);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(19, 181, 200, 0.12), transparent 55%),
+    linear-gradient(180deg, var(--bg-surface), var(--bg-surface-muted));
+  box-shadow: 0 10px 24px rgba(var(--shadow-rgb), 0.06);
+}
+
+.kpi-compare::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  border-radius: 16px 0 0 16px;
+  background: linear-gradient(180deg, var(--accent-teal), var(--accent-indigo));
+}
+
+.kpi-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.kpi-compare-head h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.kpi-compare-range {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.kpi-compare-value {
+  margin: 2px 0 0;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.kpi-compare-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kpi-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+}
+
+.kpi-chip-amount {
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.kpi-chip-positive {
+  color: var(--success-text);
+  background: var(--success-bg);
+  border-color: color-mix(in srgb, var(--success-text) 30%, transparent);
+}
+
+.kpi-chip-negative {
+  color: var(--danger-text);
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--danger-text) 30%, transparent);
+}
+
+.kpi-chip-neutral {
+  color: var(--text-secondary);
+  background: var(--bg-surface-muted);
+  border-color: var(--border-color);
+}
+
+.kpi-compare-prior {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kpi-compare-prior span {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.kpi-spark {
+  margin: 6px 0 0;
+}
+
+.kpi-spark svg {
+  display: block;
+  width: 100%;
+  height: 46px;
+  overflow: visible;
+}
+
+.kpi-spark polyline {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.kpi-spark-current {
+  stroke: var(--accent-teal);
+  stroke-width: 2.5;
+}
+
+.kpi-spark-prior {
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.kpi-spark-legend {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.kpi-spark-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.kpi-spark-key {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2.5px solid var(--accent-teal);
+}
+
+.kpi-spark-key-prior {
+  border-top: 1.5px dashed var(--text-muted);
+}
+
+.kpi-drill.dash-link {
+  align-self: flex-start;
+  margin-top: 4px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.kpi-profit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kpi-profit-table {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kpi-profit-group {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-muted);
+  min-width: 0;
+}
+
+.kpi-profit-group h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.kpi-profit-group h4 span {
+  margin-left: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.kpi-profit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.kpi-profit-row:first-of-type {
+  border-top: none;
+}
+
+.kpi-profit-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+
+.kpi-profit-row strong {
+  text-align: right;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.kpi-profit-row .kpi-chip {
+  justify-self: start;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+/* narrow rows: the chip shows arrow + percent; the amount stays in its
+   spoken label (aria-label) and is visible as "current vs prior" */
+.kpi-profit-row .kpi-chip-amount {
+  display: none;
+}
+
+.kpi-profit-prior {
+  justify-self: end;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-profit .dash-negative,
+.kpi-compare .dash-negative {
+  color: var(--danger-text);
+}
+
+@media (max-width: 1100px) {
+  .kpi-compare-grid,
+  .kpi-profit-table {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .kpi-compare-value {
+    font-size: 24px;
+  }
+}
+
+[data-theme="dark"] .kpi-compare {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(34, 211, 238, 0.1), transparent 55%),
+    linear-gradient(180deg, var(--bg-surface), var(--bg-surface-muted));
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+}

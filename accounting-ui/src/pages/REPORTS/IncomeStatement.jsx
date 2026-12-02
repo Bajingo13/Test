@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { downloadCsvText } from "./reportCsv.mjs";
 import {
   statementToCsv,
   statementFilename,
   incomeStatementScreenParams,
+  incomeStatementDeepLink,
   toQueryString,
   statementWarnings,
 } from "./statementModel.mjs";
@@ -27,9 +28,12 @@ function authHeaders() {
 export function IncomeStatement() {
   const navigate = useNavigate();
   const today = new Date().toISOString().slice(0, 10);
+  // Test Case 1 A2: a Dashboard KPI drill-down opens on the KPI's dates and company.
+  const [searchParams] = useSearchParams();
+  const deepLink = useMemo(() => incomeStatementDeepLink(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // AS OF on this statement is calendar year to date.
-  const period = useReportPeriod({ defaultFrom: "2026-01-01", defaultTo: today, asOfStart: "year" });
+  const period = useReportPeriod({ defaultFrom: deepLink.from || "2026-01-01", defaultTo: deepLink.to || today, asOfStart: "year" });
   const [mode, setMode] = useState("condensed");
   const [comparePrevWanted, setComparePrevWanted] = useState(true);
 
@@ -50,7 +54,7 @@ export function IncomeStatement() {
     const applied = period.apply();
     if (!applied) return;
     // AS OF is one year-to-date figure, so no separate "to date" column.
-    const query = { ...req.params, ...applied.params, ...(applied.mode === AS_OF ? { ytd: "0" } : {}) };
+    const query = { ...req.params, ...applied.params, ...(applied.mode === AS_OF ? { ytd: "0" } : {}), ...(deepLink.companyId ? { companyId: deepLink.companyId } : {}) };
     setLoading(true);
     setError(null);
     try {
@@ -76,6 +80,13 @@ export function IncomeStatement() {
 
   // Changing the report shape (mode / comparison) re-fetches from the
   // canonical structured endpoint - Detailed is never faked client-side.
+  // Test Case 1 A2: arriving from a Dashboard KPI, the statement is generated
+  // at once for those dates (the server re-checks company and permission).
+  useEffect(() => {
+    if (deepLink.from && deepLink.to) generateReport();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {

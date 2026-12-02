@@ -387,3 +387,16 @@ export function statementPrintNotes(model) {
   }
   return notes;
 }
+
+// Test Case 1 A2: Dashboard KPI drill-down. The Income Statement opens on the
+// KPI's own dates (and company, for users with several companies) when the
+// URL carries them; anything malformed is ignored (the screen's defaults).
+const DEEP_DATE = /^\d{4}-\d{2}-\d{2}$/;
+export function incomeStatementDeepLink(search) {
+  const get = (k) => (search && typeof search.get === "function" ? search.get(k) : null);
+  const from = DEEP_DATE.test(String(get("from") || "")) ? get("from") : "";
+  const to = DEEP_DATE.test(String(get("to") || "")) ? get("to") : "";
+  const companyId = /^[1-9]\d*$/.test(String(get("companyId") || "").trim()) ? String(get("companyId")).trim() : "";
+  const valid = !!(from && to && from <= to);
+  return { from: valid ? from : "", to: valid ? to : "", companyId };
+}
