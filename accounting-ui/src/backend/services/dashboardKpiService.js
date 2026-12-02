@@ -142,10 +142,42 @@ function revenueGroups(model, key) {
     .sort((a, b) => b.amount - a.amount);
 }
 
+// Test Case 1 A3: expense accounts with no Report Section are part of the
+// Income Statement's NET INCOME ("UNCLASSIFIED — EXPENSE"), so they are part of
+// total expenses too - otherwise the dashboard would not reconcile.
+const UNCLASSIFIED = ["UNCLASSIFIED", "Unclassified expense accounts"];
+
 function expenseTotals(model, key) {
   if (!model) return { total: 0, sections: [] };
-  const sections = EXPENSE_SECTIONS.map(([code, label]) => ({ section: code, label, amount: round2(-(model.sectionSubtotals?.[code]?.[key] || 0)) }));
+  const sections = EXPENSE_SECTIONS.map(([code, label]) => ({ key: code, section: code, label, amount: round2(-(model.sectionSubtotals?.[code]?.[key] || 0)) }));
+  sections.push({ key: UNCLASSIFIED[0], section: UNCLASSIFIED[0], label: UNCLASSIFIED[1], amount: round2(-(model.unclassified?.EXPENSE?.[key] || 0)) });
   return { total: round2(sections.reduce((s, x) => s + x.amount, 0)), sections: sections.filter((x) => Math.abs(x.amount) >= 0.005) };
+}
+
+// Test Case 1 A3: the condensed group lines (Group Code descriptions) under
+// the expense sections - "by account group". Amounts shown positive like the
+// sections; a group whose credits exceed its debits (an adjustment) stays
+// negative and is reported, never hidden.
+function expenseGroups(model, key) {
+  if (!model) return [];
+  const expenseCodes = new Set(EXPENSE_SECTIONS.map(([c]) => c));
+  const out = [];
+  let current = null;
+  for (const n of model.nodes || []) {
+    if (n.kind === "section-heading") {
+      current = n.section ? (expenseCodes.has(n.section) ? n.section : null) : n.unclassified && /EXPENSE/.test(String(n.label)) ? UNCLASSIFIED[0] : null;
+    } else if (n.kind === "group-line" && current) {
+      const amount = round2(-(n.values?.[key] || 0));
+      if (Math.abs(amount) >= 0.005) out.push({ key: `${current}|${n.groupCode ?? n.label}`, section: current, label: n.label, amount });
+    }
+  }
+  return out.sort((a, b) => b.amount - a.amount);
+}
+
+function expenseBlock(model, key, priorModel, priorKey) {
+  const cur = expenseTotals(model, key);
+  const prior = expenseTotals(priorModel, priorKey);
+  return { total: cur.total, priorTotal: prior.total, variance: variance(cur.total, prior.total), sections: cur.sections, groups: expenseGroups(model, key) };
 }
 
 const METRICS = ["revenue", "grossProfit", "netIncome"];
@@ -169,8 +201,21 @@ async function kpiSection(companyId, asOf) {
     ...trend.flatMap((t, i) => [{ key: `t${i}`, ...t.current }, { key: `tp${i}`, ...t.prior }]),
   ];
   const { values, byKey, unclassified, crossCheckOk } = await incomeColumns(companyId, columns);
-  const expMtd = expenseTotals(byKey.mtd, "mtd");
-  const expPrior = expenseTotals(byKey.mtdPrior, "mtdPrior");
+  const expMtd = expenseBlock(byKey.mtd, "mtd", byKey.mtdPrior, "mtdPrior");
+  const expYtd = expenseBlock(byKey.ytd, "ytd", byKey.ytdPrior, "ytdPrior");
+  // monthly expense totals with each section's / group's share, for the trend
+  // and the category filter (same columns as the revenue trend)
+  const expTrend = trend.map((t, i) => {
+    const cur = expenseTotals(byKey[`t${i}`], `t${i}`);
+    const prior = expenseTotals(byKey[`tp${i}`], `tp${i}`);
+    const by = {};
+    for (const s of cur.sections) by[s.key] = s.amount;
+    for (const g of expenseGroups(byKey[`t${i}`], `t${i}`)) by[g.key] = g.amount;
+    const priorBy = {};
+    for (const s of prior.sections) priorBy[s.key] = s.amount;
+    for (const g of expenseGroups(byKey[`tp${i}`], `tp${i}`)) priorBy[g.key] = g.amount;
+    return { month: t.month, label: t.label, total: cur.total, priorTotal: prior.total, by, priorBy };
+  });
   return {
     asOf,
     periods: p,
@@ -183,11 +228,16 @@ async function kpiSection(companyId, asOf) {
     // Test Case 1 A2.1
     revenueBreakdown: { period: "ytd", total: values.ytd.revenue, groups: revenueGroups(byKey.ytd, "ytd") },
     expenses: {
+      // A2.1 shape (this month) kept as is ...
       period: "mtd",
       total: expMtd.total,
-      priorTotal: expPrior.total,
-      variance: variance(expMtd.total, expPrior.total),
+      priorTotal: expMtd.priorTotal,
+      variance: expMtd.variance,
       sections: expMtd.sections,
+      // ... Test Case 1 A3 (DB-09): both periods, two classifications, trend
+      mtd: expMtd,
+      ytd: expYtd,
+      trend: expTrend,
     },
     unclassified,
     crossCheckOk,

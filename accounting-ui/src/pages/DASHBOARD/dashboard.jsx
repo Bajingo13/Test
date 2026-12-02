@@ -102,8 +102,9 @@ const WIDGET_LIBRARY = [
   { id: "netIncomeYtd", title: "Net Income (YTD)", category: "Income Statement · vs last year", span: 3, kind: "kpi", icon: ChartPie },
   { id: "cashPosition", title: "Total Cash Position", category: "Bank & cash accounts · vs start of period", span: 3, kind: "kpi", icon: Wallet },
   { id: "revenueTrend", title: "Monthly Revenue Trend", category: "Income Statement · this year vs last year", span: 5, icon: ChartLine },
-  { id: "revenueBreakdown", title: "Revenue Breakdown", category: "Income Statement · year to date by Group Code", span: 4, icon: ChartPie },
-  { id: "expenseSummary", title: "Expenses Summary", category: "Income Statement · this month", span: 3, icon: Receipt },
+  { id: "revenueBreakdown", title: "Revenue Breakdown", category: "Income Statement · year to date by Group Code", span: 3, icon: ChartPie },
+  // Test Case 1 A3 (DB-09): expense analytics - month / year to date, by section or account group, trend
+  { id: "expenseSummary", title: "Expenses Summary", category: "Income Statement · expense analytics", span: 4, icon: Receipt },
   { id: "receivables", title: "Accounts Receivable (AR)", category: "AR Aging", span: 4, icon: HandCoins },
   { id: "payables", title: "Accounts Payable (AP)", category: "AP Aging", span: 4, icon: CreditCard },
   { id: "bankAccounts", title: "Bank Accounts", category: "COA: BANK / CASH", span: 4, icon: Landmark },

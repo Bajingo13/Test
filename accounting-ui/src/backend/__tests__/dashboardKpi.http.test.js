@@ -188,12 +188,12 @@ describe("figures (GET /api/dashboard/summary -> sections.kpis)", () => {
   });
 
   test("KPI-18 (A2.1) expense summary = the expense section subtotals this month, shown positive; zero prior -> no percent", async () => {
-    expect(k.expenses).toEqual({
+    expect(k.expenses).toMatchObject({
       period: "mtd",
       total: 750,
       priorTotal: 0,
       variance: { amount: 750, percent: null, direction: "up" },
-      sections: [{ section: "DIRECT_COST", label: "Direct costs", amount: 150 }, { section: "OPERATING_EXPENSE", label: "Operating expenses", amount: 600 }],
+      sections: [{ key: "DIRECT_COST", section: "DIRECT_COST", label: "Direct costs", amount: 150 }, { key: "OPERATING_EXPENSE", section: "OPERATING_EXPENSE", label: "Operating expenses", amount: 600 }],
     });
     const is = await incomeStatement("admin", co.A, k.periods.mtd.from, k.periods.mtd.to, { branch: "ALL" });
     expect([is.body.sectionSubtotals.DIRECT_COST.current, is.body.sectionSubtotals.OPERATING_EXPENSE.current]).toEqual([-150, -600]);

@@ -277,13 +277,13 @@ export function RevenueTrendPanel({ st, currency, retry }) {
 
 const DONUT_COLORS = ["dx-c1", "dx-c2", "dx-c3", "dx-c4", "dx-c5", "dx-c6"];
 
-function Donut({ rows, center, sub, label }) {
+function Donut({ rows, center, sub, label, activeKey = null }) {
   const arcs = donutArcs(rows, 40);
   return (
     <svg viewBox="0 0 100 100" className="dx-donut" role="img" aria-label={label}>
       <circle cx="50" cy="50" r="40" className="dx-donut-track" />
       {rows.map((r, i) => (
-        <circle key={r.label} cx="50" cy="50" r="40" className={`dx-donut-arc ${DONUT_COLORS[i % DONUT_COLORS.length]}`} strokeDasharray={arcs[i].dash} strokeDashoffset={arcs[i].offset} transform="rotate(-90 50 50)" />
+        <circle key={r.key || r.label} cx="50" cy="50" r="40" className={`dx-donut-arc ${DONUT_COLORS[i % DONUT_COLORS.length]}${activeKey && activeKey !== r.key ? " is-dim" : ""}`} strokeDasharray={arcs[i].dash} strokeDashoffset={arcs[i].offset} transform="rotate(-90 50 50)" />
       ))}
       <text x="50" y="49" textAnchor="middle" className="dx-donut-center">{center}</text>
       <text x="50" y="61" textAnchor="middle" className="dx-donut-sub">{sub}</text>
@@ -324,28 +324,145 @@ export function RevenueBreakdownPanel({ st, currency, retry }) {
   );
 }
 
-export function ExpenseSummaryPanel({ st, currency, retry }) {
+// Test Case 1 A3 (DB-09): expense analytics in the one Expenses Summary panel -
+// this month or year to date (as of the dashboard period's end) vs the prior
+// equivalent period, by Income Statement section or by account group (Group
+// Code), a distribution donut whose legend filters the panel to one category,
+// a monthly trend vs last year, and the Income Statement drill-down. Every
+// amount is the server's (kpis.expenses); nothing is computed here but shares.
+const EXPENSE_PERIODS = [
+  ["mtd", "This Month", "last month to date"],
+  ["ytd", "Year to Date", "last year to date"],
+];
+const EXPENSE_VIEWS = [
+  ["sections", "By section"],
+  ["groups", "By account group"],
+];
+
+function ExpenseTrend({ rows, selected, currency }) {
+  const value = (r) => (selected ? r.by?.[selected] || 0 : r.total);
+  const prior = (r) => (selected ? r.priorBy?.[selected] || 0 : r.priorTotal);
+  const year = rows.length ? rows[rows.length - 1].month.slice(0, 4) : "";
+  const prevYear = year ? String(Number(year) - 1) : "";
+  const { max } = niceTicks(Math.max(...rows.flatMap((r) => [value(r), prior(r)]), 0));
+  const W = 300, H = 70, B = 12;
+  const slot = W / Math.max(rows.length, 1);
+  const bw = Math.min(8, slot / 3);
+  const h = (v) => (Math.max(v, 0) / max) * (H - B - 4);
+  return (
+    <figure className="dx-exp-trend">
+      <figcaption className="dx-muted">Monthly expenses {year} vs {prevYear}</figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="img" aria-label={`Monthly expenses ${year} compared with ${prevYear}`} data-testid="dx-expense-trend">
+        {rows.map((r, i) => {
+          const cx = slot * i + slot / 2;
+          return (
+            <g key={r.month}>
+              <rect x={cx - bw - 1} width={bw} y={H - B - h(prior(r))} height={h(prior(r))} rx="1.5" className="dx-bar-prior"><title>{`${r.label} ${prevYear}: ${formatMoney(prior(r), currency)}`}</title></rect>
+              <rect x={cx + 1} width={bw} y={H - B - h(value(r))} height={h(value(r))} rx="1.5" className="dx-bar-expense"><title>{`${r.label} ${year}: ${formatMoney(value(r), currency)}`}</title></rect>
+              <text x={cx} y={H - 2} className="dx-axis" textAnchor="middle">{r.label.slice(0, 1)}</text>
+            </g>
+          );
+        })}
+      </svg>
+      <table className="dash-sr-only">
+        <caption>Monthly expenses {year} and {prevYear}</caption>
+        <thead><tr><th scope="col">Month</th><th scope="col">{year}</th><th scope="col">{prevYear}</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.month}><th scope="row">{r.label}</th><td>{formatMoney(value(r), currency)}</td><td>{formatMoney(prior(r), currency)}</td></tr>)}</tbody>
+      </table>
+    </figure>
+  );
+}
+
+export function ExpenseSummaryPanel({ st, currency, retry, summary, navigate, access }) {
+  const [period, setPeriod] = useState("mtd");
+  const [view, setView] = useState("sections");
+  const [focus, setFocus] = useState(null);
   return (
     <SectionGate state={st("kpis")} onRetry={retry}>
       {(k) => {
         const e = k.expenses;
-        const s = shares(e.sections);
+        const block = e[period] || { total: e.total, priorTotal: e.priorTotal, variance: e.variance, sections: e.sections, groups: [] };
+        const items = block[view] || [];
+        const selected = focus && items.some((i) => i.key === focus) ? focus : null;
+        const chosen = selected ? items.find((i) => i.key === selected) : null;
+        const s = shares(items);
+        const credits = items.filter((i) => i.amount < 0);
+        const [, periodLabel, compareText] = EXPENSE_PERIODS.find(([id]) => id === period);
+        const range = k.periods[period];
+        const trendRows = e.trend || [];
         return (
-          <div className="dx-expense">
-            <strong className="dx-big" data-testid="dx-expense-total">{formatMoney(e.total, currency)}</strong>
-            <div className="dx-expense-compare">
-              <span>vs {formatMoney(e.priorTotal, currency)} last month to date</span>
-              <ChangeBadge display={invertTone(varianceDisplay(e.variance, currency))} testId="dx-expense-change" />
+          <div className="dx-expense" data-testid="dx-expense">
+            <div className="dx-expense-tools">
+              <div className="dx-seg" role="group" aria-label="Expense period">
+                {EXPENSE_PERIODS.map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={period === id} onClick={() => { setPeriod(id); setFocus(null); }} data-testid={`dx-expense-period-${id}`}>{label}</button>
+                ))}
+              </div>
+              <label className="dash-sr-only" htmlFor="dx-expense-view">Expense classification</label>
+              <select id="dx-expense-view" className="dx-mini-select" value={view} onChange={(ev) => { setView(ev.target.value); setFocus(null); }}>
+                {EXPENSE_VIEWS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
             </div>
-            {s.rows.length ? (
-              <div className="dx-donut-panel dx-donut-small">
-                <Legend rows={s.rows} currency={currency} />
-                <Donut rows={s.rows} center={formatCompact(e.total)} sub="MTD" label={`Expenses this month by section, total ${formatMoney(e.total, currency)}`} />
+
+            <div>
+              <strong className="dx-big" data-testid="dx-expense-total">{formatMoney(chosen ? chosen.amount : block.total, currency)}</strong>
+              <span className="dx-muted">{chosen ? `${chosen.label} · ${periodLabel}` : `Total expenses · ${periodLabel}`} · {periodText(range.from, range.to)}</span>
+            </div>
+            {chosen ? (
+              <div className="dx-expense-compare">
+                <span>Filtered to one category ({chosen.amount < 0 ? "a credit adjustment" : `${(s.rows.find((r) => r.key === chosen.key)?.share ?? 0).toFixed(1)}% of positive expenses`})</span>
+                <button type="button" className="dx-link" onClick={() => setFocus(null)} data-testid="dx-expense-clear">Show all</button>
               </div>
             ) : (
-              <p className="dash-state">No expenses recorded this month.</p>
+              <div className="dx-expense-compare">
+                <span>vs {formatMoney(block.priorTotal, currency)} {compareText}</span>
+                <ChangeBadge display={invertTone(varianceDisplay(block.variance, currency))} testId="dx-expense-change" />
+              </div>
             )}
-            <p className="dash-footnote">Income Statement cost and expense sections, {periodText(k.periods.mtd.from, k.periods.mtd.to)}. No budget is set up in the system.</p>
+
+            {s.rows.length ? (
+              <div className="dx-donut-panel dx-donut-small">
+                <ul className="dx-legend-list" aria-label="Expense categories - select one to filter">
+                  {s.rows.map((r, i) => (
+                    <li key={r.key} className="dx-legend-item-button">
+                      <button type="button" className={`dx-legend-button${selected === r.key ? " is-active" : ""}`} aria-pressed={selected === r.key} onClick={() => setFocus(selected === r.key ? null : r.key)}>
+                        <i className={`dx-swatch ${DONUT_COLORS[i % DONUT_COLORS.length]}`} aria-hidden="true"></i>
+                        <span className="dx-legend-label" title={r.label}>{r.label}</span>
+                        <span className="dx-legend-share">{r.share.toFixed(1)}%</span>
+                        <span className="dash-sr-only"> {formatMoney(r.amount, currency)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <Donut
+                  rows={s.rows}
+                  activeKey={selected}
+                  center={formatCompact(selected && chosen ? chosen.amount : block.total)}
+                  sub={period === "mtd" ? "MTD" : "YTD"}
+                  label={`Expenses ${periodLabel.toLowerCase()} by ${view === "sections" ? "section" : "account group"}, total ${formatMoney(block.total, currency)}`}
+                />
+              </div>
+            ) : (
+              <p className="dash-state">No expenses recorded {period === "mtd" ? "this month" : "this year"}.</p>
+            )}
+
+            {credits.length ? (
+              <p className="dx-expense-credits" data-testid="dx-expense-credits">
+                Credit adjustments (net credits, not in the chart):{" "}
+                {credits.map((c) => (
+                  <button key={c.key} type="button" className="dx-link" aria-pressed={selected === c.key} onClick={() => setFocus(selected === c.key ? null : c.key)}>{c.label} {formatMoney(c.amount, currency)}</button>
+                ))}
+              </p>
+            ) : null}
+
+            {trendRows.length ? <ExpenseTrend rows={trendRows} selected={selected} currency={currency} /> : null}
+
+            <div className="dx-panel-foot">
+              <span className="dx-muted">Budget vs actual: not available - no budgets are configured.</span>
+              {canOpen(access, "/reports/income-statement") ? (
+                <button type="button" className="dx-link" onClick={() => navigate(incomeStatementLink({ ...range, companyId: summary?.meta?.companyId }))} data-testid="dx-expense-drill">Open Income Statement →</button>
+              ) : null}
+            </div>
           </div>
         );
       }}

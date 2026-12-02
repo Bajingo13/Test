@@ -555,3 +555,12 @@
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
 }
+
+/* Test Case 1 A3: phones - the collapsed rail is 60px; the A2.1 logo width
+   (78px) came later in the cascade than the phone rule and clipped the
+   white logo. Keep it inside the rail. */
+@media (max-width: 640px) {
+  .sidebar.collapsed .sidebar-logo-image {
+    width: 46px;
+  }
+}
