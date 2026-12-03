@@ -45,6 +45,8 @@ import {
   writeUserLayout,
   writeUserPeriod,
   initials,
+  exportScope,
+  sameExportScope,
 } from "../../utils/dashboardModel.mjs";
 import {
   Activity,
@@ -80,6 +82,7 @@ import {
   RevenueYtdCard,
   YearComparisonPanel,
 } from "./DashboardPanels";
+import { DashboardExportMenu, DashboardExportStatus, useDashboardExport } from "./DashboardExport";
 import "./Dashboard.css";
 
 // The Dashboard is a VIEW of the accounting system: every figure below is
@@ -448,6 +451,14 @@ export default function Dashboard() {
   const locked = companyState.status === "ready" && dashboardCompanyLocked(companyState);
   const branchOpts = branchState.companyId === companyId ? branchState.options : [];
   const branch = branchOpts.find((o) => o.value === branchValue) || null;
+  // Test Case 1 A5 (DB-16): Export covers exactly the summary on screen, and
+  // only while it is the company / branch / period selected - a switch cancels
+  // an export in flight (no stale file).
+  const shownScope = exportScope(summary);
+  const liveScope = companyId ? { companyId: String(companyId), from: period.from, to: period.to, branch: branchValue } : null;
+  const exportFor = sameExportScope(shownScope, liveScope) ? shownScope : null;
+  const exporter = useDashboardExport(exportFor);
+  const exportReady = !!exportFor && request.status === "ready";
 
   function renderWidget(id) {
     const props = { st, currency, navigate, retry: loadSummary, summary, request: shownRequest, access, signedInUsername };
@@ -623,6 +634,7 @@ export default function Dashboard() {
           <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
             <RefreshCw size={16} aria-hidden="true" /> Refresh
           </button>
+          <DashboardExportMenu exporter={exporter} disabled={!exportReady} />
           <button type="button" className="dx-btn dx-btn-primary" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
             <Plus size={16} aria-hidden="true" /> Add Widget
           </button>
@@ -645,6 +657,7 @@ export default function Dashboard() {
           </form>
         ) : null}
 
+        <DashboardExportStatus exporter={exporter} canRetry={exportReady} />
         {request.status === "branch" ? (
           <div className="dash-banner dash-banner-info" role="status" data-testid="dash-branch-required">
             {request.message}

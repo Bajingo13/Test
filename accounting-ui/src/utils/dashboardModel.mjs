@@ -457,6 +457,41 @@ export function dashboardSummaryQuery({ companyId, from, to, branch }) {
   return new URLSearchParams(q).toString();
 }
 
+// Test Case 1 A5 (DB-16): GET /api/dashboard/export. Only the scope of the
+// summary on screen - company, period, branch - and the format; the server
+// rebuilds every figure. Unsupported formats (PDF, Power BI) are not offered.
+export const EXPORT_FORMATS = [
+  { id: "csv", label: "CSV (.csv)" },
+  { id: "xlsx", label: "Excel (.xlsx)" },
+];
+
+export function dashboardExportQuery({ companyId, from, to, branch, format }) {
+  if (!EXPORT_FORMATS.some((f) => f.id === format)) return "";
+  const q = new URLSearchParams(dashboardSummaryQuery({ companyId, from, to, branch }));
+  q.set("format", format);
+  return q.toString();
+}
+
+// The file name the server chose (Content-Disposition), reduced to a safe
+// plain name; the fallback when the header is missing or unusable.
+export function exportFilename(contentDisposition, fallback) {
+  const m = /filename="?([^";]+)"?/i.exec(String(contentDisposition || ""));
+  const name = m ? m[1].trim() : "";
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(csv|xlsx)$/.test(name) ? name : fallback;
+}
+
+// The scope an export is for: the summary on screen. An export started for one
+// scope is stale (discarded) once the company, branch or period changes.
+export function exportScope(summary) {
+  const m = summary?.meta;
+  if (!m?.companyId || !m.from || !m.to) return null;
+  return { companyId: String(m.companyId), from: m.from, to: m.to, branch: m.requestedBranch || "" };
+}
+
+export function sameExportScope(a, b) {
+  return !!a && !!b && a.companyId === b.companyId && a.from === b.from && a.to === b.to && a.branch === b.branch;
+}
+
 // Dashboard greeting: always the account's USERNAME (login identity), from the
 // server when known, else the saved session. Never the e-mail or full name.
 export function greetingName({ serverUsername = "", sessionUser = null } = {}) {
