@@ -82,9 +82,10 @@ describe("layout follows the design reference", () => {
   });
 
   test("Customize Dashboard is a real mode: the layout controls appear only while customizing", () => {
-    expect(page).toMatch(/onClick=\{\(\) => setCustomizing\(\(v\) => !v\)\} aria-pressed=\{customizing\}/);
+    // Test Case 1 A7: customizing edits a draft (Save / Cancel); Reset restores the default into the draft
+    expect(page).toMatch(/onClick=\{startCustomizing\} aria-pressed=\{customizing\}/);
     expect(page).toMatch(/const controls = customizing \? \(/);
-    expect(page).toMatch(/onClick=\{\(\) => saveLayout\(DEFAULT_WIDGETS\)\}>Reset Layout<\/button>/);
+    expect(page).toMatch(/onClick=\{resetDraft\}>Reset Layout<\/button>/);
   });
 
   test("no global search, notification bell or other control without a backend", () => {

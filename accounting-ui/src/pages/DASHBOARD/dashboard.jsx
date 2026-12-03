@@ -24,7 +24,6 @@ import {
   formatDateTime,
   formatMoney,
   hasSeriesData,
-  moveItem,
   periodText,
   presetRange,
   profileFromMe,
@@ -35,14 +34,12 @@ import {
   summaryForCompany,
   readUserCompany,
   writeUserCompany,
-  readUserLayout,
   readUserPeriod,
   sectionState,
   seriesMax,
   summaryLines,
   todayLocal,
   validateRange,
-  writeUserLayout,
   writeUserPeriod,
   initials,
   exportScope,
@@ -56,6 +53,15 @@ import {
   refreshChoice,
   refreshFromChoice,
   writeUserRefresh,
+  SIZE_LABELS,
+  defaultLayout,
+  moveToIndex,
+  dropIndex,
+  nearestSize,
+  readUserCompanyLayout,
+  sameLayout,
+  widgetSizes,
+  writeUserCompanyLayout,
 } from "../../utils/dashboardModel.mjs";
 import {
   Activity,
@@ -73,6 +79,8 @@ import {
   RefreshCw,
   Settings,
   SlidersHorizontal,
+  GripVertical,
+  MoveHorizontal,
   Timer,
   TrendingUp,
   Wallet,
@@ -139,7 +147,6 @@ const WIDGET_LIBRARY = [
   { id: "recentTransactions", title: "Recent Transactions", category: "Latest records · not limited to the period", span: 12, icon: Receipt },
   { id: "systemStatus", title: "System Status", category: "System", span: 6, icon: Settings },
 ];
-const LIBRARY_IDS = WIDGET_LIBRARY.map((w) => w.id);
 
 const DEFAULT_WIDGETS = [
   "revenueMtd",
@@ -156,6 +163,8 @@ const DEFAULT_WIDGETS = [
   "yearComparison",
   "recentActivity",
 ];
+// Test Case 1 A7: the system default layout (order and widths)
+const DEFAULT_LAYOUT = defaultLayout(WIDGET_LIBRARY, DEFAULT_WIDGETS);
 
 // The browser's localStorage, or null where it is unavailable (the
 // dashboard then still works for this visit, without saving).
@@ -185,19 +194,126 @@ function currentUsername(serverUsername) {
 
 // Test Case 1 A2.1: cards like the design reference - an icon and a title, no
 // edit buttons. "Customize Dashboard" (customizing) reveals the real layout
-// controls (move up / down, remove) and each widget's data source.
-function WidgetFrame({ widget, children, onRemove, onMoveUp, onMoveDown, customizing }) {
+// controls and each widget's data source.
+// Test Case 1 A7 (DB-12 / DB-13): in customize mode each widget has
+//   - a grip handle: drag it (native drag and drop) onto another widget, or
+//     focus it and use the arrow keys / Home / End to move the widget;
+//   - Move earlier / later buttons (work on touch screens too);
+//   - a width handle (slider): drag it, or use the arrow keys, to step through
+//     the widget's validated sizes - hidden on phones, where it has no effect;
+//   - Remove.
+function WidgetFrame({ widget, span, index, count, children, onRemove, onMove, onResize, drag, customizing }) {
   const Icon = widget.icon;
+  const ref = useRef(null);
+  const sizes = widgetSizes(widget);
+  const title = widget.title;
+  const onGripKey = (e) => {
+    const to = { ArrowUp: index - 1, ArrowLeft: index - 1, ArrowDown: index + 1, ArrowRight: index + 1, Home: 0, End: count - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    if (to >= 0 && to < count && to !== index) onMove(to);
+  };
+  const onResizeKey = (e) => {
+    const i = sizes.indexOf(span);
+    const next = { ArrowRight: i + 1, ArrowUp: i + 1, ArrowLeft: i - 1, ArrowDown: i - 1, Home: 0, End: sizes.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const v = sizes[Math.max(0, Math.min(sizes.length - 1, next))];
+    if (v !== span) onResize(v);
+  };
+  const onResizePointerDown = (e) => {
+    if (e.button !== 0 || !ref.current?.parentElement) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const colWidth = ref.current.parentElement.getBoundingClientRect().width / 12;
+    const startX = e.clientX;
+    let current = span;
+    handle.setPointerCapture?.(e.pointerId);
+    const move = (ev) => {
+      const v = nearestSize(sizes, span + (ev.clientX - startX) / colWidth);
+      if (v !== null && v !== current) {
+        current = v;
+        onResize(v);
+      }
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  };
+  const dropProps = customizing && drag.id && drag.id !== widget.id
+    ? {
+        onDragOver: (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          const r = ref.current.getBoundingClientRect();
+          drag.over(widget.id, e.clientX > r.left + r.width / 2);
+        },
+        onDrop: (e) => {
+          e.preventDefault();
+          const r = ref.current.getBoundingClientRect();
+          drag.drop(widget.id, e.clientX > r.left + r.width / 2);
+        },
+      }
+    : {};
   const controls = customizing ? (
-    <div className="widget-controls">
-      <button type="button" onClick={onMoveUp} title="Move up" aria-label={`Move ${widget.title} up`}>↑</button>
-      <button type="button" onClick={onMoveDown} title="Move down" aria-label={`Move ${widget.title} down`}>↓</button>
-      <button type="button" onClick={onRemove} title="Remove" aria-label={`Remove ${widget.title}`}>×</button>
+    <div className="widget-controls dx-layout-controls">
+      <button
+        type="button"
+        className="dx-grip"
+        draggable
+        data-testid={`dx-grip-${widget.id}`}
+        aria-label={`Move ${title}, position ${index + 1} of ${count}. Drag, or use the arrow keys.`}
+        title="Drag to move, or use the arrow keys"
+        onKeyDown={onGripKey}
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", widget.id);
+          if (ref.current && e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(ref.current, 24, 24);
+          drag.start(widget.id);
+        }}
+        onDragEnd={() => drag.end()}
+      >
+        <GripVertical size={16} aria-hidden="true" />
+      </button>
+      <button type="button" onClick={() => onMove(index - 1)} disabled={index === 0} title="Move earlier" aria-label={`Move ${title} earlier`}>↑</button>
+      <button type="button" onClick={() => onMove(index + 1)} disabled={index === count - 1} title="Move later" aria-label={`Move ${title} later`}>↓</button>
+      {sizes.length > 1 ? <span className="dx-size-label" data-testid={`dx-size-${widget.id}`}>{SIZE_LABELS[span]}</span> : null}
+      <button type="button" onClick={onRemove} title="Remove" aria-label={`Remove ${title}`}>×</button>
     </div>
   ) : null;
   const kind = widget.kind || "panel";
+  const dropClass = drag.overId === widget.id ? (drag.after ? " dx-drop-after" : " dx-drop-before") : "";
   return (
-    <section className={`dashboard-widget dx-span-${widget.span} dx-kind-${kind}${kind === "hero" ? " hero" : ""}${customizing ? " dx-customizing" : ""}`} aria-label={widget.title}>
+    <section
+      ref={ref}
+      className={`dashboard-widget dx-span-${span} dx-kind-${kind}${kind === "hero" ? " hero" : ""}${customizing ? " dx-customizing" : ""}${drag.id === widget.id ? " dx-dragging" : ""}${dropClass}`}
+      aria-label={title}
+      data-widget-id={widget.id}
+      {...dropProps}
+    >
+      {customizing && sizes.length > 1 ? (
+        <div
+          className="dx-resize"
+          role="slider"
+          tabIndex={0}
+          aria-label={`Width of ${title}`}
+          aria-valuemin={sizes[0]}
+          aria-valuemax={sizes[sizes.length - 1]}
+          aria-valuenow={span}
+          aria-valuetext={SIZE_LABELS[span]}
+          title="Drag, or use the arrow keys, to change the width"
+          data-testid={`dx-resize-${widget.id}`}
+          onKeyDown={onResizeKey}
+          onPointerDown={onResizePointerDown}
+        >
+          <MoveHorizontal size={14} aria-hidden="true" />
+        </div>
+      ) : null}
       {kind === "kpi" ? (
         controls ? <div className="widget-toolbar dx-kpi-toolbar">{controls}</div> : null
       ) : (
@@ -261,14 +377,19 @@ function ScrollRegion({ label, className, children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const [showLibrary, setShowLibrary] = useState(false);
-  // Test Case 1 A2.1: layout editing (move / remove controls) is a mode.
-  const [customizing, setCustomizing] = useState(false);
+  // Test Case 1 A2.1 / A7: layout editing is a mode working on a DRAFT of the
+  // saved layout - Save keeps it (this user + company, this browser), Cancel
+  // discards it. layout / draft: [{ id, span }].
+  const [layout, setLayout] = useState(() => DEFAULT_LAYOUT.map((x) => ({ ...x })));
+  const [draft, setDraft] = useState(null);
+  const customizing = draft !== null;
+  const [layoutNote, setLayoutNote] = useState({ text: "", visible: false });
+  const [dragState, setDragState] = useState({ id: null, overId: null, after: false });
   // Test Case 1 A1: the signed-in user and effective role, from /api/me/permissions.
   const [profile, setProfile] = useState({ status: "loading", username: "", roleName: "", roleCode: "", customAccess: false });
   // Layout and period are saved per user (see dashboardModel storageKeys).
   const [userId, setUserId] = useState(() => (sessionUser()?.id ? String(sessionUser().id) : ""));
   const userIdRef = useRef(userId);
-  const [activeWidgetIds, setActiveWidgetIds] = useState(() => readUserLayout(browserStorage(), userId, LIBRARY_IDS, DEFAULT_WIDGETS));
   const [access, setAccess] = useState({ ready: false, superAdmin: false, granted: new Set() });
 
   const [period, setPeriod] = useState(() => readUserPeriod(browserStorage(), userId, todayLocal()));
@@ -316,10 +437,25 @@ export default function Dashboard() {
   requestRef.current = request;
   const scopeKey = `${companyId}|${branchValue}|${period.from}|${period.to}`;
 
+  // The widgets on screen: the draft while customizing, else the saved layout.
+  const shownLayout = draft || layout;
   const activeWidgets = useMemo(
-    () => activeWidgetIds.map((id) => WIDGET_LIBRARY.find((w) => w.id === id)).filter(Boolean),
-    [activeWidgetIds]
+    () => shownLayout.map((x) => ({ widget: WIDGET_LIBRARY.find((w) => w.id === x.id), span: x.span })).filter((x) => x.widget),
+    [shownLayout]
   );
+  const activeWidgetIds = shownLayout.map((x) => x.id);
+
+  // Test Case 1 A7 (DB-19): the layout belongs to this user AND this company -
+  // switching company (or user) loads that company's own layout and discards
+  // an unsaved draft; nothing of another company's arrangement is reused.
+  useEffect(() => {
+    setLayout(readUserCompanyLayout(browserStorage(), userId, companyId, WIDGET_LIBRARY, DEFAULT_LAYOUT));
+    setDraft((d) => {
+      if (d) setLayoutNote({ text: "Unsaved layout changes were discarded because the company changed.", visible: true });
+      return null;
+    });
+    setShowLibrary(false);
+  }, [userId, companyId]);
 
   // ---- company context (same rules as Trial Balance: one company is
   // automatic; Super Admin / several companies must choose) -------------
@@ -348,7 +484,6 @@ export default function Dashboard() {
         const storage = browserStorage();
         const nextPeriod = readUserPeriod(storage, confirmedId, todayLocal());
         setUserId(confirmedId);
-        setActiveWidgetIds(readUserLayout(storage, confirmedId, LIBRARY_IDS, DEFAULT_WIDGETS));
         setRefreshPref(readUserRefresh(storage, confirmedId));
         setPeriod(nextPeriod);
         setCustomDraft({ from: nextPeriod.from, to: nextPeriod.to });
@@ -482,14 +617,80 @@ export default function Dashboard() {
   }
 
   // ---- layout --------------------------------------------------------
-  function saveLayout(next) {
-    setActiveWidgetIds(next);
-    writeUserLayout(browserStorage(), userId, next);
+  // Test Case 1 A7: every change edits the draft; nothing is stored until Save.
+  function startCustomizing() {
+    if (!companyId) return;
+    setLayoutNote({ text: "", visible: false });
+    setDraft((d) => d || layout.map((x) => ({ ...x })));
+  }
+
+  function updateDraft(fn) {
+    setDraft((d) => fn(d || layout));
+  }
+
+  function saveCustomizing() {
+    if (!draft) return;
+    const saved = writeUserCompanyLayout(browserStorage(), userId, companyId, draft, WIDGET_LIBRARY);
+    setLayout(draft);
+    setDraft(null);
+    setShowLibrary(false);
+    setLayoutNote({
+      text: saved ? `Layout saved for ${company?.name || "this company"} in this browser.` : "Layout applied for this visit only - this browser could not save it.",
+      visible: true,
+    });
+  }
+
+  function cancelCustomizing() {
+    setDraft(null);
+    setShowLibrary(false);
+    setLayoutNote({ text: "Layout changes discarded.", visible: true });
+  }
+
+  function resetDraft() {
+    updateDraft(() => DEFAULT_LAYOUT.map((x) => ({ ...x })));
+    setLayoutNote({ text: "Default layout restored - Save layout to keep it.", visible: false });
   }
 
   function toggleWidget(id) {
-    saveLayout(activeWidgetIds.includes(id) ? activeWidgetIds.filter((w) => w !== id) : [...activeWidgetIds, id]);
+    const w = WIDGET_LIBRARY.find((x) => x.id === id);
+    if (!w) return;
+    updateDraft((d) => (d.some((x) => x.id === id) ? d.filter((x) => x.id !== id) : [...d, { id, span: w.span }]));
   }
+
+  function moveWidget(id, to) {
+    const list = draft || layout;
+    const from = list.findIndex((x) => x.id === id);
+    const target = Math.max(0, Math.min(list.length - 1, to));
+    if (from < 0 || target === from) return;
+    updateDraft((d) => moveToIndex(d, d.findIndex((x) => x.id === id), target));
+    const title = WIDGET_LIBRARY.find((x) => x.id === id)?.title || id;
+    setLayoutNote({ text: `${title} moved to position ${target + 1} of ${list.length}.`, visible: false });
+  }
+
+  function resizeWidget(id, span) {
+    updateDraft((d) => d.map((x) => (x.id === id ? { ...x, span } : x)));
+    const title = WIDGET_LIBRARY.find((x) => x.id === id)?.title || id;
+    setLayoutNote({ text: `${title} width: ${SIZE_LABELS[span]}.`, visible: false });
+  }
+
+  // native drag and drop between widgets (desktop); the grip's keyboard and the
+  // move buttons do the same everywhere
+  const drag = {
+    id: dragState.id,
+    overId: dragState.overId,
+    after: dragState.after,
+    start: (id) => setDragState({ id, overId: null, after: false }),
+    over: (overId, after) => setDragState((s) => (s.overId === overId && s.after === after ? s : { ...s, overId, after })),
+    end: () => setDragState({ id: null, overId: null, after: false }),
+    drop: (targetId, after) => {
+      const dragId = dragState.id;
+      setDragState({ id: null, overId: null, after: false });
+      if (!dragId) return;
+      const to = dropIndex(draft || layout, dragId, targetId, after);
+      if (to >= 0) moveWidget(dragId, to);
+    },
+  };
+  const layoutChanged = customizing && !sameLayout(draft, layout);
 
   // ---- period --------------------------------------------------------
   function choosePreset(preset) {
@@ -708,8 +909,8 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="dashboard-header-actions">
-          <button type="button" className="dx-btn" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} data-testid="dash-customize">
-            <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Done Customizing" : "Customize Dashboard"}
+          <button type="button" className="dx-btn" onClick={startCustomizing} aria-pressed={customizing} disabled={!companyId || customizing} data-testid="dash-customize">
+            <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Customizing..." : "Customize Dashboard"}
           </button>
           <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"} data-testid="dash-refresh">
             <RefreshCw size={16} aria-hidden="true" className={request.status === "loading" ? "dx-spin" : undefined} /> {request.status === "loading" && summary ? "Refreshing..." : "Refresh"}
@@ -727,13 +928,46 @@ export default function Dashboard() {
             </select>
           </div>
           <DashboardExportMenu exporter={exporter} disabled={!exportReady} />
-          <button type="button" className="dx-btn dx-btn-primary" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
+          <button
+            type="button"
+            className="dx-btn dx-btn-primary"
+            onClick={() => {
+              // Test Case 1 A7: adding widgets is part of customizing (Save / Cancel)
+              startCustomizing();
+              setShowLibrary((prev) => !prev);
+            }}
+            disabled={!companyId}
+            aria-expanded={showLibrary}
+            aria-controls="dash-widget-library"
+          >
             <Plus size={16} aria-hidden="true" /> Add Widget
           </button>
         </div>
       </section>
 
+      {/* Test Case 1 A7: the customization toolbar - only while customizing */}
+      {customizing ? (
+        <section className="dx-customize-bar" aria-label="Customize dashboard" data-testid="dash-customize-bar">
+          <p className="dx-customize-hint">
+            <strong>Customizing {company?.name || "this company"}.</strong> Drag a widget by its handle, or focus the handle and use the arrow keys (or the arrow buttons).<span className="dx-hint-width"> Set widths with the corner handle.</span> Saved for you and this company in this browser.
+          </p>
+          <div className="dx-customize-actions">
+            <button type="button" className="dx-btn" onClick={resetDraft} data-testid="dash-layout-reset">Reset to default</button>
+            <button type="button" className="dx-btn" onClick={cancelCustomizing} data-testid="dash-layout-cancel">Cancel</button>
+            <button type="button" className="dx-btn dx-btn-primary" onClick={saveCustomizing} data-testid="dash-layout-save">
+              {layoutChanged ? "Save layout" : "Save layout (no changes)"}
+            </button>
+          </div>
+        </section>
+      ) : null}
+      <p className="dash-sr-only" role="status" aria-live="polite" data-testid="dash-layout-announce">{layoutNote.text}</p>
+
       <section className="dash-filters dx-filters" aria-label="Dashboard filters">
+        {layoutNote.visible && layoutNote.text && !customizing ? (
+          <div className="dash-banner dash-banner-info" role="status" data-testid="dash-layout-note">
+            {layoutNote.text} <button type="button" onClick={() => setLayoutNote({ text: "", visible: false })}>Dismiss</button>
+          </div>
+        ) : null}
         {period.preset === "custom" ? (
           <form className="dash-custom" onSubmit={applyCustom}>
             <label>
@@ -773,10 +1007,10 @@ export default function Dashboard() {
           <div className="library-header">
             <div>
               <h2>Widget Library</h2>
-              <p>Choose the widgets shown on your dashboard. The layout is saved in this browser.</p>
+              <p>Choose the widgets shown on your dashboard. Changes apply when you save the layout. A widget whose data you may not view shows that instead of figures.</p>
             </div>
             <div className="dx-library-actions">
-              <button type="button" className="dx-btn" onClick={() => saveLayout(DEFAULT_WIDGETS)}>Reset Layout</button>
+              <button type="button" className="dx-btn" onClick={resetDraft}>Reset Layout</button>
               <button type="button" className="dx-btn" onClick={() => setShowLibrary(false)}>Close</button>
             </div>
           </div>
@@ -804,16 +1038,23 @@ export default function Dashboard() {
 
       <main className="dashboard-widget-grid">
         {activeWidgets.length === 0 ? (
-          <p className="dash-state dash-empty-grid">No widgets selected. Use Add Widget, then Reset Layout to restore the default.</p>
+          <p className="dash-state dash-empty-grid">No widgets selected. Use Add Widget, or Reset to default.</p>
         ) : null}
-        {activeWidgets.map((widget) => (
+        {activeWidgets.map(({ widget, span }, index) => (
           <WidgetFrame
             key={widget.id}
             widget={widget}
+            span={span}
+            index={index}
+            count={activeWidgets.length}
             customizing={customizing}
-            onRemove={() => saveLayout(activeWidgetIds.filter((w) => w !== widget.id))}
-            onMoveUp={() => saveLayout(moveItem(activeWidgetIds, widget.id, "up"))}
-            onMoveDown={() => saveLayout(moveItem(activeWidgetIds, widget.id, "down"))}
+            drag={drag}
+            onRemove={() => {
+              updateDraft((d) => d.filter((x) => x.id !== widget.id));
+              setLayoutNote({ text: `${widget.title} removed - Save layout to keep the change.`, visible: false });
+            }}
+            onMove={(to) => moveWidget(widget.id, to)}
+            onResize={(s) => resizeWidget(widget.id, s)}
           >
             {renderWidget(widget.id)}
           </WidgetFrame>

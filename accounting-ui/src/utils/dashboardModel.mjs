@@ -142,6 +142,97 @@ export function sanitizeLayout(saved, libraryIds, defaults) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Test Case 1 A7 (DB-12 / DB-13 / DB-19): customizable layout - widget order and
+// width, per user AND per company, in this browser (server-side storage and
+// named layouts are A8, pending a migration). A layout is [{ id, span }].
+// Width is a validated preset of the 12-column grid, so a chart never gets too
+// narrow to use; tablets show half / full width, phones one column (resizing
+// has no effect there and is not offered). The layout only arranges widgets:
+// every figure is still authorized by the server per section.
+export const LAYOUT_V3_KEY_PREFIX = "astrea_dashboard_layout_v3";
+export const SIZE_LABELS = { 3: "1/4 width", 4: "1/3 width", 5: "5/12 width", 6: "1/2 width", 8: "2/3 width", 12: "Full width" };
+
+export function widgetSizes(widget) {
+  if (!widget) return [];
+  if (widget.kind === "hero") return [12];
+  const base = widget.kind === "kpi" ? [3, 4, 6] : [4, 6, 8, 12];
+  return [...new Set([widget.span, ...base])].filter((n) => SIZE_LABELS[n]).sort((x, y) => x - y);
+}
+
+export function defaultLayout(library, defaultIds) {
+  return defaultIds.map((id) => library.find((w) => w.id === id)).filter(Boolean).map((w) => ({ id: w.id, span: w.span }));
+}
+
+// Saved data -> a clean layout: known widgets once each, sizes from the
+// widget's presets (else its default). v2 data (an array of ids) is accepted.
+export function sanitizeLayoutV3(saved, library, fallback) {
+  if (!Array.isArray(saved)) return fallback.map((x) => ({ ...x }));
+  const seen = new Set();
+  const out = [];
+  for (const item of saved) {
+    const id = typeof item === "string" ? item : item && typeof item.id === "string" ? item.id : null;
+    const w = id ? library.find((x) => x.id === id) : null;
+    if (!w || seen.has(id)) continue;
+    seen.add(id);
+    const span = typeof item === "object" && widgetSizes(w).includes(item.span) ? item.span : w.span;
+    out.push({ id, span });
+  }
+  return out;
+}
+
+export function companyLayoutKey(userId, companyId) {
+  const u = String(userId ?? "").trim();
+  const c = String(companyId ?? "").trim();
+  return /^[1-9]\d*$/.test(u) && /^[1-9]\d*$/.test(c) ? `${LAYOUT_V3_KEY_PREFIX}:user:${u}:company:${c}` : null;
+}
+
+// This user + company layout; else the user's earlier (A1-A6, not company
+// specific) layout as a starting point; else the default.
+export function readUserCompanyLayout(storage, userId, companyId, library, defaults) {
+  const key = companyLayoutKey(userId, companyId);
+  const saved = key ? readJson(storage, key) : null;
+  if (saved && Array.isArray(saved.widgets)) return sanitizeLayoutV3(saved.widgets, library, defaults);
+  const keys = storageKeys(userId);
+  const legacy = keys ? readJson(storage, keys.layout) : null;
+  return Array.isArray(legacy) ? sanitizeLayoutV3(legacy, library, defaults) : defaults.map((x) => ({ ...x }));
+}
+
+export function writeUserCompanyLayout(storage, userId, companyId, layout, library) {
+  const key = companyLayoutKey(userId, companyId);
+  if (!key || !Array.isArray(layout)) return false;
+  return writeJson(storage, key, { version: 3, widgets: sanitizeLayoutV3(layout, library, []) });
+}
+
+export function moveToIndex(list, from, to) {
+  if (from < 0 || from >= list.length) return list;
+  const target = Math.max(0, Math.min(list.length - 1, to));
+  if (target === from) return list;
+  const copy = [...list];
+  const [x] = copy.splice(from, 1);
+  copy.splice(target, 0, x);
+  return copy;
+}
+
+// Index a dragged widget lands at when dropped before / after a target.
+export function dropIndex(list, dragId, targetId, after) {
+  const from = list.findIndex((x) => x.id === dragId);
+  let to = list.findIndex((x) => x.id === targetId);
+  if (from < 0 || to < 0) return -1;
+  if (after) to += 1;
+  if (from < to) to -= 1;
+  return to;
+}
+
+export function nearestSize(sizes, value) {
+  if (!sizes.length) return null;
+  return sizes.reduce((best, s) => (Math.abs(s - value) < Math.abs(best - value) ? s : best), sizes[0]);
+}
+
+export function sameLayout(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x.id === b[i].id && x.span === b[i].span);
+}
+
 export function moveItem(list, id, direction) {
   const index = list.indexOf(id);
   const next = direction === "up" ? index - 1 : index + 1;

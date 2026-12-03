@@ -124,7 +124,7 @@ describe("A1 no hidden, fake or dead controls (DB-02)", () => {
 
   test("header controls are keyboard-visible and the library toggle announces its state", () => {
     expect(css).toMatch(/\.dashboard-header-actions button:focus-visible/);
-    expect(page).toMatch(/aria-expanded=\{showLibrary\} aria-controls="dash-widget-library"/);
+    expect(page).toMatch(/aria-expanded=\{showLibrary\}\s+aria-controls="dash-widget-library"/);
     expect(page).toMatch(/id="dash-widget-library"/);
   });
 });

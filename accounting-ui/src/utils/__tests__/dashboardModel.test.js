@@ -153,7 +153,8 @@ describe("dashboard page", () => {
     for (const id of ["aiAssistant", "revenue", "profit", "cashForecast", "receivables", "payables", "bankAccounts", "financialHealth", "aiAlerts", "quickActions", "recentActivity", "systemStatus"]) {
       expect(page).toContain(`id: "${id}"`);
     }
-    expect(page).toMatch(/writeUserLayout\(browserStorage\(\), userId, next\)/);
+    // Test Case 1 A7: the layout is saved per user AND company (Save in customize mode)
+    expect(page).toMatch(/writeUserCompanyLayout\(browserStorage\(\), userId, companyId, draft, WIDGET_LIBRARY\)/);
     expect(page).toMatch(/writeUserPeriod\(browserStorage\(\), userId, next\)/);
     // no unscoped key is read or written any more
     expect(page).not.toMatch(/"astrea_ai_dashboard_widgets"|"astrea_dashboard_period"/);
@@ -162,7 +163,9 @@ describe("dashboard page", () => {
 
   test("the signed-in user confirmed by /api/me/permissions decides whose layout is shown", () => {
     expect(page).toMatch(/const confirmedId = me\?\.user\?\.id \? String\(me\.user\.id\) : "";/);
-    expect(page).toMatch(/readUserLayout\(storage, confirmedId, LIBRARY_IDS, DEFAULT_WIDGETS\)/);
+    // Test Case 1 A7: the confirmed user id drives the per-user + company layout load
+    expect(page).toMatch(/setUserId\(confirmedId\);/);
+    expect(page).toMatch(/setLayout\(readUserCompanyLayout\(browserStorage\(\), userId, companyId, WIDGET_LIBRARY, DEFAULT_LAYOUT\)\);/);
   });
 
   test("navigation is filtered by permission (Quick Actions, summary buttons, alerts)", () => {

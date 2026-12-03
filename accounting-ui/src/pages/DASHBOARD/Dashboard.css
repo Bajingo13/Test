@@ -3323,3 +3323,198 @@
   overflow-wrap: anywhere;
   color: var(--text-secondary, var(--text-primary));
 }
+
+/* =====================================================================
+   Test Case 1 - Phase A7 (DB-12 / DB-13): customize mode - toolbar, grip
+   (drag + arrow keys), move buttons, width handle (validated presets) and
+   drop indicators. Theme tokens only.
+   ===================================================================== */
+.dx-customize-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border: 1px solid #2563eb;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.dx-customize-hint {
+  margin: 0;
+  flex: 1 1 320px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.dx-customize-hint strong {
+  color: var(--text-primary);
+}
+
+.dx-customize-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dashboard-page .dx-customize-actions button.dx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-page .dx-customize-actions button.dx-btn:hover {
+  background: var(--bg-hover);
+}
+
+.dashboard-page .dx-customize-actions button.dx-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.dashboard-page .dx-customize-actions button.dx-btn-primary:hover {
+  background: #1d4ed8;
+}
+
+.dashboard-page .dx-customize-actions button.dx-btn:focus-visible,
+.dashboard-page .dx-layout-controls button:focus-visible,
+.dx-resize:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.dashboard-page .dashboard-widget.dx-customizing {
+  outline: 1px dashed rgba(37, 99, 235, 0.55);
+  outline-offset: -1px;
+}
+
+.dx-layout-controls {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dashboard-page .dx-layout-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+}
+
+.dashboard-page .dx-layout-controls button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dashboard-page .dx-layout-controls button.dx-grip {
+  cursor: grab;
+  color: #2563eb;
+}
+
+.dashboard-page .dx-layout-controls button.dx-grip:active {
+  cursor: grabbing;
+}
+
+.dx-size-label {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.dx-resize {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: #2563eb;
+  cursor: ew-resize;
+  touch-action: none;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.dashboard-page .dashboard-widget.dx-dragging {
+  opacity: 0.45;
+}
+
+.dashboard-page .dashboard-widget.dx-drop-before {
+  box-shadow: inset 4px 0 0 #2563eb, 0 0 0 2px rgba(37, 99, 235, 0.35);
+}
+
+.dashboard-page .dashboard-widget.dx-drop-after {
+  box-shadow: inset -4px 0 0 #2563eb, 0 0 0 2px rgba(37, 99, 235, 0.35);
+}
+
+/* phones: one column - widths do not apply, so no width handle */
+@media (max-width: 700px) {
+  .dx-resize,
+  .dx-size-label {
+    display: none;
+  }
+}
+
+/* A7: the global button padding would squeeze the 28px controls (the grip
+   icon would shrink to nothing) */
+.dashboard-page .dx-layout-controls button {
+  padding: 0;
+}
+
+.dashboard-page .dx-layout-controls button svg {
+  flex: 0 0 auto;
+}
+
+/* A7: in customize mode the layout controls get their own row above the
+   title, so titles are never squeezed */
+.dashboard-page .dashboard-widget.dx-customizing .widget-toolbar {
+  flex-wrap: wrap;
+}
+
+.dashboard-page .dashboard-widget.dx-customizing .dx-layout-controls {
+  order: -1;
+  flex: 1 1 100%;
+  justify-content: flex-start;
+  margin-left: 0;
+  padding-right: 0;
+}
+
+/* A7: the width label sits in the widget toolbar, whose generic
+   ".widget-toolbar span" rule (block, muted) is more specific than the
+   label's own class - restate it at the toolbar's level */
+.dashboard-page .widget-toolbar .dx-size-label {
+  display: inline-block;
+  margin-top: 0;
+  color: #2563eb;
+  font-size: 11px;
+}
+
+@media (max-width: 700px) {
+  .dashboard-page .widget-toolbar .dx-size-label,
+  .dx-hint-width {
+    display: none;
+  }
+}
