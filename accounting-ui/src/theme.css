@@ -9,6 +9,8 @@
    dark-mode-safe variant for contrast against dark surfaces. */
 
 :root {
+  /* Test Case 1 Phase A: modern system font stack for application pages (no font package) */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Neutral surfaces */
   --bg-page: #f5f7fb;
   --bg-surface: #ffffff;

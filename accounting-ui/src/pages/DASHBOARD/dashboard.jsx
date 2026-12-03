@@ -104,6 +104,8 @@ import {
 } from "./DashboardPanels";
 import { DashboardExportMenu, DashboardExportStatus, useDashboardExport } from "./DashboardExport";
 import { layoutErrorText, useSavedLayouts } from "./DashboardLayouts";
+import { CreditsPeriod, DeveloperCreditsDialog } from "./DeveloperCredits";
+import { useHeaderPortal } from "../../components/layout/HeaderSlots";
 import "./Dashboard.css";
 
 // The Dashboard is a VIEW of the accounting system: every figure below is
@@ -380,6 +382,11 @@ function ScrollRegion({ label, className, children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const [showLibrary, setShowLibrary] = useState(false);
+  // Test Case 1 Phase A: the restored developer-credits popup (DeveloperCredits.jsx)
+  const [showCredits, setShowCredits] = useState(false);
+  const creditsTriggerRef = useRef(null);
+  const closeCredits = useCallback(() => setShowCredits(false), []);
+  const headerPortal = useHeaderPortal();
   // Test Case 1 A2.1 / A7: layout editing is a mode working on a DRAFT of the
   // saved layout - Save keeps it (this user + company, this browser), Cancel
   // discards it. layout / draft: [{ id, span }].
@@ -975,97 +982,128 @@ export default function Dashboard() {
     }
   }
 
+  // Test Case 1 Phase A: the Dashboard's own working header controls (company,
+  // branch, period, Settings, signed-in user - unchanged A1 logic) are shown in
+  // the ONE global header (components/layout/GlobalHeader.jsx) through its
+  // slots; outside the app shell they render in the Dashboard's own header.
+  const companyControl = (
+    <div className="dash-company dx-field">
+      <label htmlFor="dash-company"><Building2 size={15} aria-hidden="true" /> Company</label>
+      {companyState.status === "error" ? (
+        <span className="dash-inline-error" role="alert">
+          Unable to load companies. <button type="button" onClick={loadCompanies}>Retry</button>
+        </span>
+      ) : locked ? (
+        <strong id="dash-company">{company?.name || ""}</strong>
+      ) : (
+        <select id="dash-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)} disabled={companyState.status !== "ready"}>
+          <option value="">Select a company</option>
+          {companyState.companies.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+  const branchControl = branchOpts.length ? (
+    <div className="dash-company dash-branch dx-field">
+      <label htmlFor="dash-branch">Branch</label>
+      {branchOpts.length > 1 ? (
+        <select id="dash-branch" value={branchValue} onChange={(e) => setBranchValue(e.target.value)} aria-invalid={branchNeeded ? "true" : undefined}>
+          {branchValue === "" ? <option value="" disabled>Select a branch...</option> : null}
+          {branchOpts.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+      ) : (
+        <strong id="dash-branch">{branchOpts[0].label}</strong>
+      )}
+    </div>
+  ) : null;
+  const periodControl = (
+    <div className="dx-field dx-period">
+      <label htmlFor="dash-period"><CalendarDays size={15} aria-hidden="true" /> <span className="dash-sr-only">Period</span></label>
+      <select id="dash-period" value={period.preset} onChange={(e) => choosePreset(e.target.value)}>
+        {PRESETS.map((p) => (
+          <option key={p.id} value={p.id}>{p.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+  const userControls = (
+    <>
+      {canOpen(access, SETTINGS_PATH) ? (
+        <button type="button" onClick={() => navigate(SETTINGS_PATH)} data-testid="dash-settings" className="dx-icon-button" aria-label="Settings" title="Settings">
+          <Settings size={18} aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {/* Test Case 1 A1 (DB-02 / DB-20): the signed-in user and the
+          effective role exactly as the server reports them; Settings only
+          for users who may open the existing User Settings page.
+          Notifications and Support have no backend service, so no
+          control is shown for them. */}
+      <div className="dash-identity" role="group" aria-label="Signed-in user" data-testid="dash-identity">
+        <span className="dx-avatar" aria-hidden="true">{initials(profile.username)}</span>
+        <span className="dx-identity-text">
+          {profile.status === "loading" ? (
+            <span className="dash-identity-role" role="status">Loading your profile...</span>
+          ) : profile.status === "error" ? (
+            <span className="dash-identity-role" role="alert">
+              Your profile could not be loaded.{" "}
+              <button type="button" className="dash-identity-retry" onClick={loadCompanies}>Retry</button>
+            </span>
+          ) : (
+            <>
+              <span className="dash-identity-name" data-testid="dash-identity-name">{profile.username || "Unknown user"}</span>
+              <span className="dash-identity-role" data-testid="dash-identity-role">
+                Role: {profile.roleName || "No role assigned"}
+                {profile.customAccess ? <span className="dash-identity-note"> · individual permission changes apply</span> : null}
+              </span>
+            </>
+          )}
+        </span>
+      </div>
+    </>
+  );
+  const headerStart = headerPortal("start", companyControl);
+  const headerTools = headerPortal("tools", <>{branchControl}{periodControl}</>);
+  const headerUser = headerPortal("user", userControls);
+  const inGlobalHeader = !!(headerStart && headerTools && headerUser);
+
   return (
     <div className="dashboard-page">
-      {/* Test Case 1 A2.1: compact white header (design reference) - company,
-          branch and period selectors, Settings and the signed-in user. No
-          global search or notifications: there is no backend for either. */}
-      <header className="dx-topbar" aria-label="Dashboard header">
-        <div className="dx-topbar-left">
-          <div className="dash-company dx-field">
-            <label htmlFor="dash-company"><Building2 size={15} aria-hidden="true" /> Company</label>
-            {companyState.status === "error" ? (
-              <span className="dash-inline-error" role="alert">
-                Unable to load companies. <button type="button" onClick={loadCompanies}>Retry</button>
-              </span>
-            ) : locked ? (
-              <strong id="dash-company">{company?.name || ""}</strong>
-            ) : (
-              <select id="dash-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)} disabled={companyState.status !== "ready"}>
-                <option value="">Select a company</option>
-                {companyState.companies.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            )}
+      {/* Test Case 1 A2.1 / Phase A: company, branch, period, Settings and the
+          signed-in user - in the global header when the app shell is present.
+          No global search or notifications: there is no backend for either. */}
+      {inGlobalHeader ? (
+        <>
+          {headerStart}
+          {headerTools}
+          {headerUser}
+        </>
+      ) : (
+        <header className="dx-topbar" aria-label="Dashboard header">
+          <div className="dx-topbar-left">{companyControl}</div>
+          <div className="dx-topbar-right">
+            {branchControl}
+            {periodControl}
+            {userControls}
           </div>
-        </div>
-
-        <div className="dx-topbar-right">
-          {branchOpts.length ? (
-            <div className="dash-company dash-branch dx-field">
-              <label htmlFor="dash-branch">Branch</label>
-              {branchOpts.length > 1 ? (
-                <select id="dash-branch" value={branchValue} onChange={(e) => setBranchValue(e.target.value)} aria-invalid={branchNeeded ? "true" : undefined}>
-                  {branchValue === "" ? <option value="" disabled>Select a branch...</option> : null}
-                  {branchOpts.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              ) : (
-                <strong id="dash-branch">{branchOpts[0].label}</strong>
-              )}
-            </div>
-          ) : null}
-
-          <div className="dx-field dx-period">
-            <label htmlFor="dash-period"><CalendarDays size={15} aria-hidden="true" /> <span className="dash-sr-only">Period</span></label>
-            <select id="dash-period" value={period.preset} onChange={(e) => choosePreset(e.target.value)}>
-              {PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
-              ))}
-            </select>
-          </div>
-
-          {canOpen(access, SETTINGS_PATH) ? (
-            <button type="button" onClick={() => navigate(SETTINGS_PATH)} data-testid="dash-settings" className="dx-icon-button" aria-label="Settings" title="Settings">
-              <Settings size={18} aria-hidden="true" />
-            </button>
-          ) : null}
-
-          {/* Test Case 1 A1 (DB-02 / DB-20): the signed-in user and the
-              effective role exactly as the server reports them; Settings only
-              for users who may open the existing User Settings page.
-              Notifications and Support have no backend service, so no
-              control is shown for them. */}
-          <div className="dash-identity" role="group" aria-label="Signed-in user" data-testid="dash-identity">
-            <span className="dx-avatar" aria-hidden="true">{initials(profile.username)}</span>
-            <span className="dx-identity-text">
-              {profile.status === "loading" ? (
-                <span className="dash-identity-role" role="status">Loading your profile...</span>
-              ) : profile.status === "error" ? (
-                <span className="dash-identity-role" role="alert">
-                  Your profile could not be loaded.{" "}
-                  <button type="button" className="dash-identity-retry" onClick={loadCompanies}>Retry</button>
-                </span>
-              ) : (
-                <>
-                  <span className="dash-identity-name" data-testid="dash-identity-name">{profile.username || "Unknown user"}</span>
-                  <span className="dash-identity-role" data-testid="dash-identity-role">
-                    Role: {profile.roleName || "No role assigned"}
-                    {profile.customAccess ? <span className="dash-identity-note"> · individual permission changes apply</span> : null}
-                  </span>
-                </>
-              )}
-            </span>
-          </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       <section className="dx-welcome">
         <div className="dx-welcome-text">
           <h1>{currentUsername(signedInUsername) ? `Welcome back, ${currentUsername(signedInUsername)}` : "Welcome back"}</h1>
-          <p>Here's what's happening with your business - figures from your posted accounting records.</p>
+          {/* Test Case 1 Phase A: the owner's two sentences; the final period of
+              the second opens the developer credits (approved hidden control). */}
+          <p className="dx-subtitle">
+            Here's what's happening with your business today.{" "}
+            <span className="dashboard-subtext">
+              Figures from your posted accounting records<CreditsPeriod onOpen={() => setShowCredits(true)} triggerRef={creditsTriggerRef} />
+            </span>
+          </p>
           <div className="ai-status-row dx-context">
             <span className="dash-context-company">{company ? `Company: ${company.name}` : companyState.status === "loading" ? "Loading companies..." : "No company selected"}</span>
             {company && branch ? <span className="dash-context-branch">{`Branch: ${branch.label}`}</span> : null}
@@ -1329,6 +1367,8 @@ export default function Dashboard() {
           </WidgetFrame>
         ))}
       </main>
+
+      {showCredits ? <DeveloperCreditsDialog onClose={closeCredits} returnFocusRef={creditsTriggerRef} /> : null}
     </div>
   );
 }

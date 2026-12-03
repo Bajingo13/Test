@@ -102,10 +102,14 @@ describe("A1 company switching never shows another company's figures (DB-19)", (
 });
 
 describe("A1 no hidden, fake or dead controls (DB-02)", () => {
-  test("the hidden developer-credits control and its modal are gone", () => {
-    for (const s of [page, css]) {
-      expect(s).not.toMatch(/secret-period|simple-dev|showDeveloperModal|Developer Info|Developed by/);
-    }
+  // Test Case 1 Phase A: the developer-credits period is an OWNER-APPROVED
+  // exception (restored from 3a3a76b^) - a real, labelled button with a real
+  // function; it never opens by itself. Guarded in uiPhaseA.test.js.
+  test("the only hidden control is the approved developer-credits period (never opened by itself)", () => {
+    expect(page).toMatch(/const \[showCredits, setShowCredits\] = useState\(false\);/);
+    expect(page).toMatch(/<CreditsPeriod onOpen=\{\(\) => setShowCredits\(true\)\}/);
+    expect((page.match(/setShowCredits\(true\)/g) || []).length).toBe(1);
+    expect(page).not.toMatch(/showDeveloperModal|Developer Info/);
   });
 
   test("no notification bell, unread counter or support action (no backend service exists)", () => {

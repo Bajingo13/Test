@@ -1,24 +1,52 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import NavTree from "./NavTree";
 import { REPORTS_MENU } from "./reportsMenuConfig";
-import { FILE_SETUP_MENU } from "./fileSetupMenuConfig";
-import { TRANSACTIONS_MENU } from "./transactionsMenuConfig";
 import { ADMINISTRATION_MENU } from "./administrationMenuConfig";
+import { ACCOUNTING_MENU, FILE_SETUP_SECTION, treeHasPath } from "./accountingMenuConfig";
+import { pathAllowed } from "./pathPermissionMap";
 import usePermissions from "../../hooks/usePermissions";
-import ThemeToggle from "../ThemeToggle";
-import ActiveBranchSelector from "../ActiveBranchSelector";
-// Test Case 1 A2.1: icons for the top-level navigation (dashboard design reference).
-import { BarChart3, BookOpen, CheckCheck, FolderCog, LayoutDashboard, LogOut, ArrowLeftRight, ShieldCheck } from "lucide-react";
+// Test Case 1 A2.1 / Phase A: icons for the top-level navigation (owner's reference).
+import { BarChart3, ChevronDown, ChevronRight, Calculator, LayoutDashboard, LogOut, Menu, ShieldCheck } from "lucide-react";
 import "./Sidebar.css";
 
 const PHONE_QUERY = "(max-width: 640px)";
 const isPhone = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
 
+// Test Case 1 Phase A - the owner's compact navigation: Dashboard, Accounting,
+// Reports, the FILE SETUP section and System Administration. Every group is
+// collapsible; which groups are open is remembered (this browser), and the
+// group holding the current page opens by itself. The theme switch and the
+// Active Branch control live in the global header (GlobalHeader.jsx).
+const GROUPS = [
+  { id: "accounting", label: "Accounting", icon: Calculator, nodes: ACCOUNTING_MENU },
+  { id: "reports", label: "Reports", icon: BarChart3, nodes: REPORTS_MENU },
+  { id: "file-setup", label: "File Setup", section: true, nodes: FILE_SETUP_SECTION },
+  { id: "administration", label: "System Administration", icon: ShieldCheck, nodes: ADMINISTRATION_MENU },
+];
+const OPEN_KEY = "sidebar.openGroups.v1";
+
+// A group is shown only if the user may open at least one of its pages
+// (same pathPermissionMap rule NavTree applies to each leaf).
+function anyVisible(nodes, can) {
+  return nodes.some((n) => (n.children ? anyVisible(n.children, can) : !n.path || pathAllowed(n.path, can)));
+}
+
+function readOpenGroups() {
+  try {
+    const raw = localStorage.getItem(OPEN_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((x) => GROUPS.some((g) => g.id === x)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { can } = usePermissions();
+  const [openGroups, setOpenGroups] = useState(readOpenGroups);
 
   function handleLogout() {
     if (!window.confirm("Log out of the accounting system?")) return;
@@ -27,25 +55,30 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
     navigate("/login");
   }
 
-  const [openFileSetup, setOpenFileSetup] = useState(false);
-  const [openTransactions, setOpenTransactions] = useState(false);
-  const [openReports, setOpenReports] = useState(false);
-  const [openAdministration, setOpenAdministration] = useState(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPEN_KEY, JSON.stringify([...openGroups]));
+    } catch {
+      // storage unavailable - the open groups just are not remembered
+    }
+  }, [openGroups]);
 
-  const closeAllDropdowns = () => {
-    setOpenFileSetup(false);
-    setOpenTransactions(false);
-    setOpenReports(false);
-    setOpenAdministration(false);
-  };
+  // The group holding the current page opens by itself (never closes one).
+  useEffect(() => {
+    const holder = GROUPS.find((g) => treeHasPath(g.nodes, location.pathname));
+    if (holder) setOpenGroups((prev) => (prev.has(holder.id) ? prev : new Set([...prev, holder.id])));
+  }, [location.pathname]);
 
-  const toggleSidebar = () => {
-    setSidebarOpen((prev) => {
-      const next = !prev;
-      if (!next) closeAllDropdowns();
+  const toggleGroup = useCallback((id) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
-  };
+  }, []);
+
+  const toggleSidebar = () => setSidebarOpen((prev) => !prev);
 
   // Phones (<= 640px, see Sidebar.css): the open menu overlays the page, so
   // it closes after navigating to a page and on Escape. Desktop is unchanged.
@@ -61,41 +94,13 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebarOpen, setSidebarOpen]);
 
-  const toggleFileSetup = () => {
-    setOpenFileSetup((prev) => !prev);
-    setOpenTransactions(false);
-    setOpenReports(false);
-    setOpenAdministration(false);
-  };
-
-  const toggleTransactions = () => {
-    setOpenTransactions((prev) => !prev);
-    setOpenFileSetup(false);
-    setOpenReports(false);
-    setOpenAdministration(false);
-  };
-
-  const toggleReports = () => {
-    setOpenReports((prev) => !prev);
-    setOpenFileSetup(false);
-    setOpenTransactions(false);
-    setOpenAdministration(false);
-  };
-
-  const toggleAdministration = () => {
-    setOpenAdministration((prev) => !prev);
-    setOpenFileSetup(false);
-    setOpenTransactions(false);
-    setOpenReports(false);
-  };
-
   return (
     <>
     {/* Phones only (shown by Sidebar.css): tap outside the overlay menu to close it. */}
     {sidebarOpen && (
       <button type="button" className="sidebar-backdrop" aria-label="Close navigation menu" tabIndex={-1} onClick={toggleSidebar} />
     )}
-    <aside className={`sidebar ${sidebarOpen ? "expanded" : "collapsed"}`}>
+    <aside className={`sidebar ${sidebarOpen ? "expanded" : "collapsed"}`} aria-label="Main navigation">
       {/* The logo is the menu toggle - reachable and operable by keyboard. */}
       <div
         className="sidebar-logo-box"
@@ -116,84 +121,48 @@ export default function Sidebar({ sidebarOpen, setSidebarOpen }) {
           alt="AstreaBlue"
           className="sidebar-logo-image"
         />
-        {sidebarOpen ? <span className="sidebar-logo-caption">Accounting</span> : null}
+        {sidebarOpen ? <span className="sidebar-logo-caption">Accounting</span> : <Menu className="sidebar-rail-menu" aria-hidden="true" />}
       </div>
-
-      <div className="sidebar-theme-toggle-row">
-        <ThemeToggle />
-      </div>
-
-      {/* System-wide Active Branch: the same selection as the Dashboard's. */}
-      <ActiveBranchSelector variant="sidebar" collapsed={!sidebarOpen} />
 
       {sidebarOpen && (
         <nav className="sidebar-nav">
           <Link
             to="/dashboard"
-            onClick={closeAllDropdowns}
             className={location.pathname === "/dashboard" ? "nav-link active" : "nav-link"}
+            aria-current={location.pathname === "/dashboard" ? "page" : undefined}
           >
             <LayoutDashboard className="nav-icon" aria-hidden="true" />
             <span>Dashboard</span>
           </Link>
 
-          <button type="button" className="nav-section-btn" onClick={toggleFileSetup}>
-            <span className="nav-label"><FolderCog className="nav-icon" aria-hidden="true" />File Setup</span>
-            <span>{openFileSetup ? "▾" : "▸"}</span>
-          </button>
-
-          {openFileSetup && (
-            <div className="submenu rt-submenu">
-              <NavTree nodes={FILE_SETUP_MENU} namespace="file-setup" canAccess={can} />
-            </div>
-          )}
-
-          <button type="button" className="nav-section-btn" onClick={toggleTransactions}>
-            <span className="nav-label"><ArrowLeftRight className="nav-icon" aria-hidden="true" />Transactions</span>
-            <span>{openTransactions ? "▾" : "▸"}</span>
-          </button>
-
-          {openTransactions && (
-            <div className="submenu rt-submenu">
-              <NavTree nodes={TRANSACTIONS_MENU} namespace="transactions" canAccess={can} />
-            </div>
-          )}
-
-          {/* Maker-Checker R1: the bulk Posting page is for authorized approvers
-              only (the server refuses everyone else with 403 regardless). */}
-          {can("POSTING", "VIEW") && (
-            <Link to="/posting" onClick={closeAllDropdowns} className={location.pathname === "/posting" ? "nav-link active" : "nav-link"}>
-              <CheckCheck className="nav-icon" aria-hidden="true" />
-              <span>Posting</span>
-            </Link>
-          )}
-
-          <Link to="/ledger" onClick={closeAllDropdowns} className={location.pathname === "/ledger" ? "nav-link active" : "nav-link"}>
-            <BookOpen className="nav-icon" aria-hidden="true" />
-            <span>Ledger</span>
-          </Link>
-
-          <button type="button" className="nav-section-btn" onClick={toggleReports}>
-            <span className="nav-label"><BarChart3 className="nav-icon" aria-hidden="true" />Reports</span>
-            <span>{openReports ? "▾" : "▸"}</span>
-          </button>
-
-          {openReports && (
-            <div className="submenu rt-submenu">
-              <NavTree nodes={REPORTS_MENU} namespace="reports" canAccess={can} />
-            </div>
-          )}
-
-          <button type="button" className="nav-section-btn" onClick={toggleAdministration}>
-            <span className="nav-label"><ShieldCheck className="nav-icon" aria-hidden="true" />Administration</span>
-            <span>{openAdministration ? "▾" : "▸"}</span>
-          </button>
-
-          {openAdministration && (
-            <div className="submenu rt-submenu">
-              <NavTree nodes={ADMINISTRATION_MENU} namespace="administration" canAccess={can} />
-            </div>
-          )}
+          {GROUPS.filter((g) => anyVisible(g.nodes, can)).map((g) => {
+            const open = openGroups.has(g.id);
+            const holdsActive = treeHasPath(g.nodes, location.pathname);
+            const Chevron = open ? ChevronDown : ChevronRight;
+            const Icon = g.icon;
+            return (
+              <div key={g.id} className={`nav-group nav-group-${g.id}${g.section ? " nav-group-section" : ""}`}>
+                <button
+                  type="button"
+                  className={`${g.section ? "nav-section-heading" : "nav-section-btn"}${holdsActive ? " nav-holds-active" : ""}`}
+                  onClick={() => toggleGroup(g.id)}
+                  aria-expanded={open}
+                  aria-controls={`nav-group-${g.id}`}
+                >
+                  <span className="nav-label">
+                    {Icon ? <Icon className="nav-icon" aria-hidden="true" /> : null}
+                    {g.label}
+                  </span>
+                  <Chevron className="nav-chevron" aria-hidden="true" />
+                </button>
+                {open ? (
+                  <div className="submenu rt-submenu" id={`nav-group-${g.id}`}>
+                    <NavTree nodes={g.nodes} namespace={g.id} canAccess={can} />
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
 
           <button type="button" className="nav-link sidebar-logout-button" onClick={handleLogout}>
             <LogOut className="nav-icon" aria-hidden="true" />

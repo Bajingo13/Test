@@ -3631,3 +3631,430 @@
     flex: 1 1 100%;
   }
 }
+
+/* =====================================================================
+   Test Case 1 Phase A - owner's reference density (Dashboard only).
+   The company / branch / period / Settings / user controls now sit in the
+   global header (components/layout/GlobalHeader.css). Here: a compact
+   welcome row with the actions on the same line, compact KPI cards and
+   panels, flatter charts, tighter lists and gaps. Presentation only - no
+   figure, permission or layout data changes.
+   ===================================================================== */
+.dashboard-page {
+  gap: 14px;
+  padding: 0 0 20px;
+}
+
+/* ---- welcome row ---------------------------------------------------- */
+.dx-welcome {
+  align-items: center;
+  gap: 10px 16px;
+  padding: 0;
+}
+
+.dx-welcome h1 {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.dx-welcome p.dx-subtitle {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.dashboard-page .dx-welcome .dashboard-subtext {
+  margin: 0;
+  opacity: 1;
+  font-size: inherit;
+}
+
+.dashboard-page .dx-context {
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions {
+  gap: 6px;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions button.dx-btn {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.dashboard-page .dx-welcome .dx-autorefresh {
+  min-height: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.dashboard-page .dx-welcome .dx-autorefresh select {
+  min-height: 30px;
+  height: 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ---- grid and panels ------------------------------------------------ */
+.dashboard-page .dashboard-widget-grid {
+  gap: 14px;
+}
+
+.dashboard-page .dashboard-widget-grid > .dashboard-widget:not(.hero) {
+  padding: 13px 16px 14px;
+  border-radius: 12px;
+}
+
+.dashboard-page .dashboard-widget .widget-toolbar {
+  margin-bottom: 8px;
+}
+
+.dashboard-page .dashboard-widget .widget-title h3 {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dashboard-page .dx-title-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.dashboard-page .dx-title-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dashboard-page .dash-state {
+  font-size: 13px;
+}
+
+/* ---- KPI cards ------------------------------------------------------ */
+.dashboard-page .dx-kpi {
+  gap: 12px;
+  min-height: 0;
+}
+
+.dashboard-page .dx-kpi-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 11px;
+}
+
+.dashboard-page .dx-kpi-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.dashboard-page .dx-kpi-body {
+  gap: 2px;
+}
+
+.dashboard-page .dx-kpi-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.dashboard-page .dx-kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.dashboard-page .dx-kpi-note,
+.dashboard-page .dx-kpi .dx-change-label {
+  font-size: 11.5px;
+}
+
+.dashboard-page .dx-kpi-link {
+  margin-top: 1px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dashboard-page .dx-spark {
+  width: 84px;
+  height: 30px;
+  bottom: 2px;
+}
+
+/* ---- charts and lists ----------------------------------------------- */
+.dashboard-page .dx-donut {
+  max-width: 124px;
+}
+
+.dashboard-page .dx-bank-row {
+  gap: 9px;
+  padding: 6px 0;
+}
+
+.dashboard-page .dx-bank-badge {
+  width: 30px;
+  height: 30px;
+}
+
+.dashboard-page .dx-activity-list li {
+  gap: 9px;
+  padding: 6px 0;
+}
+
+.dashboard-page .dx-act-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.dashboard-page .dx-cashflow {
+  gap: 8px;
+}
+
+.dashboard-page .dx-cf-basis,
+.dashboard-page .dx-cashflow .dash-footnote {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dashboard-page .dx-cf-recon {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.dashboard-page .dx-panel-foot {
+  margin-top: 6px;
+}
+
+/* ---- the restored developer-credits popup (original visual treatment,
+   Dashboard.css at 3a3a76b^) - see DeveloperCredits.jsx ------------------ */
+.dashboard-page .secret-period {
+  all: unset;
+  color: inherit;
+  cursor: pointer;
+  padding-left: 1px;
+}
+
+.dashboard-page .secret-period:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+.simple-dev-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+.simple-dev-box {
+  position: relative;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 18px 24px;
+  border-radius: 14px;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.22);
+  min-width: 230px;
+  text-align: center;
+}
+
+.simple-dev-box p {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.simple-dev-modal .simple-dev-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  height: auto;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.simple-dev-modal .simple-dev-close:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+/* Phase A: a global `button { height: 42px }` rule from another page's
+   stylesheet (BeginningBalanceGL.css, bundled app-wide) made these small
+   dashboard buttons 42px tall - their own size applies again. */
+.dashboard-page .dx-seg button,
+.dashboard-page .dx-bucket-button,
+.dashboard-page .dx-kpi-link,
+.dashboard-page .dx-link,
+.dashboard-page .dx-legend-button,
+.dashboard-page .dx-export-item,
+.dashboard-page .dash-banner button,
+.dashboard-page .dash-inline-error button,
+.dashboard-page .dx-library-actions button.dx-btn,
+.dashboard-page .dx-customize-bar button.dx-btn,
+.dashboard-page .dx-layout-form button.dx-btn {
+  height: auto;
+}
+
+.dashboard-page .dx-customize-bar button.dx-btn {
+  min-height: 34px;
+}
+
+/* Phase A welcome row: title and actions on one line (actions wrap at the
+   right), the two sentences and the data-status line underneath. */
+.dx-welcome {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 0;
+}
+
+.dx-welcome .dx-welcome-text {
+  display: contents;
+}
+
+.dx-welcome h1 {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.dx-welcome p.dx-subtitle,
+.dashboard-page .dx-welcome .dx-context {
+  grid-column: 1 / -1;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions {
+  grid-column: 2;
+  grid-row: 1;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .dx-welcome {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-page .dx-welcome .dashboard-header-actions {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 8px;
+  }
+}
+
+/* Phase A: tighter expense summary and bank list */
+.dashboard-page .dx-expense {
+  gap: 6px;
+}
+
+.dashboard-page .dx-expense-tools {
+  margin-top: 0;
+}
+
+.dashboard-page .dx-seg {
+  padding: 2px;
+}
+
+.dashboard-page .dx-seg button {
+  min-height: 26px;
+  padding: 3px 10px;
+}
+
+.dashboard-page .dx-exp-trend figcaption {
+  margin-bottom: 0;
+}
+
+.dashboard-page .dx-bank-row {
+  padding: 5px 0;
+}
+
+.dashboard-page .dx-bank-badge {
+  width: 28px;
+  height: 28px;
+  font-size: 10px;
+}
+
+.dashboard-page .dx-aging {
+  gap: 10px;
+}
+
+.dashboard-page .dx-cashflow .dx-chart {
+  max-height: 124px;
+}
+
+.dashboard-page .dx-activity-list li {
+  padding: 5px 0;
+}
+
+.dashboard-page .dashboard-widget .widget-title .dx-title-icon {
+  margin-top: 0;
+}
+
+/* Phase A: the flatter charts keep readable axis labels (~10px on screen) */
+.dashboard-page .dx-cashflow .dx-axis {
+  font-size: 10px;
+}
+
+.dashboard-page .dx-yoy .dx-axis {
+  font-size: 10.5px;
+}
+
+.dashboard-page .dx-exp-trend .dx-axis {
+  font-size: 10px;
+}
+
+.dashboard-page .dx-trend .dx-axis,
+.dashboard-page .dx-revtrend .dx-axis {
+  font-size: 8.5px;
+}
+
+/* Phase A: the five aging buckets stay on one row in a third-width card */
+.dashboard-page .dx-buckets {
+  grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
+  column-gap: 6px;
+}
+
+/* Phase A welcome row: compact selects so the actions fit beside the title
+   on a laptop screen; when the content area is narrower, the actions move
+   to their own row under the sentences instead of stacking beside the title. */
+.dashboard-page .dx-welcome .dx-layout-picker select {
+  max-width: 190px;
+}
+
+.dx-welcome {
+  container-type: inline-size;
+  container-name: dxwelcome;
+}
+
+@container dxwelcome (max-width: 1240px) {
+  .dashboard-page .dx-welcome .dashboard-header-actions {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 8px;
+  }
+}
+
+/* Phase A: phones - the export menu's width includes its padding and border,
+   so it ends at the actions row's edge (it ran 2px past a 360px screen) */
+@media (max-width: 700px) {
+  .dashboard-page .dx-export-menu {
+    box-sizing: border-box;
+  }
+}

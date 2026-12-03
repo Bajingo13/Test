@@ -264,7 +264,8 @@ export function RevenueTrendPanel({ st, currency, retry }) {
         if (!rows.some((r) => r.revenue || r.priorRevenue)) return <p className="dash-state">No revenue recorded in {year} or {prevYear} up to {formatDate(k.asOf)}.</p>;
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
-        const W = 320, H = 150, L = 34, B = 18, T = 8;
+        // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
+        const W = 400, H = 150, L = 34, B = 18, T = 8;
         const step = rows.length > 1 ? (W - L - 8) / (rows.length - 1) : 0;
         const x = (i) => (rows.length === 1 ? L + (W - L) / 2 : L + i * step);
         const y = (v) => T + (H - T - B) * (1 - Math.max(v, 0) / max);
@@ -396,7 +397,8 @@ function ExpenseTrend({ rows, selected, currency }) {
   const year = rows.length ? rows[rows.length - 1].month.slice(0, 4) : "";
   const prevYear = year ? String(Number(year) - 1) : "";
   const { max } = niceTicks(Math.max(...rows.flatMap((r) => [value(r), prior(r)]), 0));
-  const W = 300, H = 70, B = 12;
+  // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
+  const W = 380, H = 66, B = 12;
   const slot = W / Math.max(rows.length, 1);
   const bw = Math.min(8, slot / 3);
   const h = (v) => (Math.max(v, 0) / max) * (H - B - 4);
@@ -671,7 +673,8 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
           ["Ending", c.endingBalance, "dx-bar-end", "Bank and cash balance at the end of the period"],
         ];
         const maxAbs = Math.max(...bars.map((b) => Math.abs(b[1])), 1);
-        const H = 110, mid = 55;
+        // Test Case 1 Phase A: a wider, flatter frame - the four bars spread across it
+        const W = 340, SLOT = 80, H = 110, mid = 55;
         const active = nav.active === null ? null : bars[nav.active];
         return (
           <div className="dx-cashflow">
@@ -684,17 +687,17 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
               <div><span className="dx-muted">Net movement</span><strong className={net < 0 ? "dx-neg" : "dx-pos"}>{formatMoney(net, currency)}</strong></div>
             </div>
             <div className="dx-chart-wrap" ref={nav.ref}>
-              <svg viewBox={`0 0 200 ${H + 16}`} className="dx-chart" role="group" aria-label="Bank and cash movement: opening, inflows, outflows, ending. Use the arrow keys to move between bars.">
-                <line x1="0" x2="200" y1={mid} y2={mid} className="dx-grid" />
+              <svg viewBox={`0 0 ${W} ${H + 16}`} className="dx-chart" role="group" aria-label="Bank and cash movement: opening, inflows, outflows, ending. Use the arrow keys to move between bars.">
+                <line x1="0" x2={W} y1={mid} y2={mid} className="dx-grid" />
                 {bars.map(([label, v, cls], i) => {
                   const h = (Math.abs(v) / maxAbs) * (mid - 12);
-                  const xPos = 12 + i * 48;
+                  const xPos = 30 + i * SLOT;
                   return (
                     <g key={label}>
                       <rect x={xPos} width="32" y={v >= 0 ? mid - h : mid} height={Math.max(h, 1)} rx="3" className={cls} />
                       <text x={xPos + 16} y={v >= 0 ? mid - h - 3 : mid + h + 9} textAnchor="middle" className="dx-axis">{formatCompact(v)}</text>
                       <text x={xPos + 16} y={H + 12} textAnchor="middle" className="dx-axis">{label}</text>
-                      <rect x={xPos - 6} y={0} width="44" height={H + 16} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${label}: ${formatMoney(Math.abs(v), currency)}`} {...nav.bind(i, bars.length)} />
+                      <rect x={xPos + 16 - SLOT / 2} y={0} width={SLOT} height={H + 16} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${label}: ${formatMoney(Math.abs(v), currency)}`} {...nav.bind(i, bars.length)} />
                     </g>
                   );
                 })}
@@ -735,7 +738,8 @@ export function YearComparisonPanel({ st, currency, retry }) {
         if (!rows.some((r) => r.revenue || r.priorRevenue)) return <p className="dash-state">No revenue recorded in {year} or {prevYear} up to {formatDate(k.asOf)}.</p>;
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
-        const W = 320, H = 130, L = 34, B = 16;
+        // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
+        const W = 420, H = 130, L = 34, B = 16;
         const slot = (W - L) / Math.max(rows.length, 1);
         const bw = Math.min(10, slot / 3);
         const y = (v) => (H - B) * (1 - Math.max(v, 0) / max);

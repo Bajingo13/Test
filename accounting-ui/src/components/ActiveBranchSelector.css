@@ -96,17 +96,75 @@
   white-space: nowrap;
 }
 
-.abs-confirm {
-  margin-top: 6px;
-  padding: 8px;
-  border-radius: 8px;
-  background: var(--sidebar-danger-hover-bg);
-  color: var(--sidebar-text);
+/* header variant (Test Case 1 Phase A) - inline label + select, page palette */
+.abs-header {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+
+.abs-header .abs-label {
   font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
+}
+
+.abs-header .abs-select,
+.abs-header .abs-single {
+  height: 34px;
+  max-width: 220px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.abs-header .abs-single {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.abs-header .abs-select:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.abs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Unsaved-changes confirmation for a branch switch - a small panel under the
+   global header's right end, page palette, on top of the page. */
+.abs-confirm {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  z-index: 60;
+  width: min(340px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
 }
 
 .abs-confirm p {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 
 .abs-confirm-actions {
@@ -116,16 +174,19 @@
 }
 
 .abs-btn {
-  border: 1px solid var(--sidebar-border);
-  background: var(--sidebar-bg);
-  color: var(--sidebar-text);
-  border-radius: 6px;
-  padding: 4px 10px;
+  height: auto;
+  border: 1px solid var(--border-color-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 8px;
+  padding: 5px 12px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .abs-btn-danger {
-  color: var(--sidebar-danger-text);
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #ffffff;
 }

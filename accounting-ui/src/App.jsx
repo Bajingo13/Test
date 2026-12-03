@@ -5,6 +5,8 @@ import { ActiveBranchProvider, useActiveBranch } from "./context/ActiveBranchCon
 import ErrorBoundary from "./components/ErrorBoundary";
 import Sidebar from "./components/sidebar/sidebar";
 import SessionKeepAlive from "./components/SessionKeepAlive";
+import GlobalHeader from "./components/layout/GlobalHeader";
+import { HeaderSlotsProvider } from "./components/layout/HeaderSlots";
 import Dashboard from "./pages/DASHBOARD/dashboard";
 import COA from "./pages/FILESETUP/COA";
 import GenLib from "./pages/FILESETUP/GenLib";
@@ -146,12 +148,17 @@ function AppLayout() {
     () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1280px)").matches
   );
 
+  const isAppPage = !isLoginPage && !isPrintPage && !isVerifyPage;
+
   return (
     <div
       style={{
         display: "flex",
         minHeight: "100vh",
-        fontFamily: "Arial, sans-serif",
+        // Test Case 1 Phase A: application pages use the modern system font
+        // stack (theme.css --font-ui); print and public verification pages
+        // keep their document font.
+        fontFamily: isAppPage ? "var(--font-ui)" : "Arial, sans-serif",
       }}
     >
       {!isLoginPage && !isPrintPage && !isVerifyPage && (
@@ -177,6 +184,8 @@ function AppLayout() {
             reloads under the new branch and no list, selection or form state
             of the previous branch survives. The Dashboard reacts in place
             (it keeps its company / period choice). */}
+        {/* Test Case 1 Phase A: the one slim header shared by every application page */}
+        {isAppPage ? <GlobalHeader /> : null}
         <ErrorBoundary key={location.pathname === "/dashboard" ? location.pathname : `${location.pathname}|${activeBranch.renderKey}`} backTo="/dashboard" backToLabel="Back to Dashboard">
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
@@ -316,7 +325,9 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <ActiveBranchProvider>
-          <AppLayout />
+          <HeaderSlotsProvider>
+            <AppLayout />
+          </HeaderSlotsProvider>
         </ActiveBranchProvider>
       </BrowserRouter>
     </ThemeProvider>

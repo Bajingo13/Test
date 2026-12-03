@@ -186,8 +186,11 @@ describe("wiring (source level)", () => {
     expect(app).toMatch(/<ActiveBranchProvider>/);
     expect(app).toMatch(/activeBranch\.renderKey/);
   });
-  test("the sidebar shows the global control", () => {
-    expect(read("components/sidebar/sidebar.jsx")).toMatch(/<ActiveBranchSelector variant="sidebar"/);
+  test("the global header shows the global control (Test Case 1 Phase A; once - not also in the sidebar)", () => {
+    const header = read("components/layout/GlobalHeader.jsx");
+    expect(header).toMatch(/<ActiveBranchSelector variant="header" \/>/);
+    expect(header).toMatch(/<ActiveBranchConfirm \/>/);
+    expect(read("components/sidebar/sidebar.jsx")).not.toMatch(/ActiveBranchSelector/);
   });
   test("the Dashboard and the reports drive the shared selection (no local branch state)", () => {
     const dash = read("pages/DASHBOARD/dashboard.jsx");

@@ -109,9 +109,9 @@ describe("layout follows the design reference", () => {
     expect(panels).toMatch(/role="group" aria-label=\{`Monthly revenue/);
   });
 
-  test("sidebar: icons on the top-level items, the shared branch control kept", () => {
+  test("sidebar: icons on the top-level items, the shared branch control kept (Phase A: in the global header)", () => {
     expect(sidebar).toMatch(/<LayoutDashboard className="nav-icon" aria-hidden="true" \/>/);
-    expect(sidebar).toMatch(/<ActiveBranchSelector variant="sidebar"/);
+    expect(src("components", "layout", "GlobalHeader.jsx")).toMatch(/<ActiveBranchSelector variant="header"/);
     expect(src("components", "sidebar", "Sidebar.css")).toMatch(/filter: brightness\(0\) invert\(1\);/);
   });
 });

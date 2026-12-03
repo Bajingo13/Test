@@ -556,6 +556,209 @@
   outline-offset: 2px;
 }
 
+/* ---------------------------------------------------------------------
+   Test Case 1 Phase A - the owner's reference sidebar: flat dark navy,
+   compact (212px open / 64px rail), the logo at the top and the navigation
+   right under it (theme + Active Branch moved to the global header), 13px
+   items with 17px icons, a solid blue active pill, group children indented
+   under the group icon, FILE SETUP as a section heading.
+   --------------------------------------------------------------------- */
+.sidebar.expanded,
+.sidebar.collapsed {
+  background: #142946;
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: 2px 0 14px rgba(8, 22, 49, 0.14);
+}
+
+.sidebar.expanded {
+  width: 212px;
+  padding: 14px 8px 10px;
+}
+
+.app-main--sidebar-open {
+  margin-left: 212px;
+}
+
+.sidebar.collapsed {
+  width: 64px;
+  padding: 14px 8px;
+}
+
+.app-main--sidebar-collapsed {
+  margin-left: 64px;
+}
+
+.sidebar-logo-box {
+  gap: 1px;
+  margin-bottom: 14px;
+  padding-top: 2px;
+}
+
+.sidebar-logo-box:hover {
+  transform: none;
+  opacity: 0.92;
+}
+
+.sidebar-logo-image {
+  width: 124px;
+}
+
+.sidebar.collapsed .sidebar-logo-image {
+  width: 46px;
+}
+
+.sidebar-logo-caption {
+  font-size: 8.5px;
+  letter-spacing: 0.34em;
+}
+
+.sidebar-rail-menu {
+  width: 20px;
+  height: 20px;
+  margin-top: 12px;
+  color: var(--sidebar-text);
+}
+
+.sidebar-nav {
+  gap: 2px;
+  padding-right: 2px;
+  padding-bottom: 8px;
+}
+
+.nav-link,
+.nav-section-btn {
+  height: auto;
+  min-height: 36px;
+  gap: 9px;
+  padding: 8px 8px 8px 10px;
+  white-space: nowrap;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.nav-section-btn {
+  justify-content: space-between;
+}
+
+.nav-icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+}
+
+.nav-chevron {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  opacity: 0.7;
+}
+
+.nav-section-btn.nav-holds-active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.nav-link.active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.32);
+}
+
+/* FILE SETUP: a small uppercase section heading (still a toggle) */
+.nav-section-heading {
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sidebar-text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-section-heading:hover,
+.nav-section-heading.nav-holds-active {
+  color: #ffffff;
+}
+
+.nav-section-heading:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.nav-group-section + .nav-group:not(.nav-group-section) {
+  margin-top: 6px;
+}
+
+.submenu {
+  gap: 0;
+  margin: 2px 0 4px;
+}
+
+.rt-tree {
+  gap: 1px;
+}
+
+.rt-node {
+  gap: 8px;
+  padding: 7px 10px 7px calc(37px + var(--rt-depth, 0) * 14px);
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.rt-node.rt-category {
+  font-weight: 600;
+}
+
+.rt-node.rt-active {
+  background: #2563eb;
+  font-weight: 600;
+}
+
+/* Accounting / Reports / Administration: text items under the group icon
+   (reference); the FILE SETUP section keeps an icon per item */
+.nav-group:not(.nav-group-section) .rt-icon {
+  display: none;
+}
+
+.nav-group-section .rt-node {
+  padding-left: calc(12px + var(--rt-depth, 0) * 14px);
+}
+
+.sidebar-logout-button {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .sidebar.collapsed {
+    width: 60px;
+    padding: 12px 6px;
+  }
+
+  .app-main--sidebar-collapsed,
+  .app-main--sidebar-open {
+    margin-left: 60px;
+  }
+
+  .sidebar.expanded {
+    width: min(240px, 86vw);
+  }
+}
+
 /* Test Case 1 A3: phones - the collapsed rail is 60px; the A2.1 logo width
    (78px) came later in the cascade than the phone rule and clipped the
    white logo. Keep it inside the rail. */

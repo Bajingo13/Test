@@ -1,0 +1,223 @@
+/* Test Case 1 Phase A - the slim global header (owner's reference): one bar
+   across the top of every application page, edge to edge of the content area
+   (it cancels the page gutter set by Sidebar.css .app-main--*). */
+.app-header {
+  position: relative;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  box-sizing: border-box;
+  min-height: 56px;
+  margin: -24px -24px 18px;
+  padding: 8px 24px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  font-size: 13px;
+}
+
+.app-header-start,
+.app-header-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.app-header-end {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+/* a page's own controls render straight into the header's flex row */
+.app-header-slot {
+  display: contents;
+}
+
+/* ---- fields (Dashboard company / branch / period, shared branch) ---- */
+.app-header .dx-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-header .dx-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.app-header .dx-field select,
+.app-header .dx-field strong {
+  box-sizing: border-box;
+  height: 34px;
+  max-width: 240px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-header .dx-field select:focus-visible,
+.app-header .dx-icon-button:focus-visible,
+.app-header .theme-toggle:focus-visible,
+.app-header button:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.app-header .dash-inline-error {
+  font-size: 12px;
+  color: var(--danger-text, #b91c1c);
+}
+
+/* ---- icon buttons: theme, Settings ---------------------------------- */
+.app-header .dx-icon-button,
+.app-header .theme-toggle {
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.app-header .theme-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+.app-header .dx-icon-button:hover,
+.app-header .theme-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ---- signed-in user -------------------------------------------------- */
+.app-header .dash-identity {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0 2px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.app-header .dx-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2563eb, #1e40af);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.app-header .dx-identity-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.app-header .dash-identity-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.app-header .dash-identity-role {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.app-header .dash-identity-note {
+  font-weight: 500;
+}
+
+.app-header .dash-identity-retry {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #2563eb;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* ---- narrower screens ------------------------------------------------ */
+@media (max-width: 900px) {
+  .app-header .dash-identity-note {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    margin: -12px -12px 12px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .app-header-start,
+  .app-header-end {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .app-header .dx-field select,
+  .app-header .dx-field strong,
+  .app-header .abs-header .abs-select,
+  .app-header .abs-header .abs-single {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .app-header .dx-field,
+  .app-header .abs-header {
+    flex: 1 1 140px;
+  }
+
+  .app-header .dx-field select,
+  .app-header .abs-header .abs-select {
+    width: 100%;
+  }
+}
