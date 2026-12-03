@@ -6,6 +6,7 @@ const DashboardService = require("../services/dashboardService");
 const DashboardExportService = require("../services/dashboardExportService"); // Test Case 1 A5
 const pool = require("../db");
 const { logAudit, requestMeta } = require("../lib/audit");
+const DashboardLayoutService = require("../services/dashboardLayoutService"); // Test Case 1 A8
 
 // Mounted at /api/dashboard. DASHBOARD/VIEW opens the endpoint; every
 // section inside is gated again on the permission of the report it mirrors
@@ -59,5 +60,37 @@ router.get("/export", authenticateToken, authorizePermission("DASHBOARD", "VIEW"
     res.status(500).json({ message: "Unable to export the dashboard." });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Test Case 1 A8 (DB-14): named dashboard layouts of the signed-in user for one
+// company (services/dashboardLayoutService.js). DASHBOARD/VIEW, strict company
+// id + company access and user ownership on every call; personal preferences,
+// so no audit-log rows (errors are still logged).
+const canView = [authenticateToken, authorizePermission("DASHBOARD", "VIEW")];
+
+function layoutRoute(label, fn, status = 200) {
+  return async (req, res) => {
+    try {
+      res.set("Cache-Control", "private, no-store");
+      const out = await fn(req);
+      if (status === 204) return res.status(204).end();
+      res.status(status).json(out);
+    } catch (err) {
+      if (err.statusCode && err.statusCode < 500) {
+        return res.status(err.statusCode).json({ message: err.message, ...(err.code ? { code: err.code } : {}), ...(err.current ? { current: err.current } : {}) });
+      }
+      if (err.statusCode === 503) return res.status(503).json({ message: err.message, code: err.code });
+      console.error(`DASHBOARD LAYOUT ${label} ERROR:`, err.message);
+      res.status(500).json({ message: "Unable to save or load dashboard layouts." });
+    }
+  };
+}
+
+router.get("/layouts", ...canView, layoutRoute("LIST", (req) => DashboardLayoutService.listLayouts(req.user, req.query)));
+router.get("/layouts/default", ...canView, layoutRoute("DEFAULT", (req) => DashboardLayoutService.getDefault(req.user, req.query)));
+router.post("/layouts", ...canView, layoutRoute("CREATE", (req) => DashboardLayoutService.createLayout(req.user, req.body || {}), 201));
+router.put("/layouts/:id", ...canView, layoutRoute("UPDATE", (req) => DashboardLayoutService.updateLayout(req.user, req.params.id, req.body || {})));
+router.put("/layouts/:id/default", ...canView, layoutRoute("SET_DEFAULT", (req) => DashboardLayoutService.setDefaultLayout(req.user, req.params.id, req.body || {})));
+router.delete("/layouts/:id", ...canView, layoutRoute("DELETE", (req) => DashboardLayoutService.deleteLayout(req.user, req.params.id, req.query)));
 
 module.exports = router;

@@ -66,7 +66,17 @@ function tryAuthenticate(authenticateToken, req) {
   });
 }
 
+// Test Case 1 A8: the dashboard's saved layouts (/api/dashboard/layouts...) are
+// personal preferences with no branch dimension - no figures, no branch scope.
+// They must not be refused for a multi-branch user who has not picked a branch
+// (the "select a branch" rule is for consolidated FIGURES). The layout service
+// does its own authentication, company-access and ownership checks.
+function isBranchFree(req) {
+  return String(req.baseUrl || "") === "/api/dashboard" && /^\/layouts(\/|$)/.test(String(req.path || ""));
+}
+
 async function middleware(req, res, next) {
+  if (isBranchFree(req)) return next();
   const hasBearer = /^Bearer\s+\S+/i.test(String(req.headers?.authorization || ""));
   if (!hasBearer) return next();
   const { authenticateToken } = require("../middleware/authenticate");

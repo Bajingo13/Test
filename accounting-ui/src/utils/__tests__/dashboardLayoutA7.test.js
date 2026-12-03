@@ -73,7 +73,7 @@ describe("storage: per user AND company (DB-19)", () => {
   test("saved and read back for that user + company only", () => {
     const s = store();
     expect(m.writeUserCompanyLayout(s, "5", "12", [{ id: "trend", span: 12 }, { id: "kpi", span: 6 }], LIB)).toBe(true);
-    expect(s.map.get("astrea_dashboard_layout_v3:user:5:company:12")).toBe('{"version":3,"widgets":[{"id":"trend","span":12},{"id":"kpi","span":6}]}');
+    expect(s.map.get("astrea_dashboard_layout_v3:user:5:company:12")).toBe('{"version":3,"source":"browser","widgets":[{"id":"trend","span":12},{"id":"kpi","span":6}]}'); // A8: origin recorded
     expect(m.readUserCompanyLayout(s, "5", "12", LIB, fallback)).toEqual([{ id: "trend", span: 12 }, { id: "kpi", span: 6 }]);
     expect(m.readUserCompanyLayout(s, "5", "13", LIB, fallback)).toEqual(fallback); // another company
     expect(m.readUserCompanyLayout(s, "6", "12", LIB, fallback)).toEqual(fallback); // another user
@@ -95,13 +95,17 @@ describe("storage: per user AND company (DB-19)", () => {
 describe("page wiring", () => {
   test("customizing edits a draft; Save stores it for this user + company; Cancel discards; Reset restores the default into the draft", () => {
     expect(page).toMatch(/const customizing = draft !== null;/);
-    expect(page).toMatch(/const saved = writeUserCompanyLayout\(browserStorage\(\), userId, companyId, draft, WIDGET_LIBRARY\);\s*setLayout\(draft\);\s*setDraft\(null\);/);
+    // A8: the browser save is the fallback path; finishing sets the layout and leaves customize mode
+    expect(page).toMatch(/const saved = writeUserCompanyLayout\(browserStorage\(\), userId, companyId, draft, WIDGET_LIBRARY\);\s*finishCustomizing\(/);
+    expect(page).toMatch(/function finishCustomizing\(widgets, text\) \{\s*setLayout\(widgets\);\s*setDraft\(null\);/);
     expect(page).toMatch(/function cancelCustomizing\(\) \{\s*setDraft\(null\);/);
     expect(page).toMatch(/function resetDraft\(\) \{\s*updateDraft\(\(\) => DEFAULT_LAYOUT\.map/);
     expect(page).toMatch(/data-testid="dash-layout-save"/);
     expect(page).toMatch(/data-testid="dash-layout-cancel"/);
-    // nothing is written outside Save
-    expect((page.match(/writeUserCompanyLayout\(/g) || []).length).toBe(1);
+    // A8: the user's own browser layout is written only by the browser save;
+    // every other write is a cached copy of a server layout (source "server")
+    const writes = page.match(/writeUserCompanyLayout\([^;]*;/g) || [];
+    expect(writes.filter((w) => !/"server"\)/.test(w))).toHaveLength(1);
   });
 
   test("a company / user change loads that company's own layout and drops an unsaved draft", () => {

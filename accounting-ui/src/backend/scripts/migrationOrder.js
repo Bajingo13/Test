@@ -305,6 +305,10 @@ const MIGRATION_ORDER = [
   // unconfirmed import previews expire after 24 hours. Additive, guarded,
   // backfill fills NULLs only. Must run after phase5a_transaction_import_migration.sql.
   "phase5a1_import_batch_expiry_migration.sql",
+  // Test Case 1 Dashboard A8: dashboard_layouts - named dashboard layouts per
+  // user + company (personal preference rows). New table only; no existing
+  // table or row is touched. Depends only on users and companies.
+  "tc1a8_dashboard_layouts_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

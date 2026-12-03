@@ -198,10 +198,35 @@ export function readUserCompanyLayout(storage, userId, companyId, library, defau
   return Array.isArray(legacy) ? sanitizeLayoutV3(legacy, library, defaults) : defaults.map((x) => ({ ...x }));
 }
 
-export function writeUserCompanyLayout(storage, userId, companyId, layout, library) {
+// source (Test Case 1 A8): "browser" - saved here by the user; "server" - a copy
+// of a layout saved to the account (cache / offline fallback, never offered
+// for import).
+export function writeUserCompanyLayout(storage, userId, companyId, layout, library, source = "browser") {
   const key = companyLayoutKey(userId, companyId);
   if (!key || !Array.isArray(layout)) return false;
-  return writeJson(storage, key, { version: 3, widgets: sanitizeLayoutV3(layout, library, []) });
+  return writeJson(storage, key, { version: 3, source: source === "server" ? "server" : "browser", widgets: sanitizeLayoutV3(layout, library, []) });
+}
+
+// Test Case 1 A8: the layout this browser holds for this user + company and
+// where it came from - "browser" (a user's own, A7), "server" (a cached copy of
+// a saved layout) or "legacy" (the earlier per-user, not company-specific
+// layout). null when there is none.
+export function readBrowserLayoutMeta(storage, userId, companyId, library) {
+  const key = companyLayoutKey(userId, companyId);
+  const saved = key ? readJson(storage, key) : null;
+  if (saved && Array.isArray(saved.widgets)) {
+    return { widgets: sanitizeLayoutV3(saved.widgets, library, []), source: saved.source === "server" ? "server" : "browser" };
+  }
+  const keys = storageKeys(userId);
+  const legacy = keys ? readJson(storage, keys.layout) : null;
+  return Array.isArray(legacy) ? { widgets: sanitizeLayoutV3(legacy, library, []), source: "legacy" } : null;
+}
+
+// A browser layout is offered for import only when it is the user's own (not
+// a cached server copy) and differs from the system default.
+export function importableBrowserLayout(meta, defaults) {
+  if (!meta || meta.source === "server" || !meta.widgets.length) return null;
+  return sameLayout(meta.widgets, defaults) ? null : meta.widgets;
 }
 
 export function moveToIndex(list, from, to) {

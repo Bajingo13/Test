@@ -59,6 +59,8 @@ import {
   dropIndex,
   nearestSize,
   readUserCompanyLayout,
+  readBrowserLayoutMeta,
+  importableBrowserLayout,
   sameLayout,
   widgetSizes,
   writeUserCompanyLayout,
@@ -101,6 +103,7 @@ import {
   YearComparisonPanel,
 } from "./DashboardPanels";
 import { DashboardExportMenu, DashboardExportStatus, useDashboardExport } from "./DashboardExport";
+import { layoutErrorText, useSavedLayouts } from "./DashboardLayouts";
 import "./Dashboard.css";
 
 // The Dashboard is a VIEW of the accounting system: every figure below is
@@ -448,6 +451,18 @@ export default function Dashboard() {
   // Test Case 1 A7 (DB-19): the layout belongs to this user AND this company -
   // switching company (or user) loads that company's own layout and discards
   // an unsaved draft; nothing of another company's arrangement is reused.
+  // Test Case 1 A8 (DB-14): named layouts saved to the account (server), per
+  // user + company. The browser copy above is shown first and stays the
+  // fallback; once the account's layouts load, its default layout is shown.
+  const server = useSavedLayouts({ userId, companyId });
+  const [activeLayoutId, setActiveLayoutId] = useState(null); // the named layout on screen (null: system default / browser copy)
+  const [layoutForm, setLayoutForm] = useState(null); // { mode: "saveAs" | "rename" | "delete", name, makeDefault }
+  const [layoutMsg, setLayoutMsg] = useState(null); // { tone: "error" | "ok", text, current? }
+  const [importOffer, setImportOffer] = useState(null); // widgets of a browser-only layout the user may save to the account
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const appliedKey = useRef("");
+  const activeSaved = server.layouts.find((l) => l.id === activeLayoutId) || null;
+
   useEffect(() => {
     setLayout(readUserCompanyLayout(browserStorage(), userId, companyId, WIDGET_LIBRARY, DEFAULT_LAYOUT));
     setDraft((d) => {
@@ -455,7 +470,32 @@ export default function Dashboard() {
       return null;
     });
     setShowLibrary(false);
+    setActiveLayoutId(null);
+    setLayoutForm(null);
+    setLayoutMsg(null);
+    setImportOffer(null);
+    appliedKey.current = "";
   }, [userId, companyId]);
+
+  // A8: once this user + company's saved layouts arrive, show the default one
+  // (once per company load - picking another layout afterwards is the user's
+  // choice). With none saved, a layout kept only in this browser is OFFERED
+  // for saving to the account - never imported silently.
+  useEffect(() => {
+    const key = `${userId}|${companyId}`;
+    if (!companyId || server.key !== key || server.status !== "ready" || appliedKey.current === key) return;
+    appliedKey.current = key;
+    const def = server.layouts.find((l) => l.isDefault);
+    if (def) {
+      showSavedLayout(def);
+      setImportOffer(null);
+    } else {
+      setActiveLayoutId(null);
+      setImportOffer(importableBrowserLayout(readBrowserLayoutMeta(browserStorage(), userId, companyId, WIDGET_LIBRARY), DEFAULT_LAYOUT));
+    }
+    // showSavedLayout only sets state
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [server.key, server.status, server.layouts, userId, companyId]);
 
   // ---- company context (same rules as Trial Balance: one company is
   // automatic; Super Admin / several companies must choose) -------------
@@ -628,27 +668,160 @@ export default function Dashboard() {
     setDraft((d) => fn(d || layout));
   }
 
-  function saveCustomizing() {
-    if (!draft) return;
-    const saved = writeUserCompanyLayout(browserStorage(), userId, companyId, draft, WIDGET_LIBRARY);
-    setLayout(draft);
+  // A8: show a layout saved to the account (and keep this browser's copy of it
+  // as the offline fallback - marked as a server copy, never re-offered for import)
+  function showSavedLayout(l) {
+    const widgets = l.widgets.map((x) => ({ ...x }));
+    setLayout(widgets);
+    setActiveLayoutId(l.id);
+    writeUserCompanyLayout(browserStorage(), userId, companyId, widgets, WIDGET_LIBRARY, "server");
+  }
+
+  function finishCustomizing(widgets, text) {
+    setLayout(widgets);
     setDraft(null);
     setShowLibrary(false);
-    setLayoutNote({
-      text: saved ? `Layout saved for ${company?.name || "this company"} in this browser.` : "Layout applied for this visit only - this browser could not save it.",
-      visible: true,
-    });
+    setLayoutForm(null);
+    setLayoutMsg(null);
+    setLayoutNote({ text, visible: true });
+  }
+
+  // A7 behaviour, kept for when the account's layouts cannot be reached
+  function saveToBrowserOnly(prefix = "") {
+    const saved = writeUserCompanyLayout(browserStorage(), userId, companyId, draft, WIDGET_LIBRARY);
+    finishCustomizing(
+      draft,
+      `${prefix}${saved ? `Layout saved for ${company?.name || "this company"} in this browser only.` : "Layout applied for this visit only - this browser could not save it."}`
+    );
+  }
+
+  const serverReady = server.status === "ready";
+
+  async function saveCustomizing() {
+    if (!draft || layoutBusy) return;
+    if (!serverReady) {
+      saveToBrowserOnly("Your account's saved layouts could not be reached - ");
+      return;
+    }
+    if (!activeSaved) {
+      setLayoutForm({ mode: "saveAs", name: server.layouts.length ? "" : "My layout", makeDefault: server.layouts.length === 0 });
+      return;
+    }
+    setLayoutBusy(true);
+    const r = await server.update(activeSaved.id, { version: activeSaved.version, widgets: draft });
+    setLayoutBusy(false);
+    if (r.ok) {
+      writeUserCompanyLayout(browserStorage(), userId, companyId, r.data.widgets, WIDGET_LIBRARY, "server");
+      finishCustomizing(r.data.widgets, `Saved "${r.data.name}" to your account.`);
+    } else if (!r.dropped) {
+      setLayoutMsg({ tone: "error", text: layoutErrorText(r), current: r.code === "LAYOUT_STALE" ? r.current : null });
+    }
+  }
+
+  async function submitLayoutForm(e) {
+    e.preventDefault();
+    if (!layoutForm || layoutBusy) return;
+    setLayoutBusy(true);
+    let r;
+    if (layoutForm.mode === "saveAs") {
+      r = await server.create({ name: layoutForm.name, widgets: draft || layout, makeDefault: layoutForm.makeDefault === true });
+      setLayoutBusy(false);
+      if (r.ok) {
+        setActiveLayoutId(r.data.id);
+        setImportOffer(null);
+        writeUserCompanyLayout(browserStorage(), userId, companyId, r.data.widgets, WIDGET_LIBRARY, "server");
+        finishCustomizing(r.data.widgets, `Saved "${r.data.name}" to your account${r.data.isDefault ? " as your default layout" : ""}.`);
+        return;
+      }
+    } else if (layoutForm.mode === "rename" && activeSaved) {
+      r = await server.update(activeSaved.id, { version: activeSaved.version, name: layoutForm.name });
+      setLayoutBusy(false);
+      if (r.ok) {
+        setLayoutForm(null);
+        setLayoutMsg({ tone: "ok", text: `Renamed to "${r.data.name}".` });
+        return;
+      }
+    } else if (layoutForm.mode === "delete" && activeSaved) {
+      r = await server.remove(activeSaved.id, activeSaved.version);
+      setLayoutBusy(false);
+      if (r.ok) {
+        const left = await server.reload();
+        const next = (left || []).find((l) => l.isDefault);
+        if (next) showSavedLayout(next);
+        else setActiveLayoutId(null);
+        finishCustomizing(next ? next.widgets : DEFAULT_LAYOUT.map((x) => ({ ...x })), `Deleted "${activeSaved.name}".${next ? ` Showing your default layout "${next.name}".` : " Showing the system default layout."}`);
+        return;
+      }
+    } else {
+      setLayoutBusy(false);
+      return;
+    }
+    if (!r.dropped) setLayoutMsg({ tone: "error", text: layoutErrorText(r), current: r.code === "LAYOUT_STALE" ? r.current : null });
+  }
+
+  async function makeActiveDefault() {
+    if (!activeSaved || layoutBusy) return;
+    setLayoutBusy(true);
+    const r = await server.setDefault(activeSaved.id);
+    setLayoutBusy(false);
+    setLayoutMsg(r.ok ? { tone: "ok", text: `"${r.data.name}" is now your default layout for ${company?.name || "this company"}.` } : r.dropped ? null : { tone: "error", text: layoutErrorText(r) });
+  }
+
+  // after a version conflict: take the latest saved version into the draft
+  function loadLatest() {
+    const cur = layoutMsg?.current;
+    if (!cur) return;
+    setDraft(cur.widgets.map((x) => ({ ...x })));
+    setLayoutMsg({ tone: "ok", text: `Loaded the latest version of "${cur.name}" - your unsaved changes were replaced.` });
+  }
+
+  function pickLayout(value) {
+    if (customizing) return;
+    if (value === "system") {
+      setLayout(DEFAULT_LAYOUT.map((x) => ({ ...x })));
+      setActiveLayoutId(null);
+      setLayoutNote({ text: "Showing the system default layout (your saved layouts are unchanged).", visible: true });
+      return;
+    }
+    const l = server.layouts.find((x) => String(x.id) === String(value));
+    if (l) {
+      showSavedLayout(l);
+      setLayoutNote({ text: `Showing "${l.name}".`, visible: false });
+    }
+  }
+
+  async function importBrowserLayout() {
+    if (!importOffer || layoutBusy) return;
+    setLayoutBusy(true);
+    const r = await server.create({ source: "browser-import", widgets: importOffer });
+    setLayoutBusy(false);
+    setImportOffer(null);
+    if (r.ok) {
+      showSavedLayout(r.data);
+      setLayoutNote({ text: `Saved this browser's layout to your account as "${r.data.name}" - it now follows you to other devices.`, visible: true });
+    } else if (r.code === "ALREADY_HAS_LAYOUTS") {
+      const list = (await server.reload()) || [];
+      const def = list.find((l) => l.isDefault);
+      if (def) showSavedLayout(def);
+      setLayoutNote({ text: "Your account already has saved layouts for this company - they were loaded and nothing was overwritten.", visible: true });
+    } else if (!r.dropped) {
+      setLayoutNote({ text: `The layout could not be saved to your account: ${layoutErrorText(r)}`, visible: true });
+    }
   }
 
   function cancelCustomizing() {
     setDraft(null);
     setShowLibrary(false);
+    setLayoutForm(null);
+    setLayoutMsg(null);
     setLayoutNote({ text: "Layout changes discarded.", visible: true });
   }
 
+  // A8: "Restore system default" - the system default layout into the draft
+  // (Save or Save as new keeps it; saved layouts are not touched)
   function resetDraft() {
     updateDraft(() => DEFAULT_LAYOUT.map((x) => ({ ...x })));
-    setLayoutNote({ text: "Default layout restored - Save layout to keep it.", visible: false });
+    setLayoutNote({ text: "System default layout restored - save to keep it.", visible: false });
   }
 
   function toggleWidget(id) {
@@ -691,6 +864,9 @@ export default function Dashboard() {
     },
   };
   const layoutChanged = customizing && !sameLayout(draft, layout);
+  // A8: what the picker shows - the named layout on screen, the system
+  // default, or a layout that exists only in this browser
+  const pickerValue = activeLayoutId ? String(activeLayoutId) : sameLayout(layout, DEFAULT_LAYOUT) ? "system" : "browser";
 
   // ---- period --------------------------------------------------------
   function choosePreset(preset) {
@@ -909,6 +1085,22 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="dashboard-header-actions">
+          {/* Test Case 1 A8: the account's saved layouts for this company */}
+          {serverReady ? (
+            <div className="dx-autorefresh dx-layout-picker">
+              <label htmlFor="dash-layout">
+                <LayoutDashboard size={15} aria-hidden="true" />
+                <span className="dash-sr-only">Saved layout</span>
+              </label>
+              <select id="dash-layout" data-testid="dash-layout-picker" value={pickerValue} onChange={(e) => pickLayout(e.target.value)} disabled={customizing || layoutBusy}>
+                {server.layouts.map((l) => (
+                  <option key={l.id} value={String(l.id)}>{l.isDefault ? `${l.name} (default)` : l.name}</option>
+                ))}
+                {pickerValue === "browser" ? <option value="browser" disabled>Not saved to your account</option> : null}
+                <option value="system">System default</option>
+              </select>
+            </div>
+          ) : null}
           <button type="button" className="dx-btn" onClick={startCustomizing} aria-pressed={customizing} disabled={!companyId || customizing} data-testid="dash-customize">
             <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Customizing..." : "Customize Dashboard"}
           </button>
@@ -948,21 +1140,98 @@ export default function Dashboard() {
       {/* Test Case 1 A7: the customization toolbar - only while customizing */}
       {customizing ? (
         <section className="dx-customize-bar" aria-label="Customize dashboard" data-testid="dash-customize-bar">
-          <p className="dx-customize-hint">
-            <strong>Customizing {company?.name || "this company"}.</strong> Drag a widget by its handle, or focus the handle and use the arrow keys (or the arrow buttons).<span className="dx-hint-width"> Set widths with the corner handle.</span> Saved for you and this company in this browser.
+          <p className="dx-customize-hint" data-testid="dash-customize-hint">
+            <strong>Customizing {company?.name || "this company"}.</strong> Drag a widget by its handle, or focus the handle and use the arrow keys (or the arrow buttons).<span className="dx-hint-width"> Set widths with the corner handle.</span>{" "}
+            {serverReady
+              ? activeSaved
+                ? `Editing "${activeSaved.name}"${activeSaved.isDefault ? " (your default)" : ""} - saved to your account, on any device.`
+                : "Save it to your account to use it on any device."
+              : "Saved layouts are unavailable - changes are kept in this browser only."}
           </p>
           <div className="dx-customize-actions">
-            <button type="button" className="dx-btn" onClick={resetDraft} data-testid="dash-layout-reset">Reset to default</button>
+            <button type="button" className="dx-btn" onClick={resetDraft} data-testid="dash-layout-reset">Restore system default</button>
             <button type="button" className="dx-btn" onClick={cancelCustomizing} data-testid="dash-layout-cancel">Cancel</button>
-            <button type="button" className="dx-btn dx-btn-primary" onClick={saveCustomizing} data-testid="dash-layout-save">
-              {layoutChanged ? "Save layout" : "Save layout (no changes)"}
+            {serverReady ? (
+              <button type="button" className="dx-btn" onClick={() => setLayoutForm({ mode: "saveAs", name: "", makeDefault: false })} disabled={layoutBusy} data-testid="dash-layout-saveas">Save as new</button>
+            ) : null}
+            <button type="button" className="dx-btn dx-btn-primary" onClick={saveCustomizing} disabled={layoutBusy} data-testid="dash-layout-save">
+              {!serverReady ? "Save in this browser" : activeSaved ? (layoutChanged ? `Save "${activeSaved.name}"` : `Save "${activeSaved.name}" (no changes)`) : "Save to my account"}
             </button>
           </div>
+          {/* A8: manage the named layout being edited */}
+          {serverReady && activeSaved ? (
+            <div className="dx-customize-actions dx-layout-manage" role="group" aria-label={`Layout ${activeSaved.name}`}>
+              <span className="dx-layout-current" data-testid="dash-layout-current">Layout: <strong>{activeSaved.name}</strong>{activeSaved.isDefault ? " (default)" : ""}</span>
+              <button type="button" className="dx-btn" onClick={() => setLayoutForm({ mode: "rename", name: activeSaved.name })} disabled={layoutBusy} data-testid="dash-layout-rename">Rename</button>
+              {!activeSaved.isDefault ? (
+                <button type="button" className="dx-btn" onClick={makeActiveDefault} disabled={layoutBusy} data-testid="dash-layout-default">Set as default</button>
+              ) : null}
+              <button type="button" className="dx-btn" onClick={() => setLayoutForm({ mode: "delete" })} disabled={layoutBusy} data-testid="dash-layout-delete">Delete</button>
+            </div>
+          ) : null}
+          {layoutForm ? (
+            <form className="dx-layout-form" onSubmit={submitLayoutForm} data-testid="dash-layout-form">
+              {layoutForm.mode === "delete" ? (
+                <span>Delete the layout "{activeSaved?.name}" from your account? Your other layouts stay.</span>
+              ) : (
+                <>
+                  <label>
+                    {layoutForm.mode === "rename" ? "New name" : "Layout name"}
+                    <input
+                      type="text"
+                      maxLength={60}
+                      required
+                      autoFocus
+                      value={layoutForm.name}
+                      onChange={(e) => setLayoutForm((f) => ({ ...f, name: e.target.value }))}
+                      data-testid="dash-layout-name"
+                    />
+                  </label>
+                  {layoutForm.mode === "saveAs" && server.layouts.length ? (
+                    <label className="dx-layout-check">
+                      <input type="checkbox" checked={layoutForm.makeDefault === true} onChange={(e) => setLayoutForm((f) => ({ ...f, makeDefault: e.target.checked }))} data-testid="dash-layout-makedefault" />
+                      Make it my default
+                    </label>
+                  ) : null}
+                </>
+              )}
+              <button type="submit" className="dx-btn dx-btn-primary" disabled={layoutBusy} data-testid="dash-layout-confirm">
+                {layoutBusy ? "Saving..." : layoutForm.mode === "delete" ? "Delete" : layoutForm.mode === "rename" ? "Rename" : "Save"}
+              </button>
+              <button type="button" className="dx-btn" onClick={() => setLayoutForm(null)} disabled={layoutBusy}>{layoutForm.mode === "delete" ? "Keep it" : "Cancel"}</button>
+            </form>
+          ) : null}
+          {layoutMsg ? (
+            <div className={layoutMsg.tone === "error" ? "dash-banner dx-layout-msg" : "dash-banner dash-banner-info dx-layout-msg"} role={layoutMsg.tone === "error" ? "alert" : "status"} data-testid="dash-layout-msg">
+              {layoutMsg.text}
+              {layoutMsg.current ? (
+                <>
+                  {" "}
+                  <button type="button" onClick={loadLatest} data-testid="dash-layout-loadlatest">Load latest</button>{" "}
+                  <button type="button" onClick={() => setLayoutForm({ mode: "saveAs", name: "", makeDefault: false })}>Save as new</button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
       <p className="dash-sr-only" role="status" aria-live="polite" data-testid="dash-layout-announce">{layoutNote.text}</p>
 
       <section className="dash-filters dx-filters" aria-label="Dashboard filters">
+        {/* Test Case 1 A8: saved layouts unavailable -> browser fallback, said plainly */}
+        {companyId && server.status === "error" ? (
+          <div className="dash-banner" role="status" data-testid="dash-layout-sync">
+            Saved layouts could not be loaded. Showing the layout kept in this browser - layout changes are saved in this browser only until the connection is back.{" "}
+            <button type="button" onClick={server.reload}>Try again</button>
+          </div>
+        ) : null}
+        {importOffer && !customizing && serverReady ? (
+          <div className="dash-banner dash-banner-info" role="status" data-testid="dash-layout-import">
+            Your dashboard layout for {company?.name || "this company"} is saved only in this browser.{" "}
+            <button type="button" onClick={importBrowserLayout} disabled={layoutBusy} data-testid="dash-layout-import-save">Save it to my account</button>{" "}
+            <button type="button" onClick={() => setImportOffer(null)}>Not now</button>
+          </div>
+        ) : null}
         {layoutNote.visible && layoutNote.text && !customizing ? (
           <div className="dash-banner dash-banner-info" role="status" data-testid="dash-layout-note">
             {layoutNote.text} <button type="button" onClick={() => setLayoutNote({ text: "", visible: false })}>Dismiss</button>

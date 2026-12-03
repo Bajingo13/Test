@@ -3518,3 +3518,116 @@
     display: none;
   }
 }
+
+/* =====================================================================
+   Test Case 1 - Phase A8 (DB-14): saved layouts - picker, layout management
+   row, name form and messages inside the customize toolbar. Theme tokens.
+   ===================================================================== */
+.dashboard-page .dx-layout-picker select {
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+
+.dx-layout-manage {
+  flex: 1 1 100%;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.dx-layout-current {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.dx-layout-current strong {
+  color: var(--text-primary);
+}
+
+.dx-layout-form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.dx-layout-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 700;
+}
+
+.dx-layout-form label.dx-layout-check {
+  flex-direction: row;
+  align-items: center;
+  font-weight: 600;
+  min-height: 38px;
+}
+
+.dashboard-page .dx-layout-form input[type="text"] {
+  min-width: min(260px, 100%);
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.dashboard-page .dx-layout-form input[type="text"]:focus-visible,
+.dashboard-page .dx-layout-form input[type="checkbox"]:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.dashboard-page .dx-layout-form button.dx-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-page .dx-layout-form button.dx-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.dx-layout-msg {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+@media (max-width: 700px) {
+  .dashboard-page .dx-layout-picker,
+  .dashboard-page .dx-layout-picker select {
+    max-width: 100%;
+  }
+
+  .dashboard-page .dx-layout-form input[type="text"] {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .dx-layout-form label {
+    flex: 1 1 100%;
+  }
+}
