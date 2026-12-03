@@ -648,9 +648,13 @@ export function BankAccountsPanel({ st, currency, retry, navigate, access, summa
 }
 
 // ---------------------------------------------------------------------------
-// Cash flow (bank and cash movement) - the system records no operating /
-// investing / financing classification, so the panel shows the movement it
-// can prove: opening, inflows, outflows, ending.
+// Bank & Cash Movement (Test Case 1 A9 / DB-10) - the system records no
+// operating / investing / financing classification, so the panel is NOT a cash
+// flow statement: it shows the movement it can prove on the bank / cash GL
+// accounts (same accounts and posted ledger as Daily Cash Position) - opening,
+// inflows (debits), outflows (credits), net movement, ending - and that
+// opening + inflows - outflows = ending. No prior-period comparison is
+// available (stated, not invented).
 
 export function CashFlowPanel({ st, currency, retry, summary }) {
   const nav = useChartNav();
@@ -659,6 +663,7 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
       {(c) => {
         if (!c.accounts.length) return <p className="dash-state">No bank accounts available.</p>;
         const net = Math.round((c.inflows - c.outflows) * 100) / 100;
+        const reconciles = Math.abs(Math.round((c.openingBalance + net - c.endingBalance) * 100)) < 1;
         const bars = [
           ["Opening", c.openingBalance, "dx-bar-open", "Bank and cash balance at the start of the period"],
           ["Inflows", c.inflows, "dx-bar-in", "Money received into bank and cash accounts"],
@@ -670,10 +675,13 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
         const active = nav.active === null ? null : bars[nav.active];
         return (
           <div className="dx-cashflow">
+            <p className="dx-cf-basis" data-testid="dx-cash-basis">
+              Money in and out of the bank and cash GL accounts, {periodText(summary.meta.from, summary.meta.to)}{summary.meta.branch?.scope === "BRANCH" ? " (selected branch)" : ""}. Not a cash flow statement.
+            </p>
             <div className="dx-cf-stats">
               <div><span className="dx-muted">Inflows</span><strong className="dx-pos">{formatMoney(c.inflows, currency)}</strong></div>
               <div><span className="dx-muted">Outflows</span><strong className="dx-neg">{formatMoney(c.outflows, currency)}</strong></div>
-              <div><span className="dx-muted">Net change</span><strong className={net < 0 ? "dx-neg" : "dx-pos"}>{formatMoney(net, currency)}</strong></div>
+              <div><span className="dx-muted">Net movement</span><strong className={net < 0 ? "dx-neg" : "dx-pos"}>{formatMoney(net, currency)}</strong></div>
             </div>
             <div className="dx-chart-wrap" ref={nav.ref}>
               <svg viewBox={`0 0 200 ${H + 16}`} className="dx-chart" role="group" aria-label="Bank and cash movement: opening, inflows, outflows, ending. Use the arrow keys to move between bars.">
@@ -699,7 +707,11 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
                 </div>
               ) : null}
             </div>
-            <p className="dash-footnote">Bank & cash accounts, {periodText(summary.meta.from, summary.meta.to)}. Operating / investing / financing classification is not set up, so it is not shown.</p>
+            <p className={`dx-cf-recon${reconciles ? "" : " dx-neg"}`} data-testid="dx-cash-recon">
+              Opening {formatMoney(c.openingBalance, currency)} + inflows {formatMoney(c.inflows, currency)} - outflows {formatMoney(c.outflows, currency)} = ending {formatMoney(c.endingBalance, currency)}
+              {reconciles ? " · reconciled" : " · does not reconcile - review the Daily Cash Position report"}
+            </p>
+            <p className="dash-footnote">Inflows are debits and outflows credits to these accounts, including transfers between them. Operating / investing / financing classification is not set up, so it is not shown; no prior-period comparison is available.</p>
           </div>
         );
       }}

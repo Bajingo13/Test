@@ -240,9 +240,9 @@ function cashTables(c, meta, cur) {
     },
     {
       id: "cashFlow",
-      sheet: "Cash Flow",
-      title: `Cash inflows and outflows by ${c.granularity || meta.granularity}`,
-      notes: ["Operating / investing / financing classification is not set up; these are total bank-account movements."],
+      sheet: "Cash Movement",
+      title: `Bank & cash movement by ${c.granularity || meta.granularity}`,
+      notes: ["Not a cash flow statement: operating / investing / financing classification is not set up. Inflows are debits and outflows credits to the bank / cash GL accounts, including transfers between them."],
       columns: ["From", "To", `Inflows (${cur})`, `Outflows (${cur})`, `Closing balance (${cur})`],
       rows: (c.series || []).map((s, i) => [date(s.from), date(s.to), money(s.inflows), money(s.outflows), money(running[i])]),
     },

@@ -47,6 +47,15 @@ import {
   initials,
   exportScope,
   sameExportScope,
+  REFRESH_INTERVALS,
+  formatClock,
+  freshnessState,
+  keepFiguresAfterFailure,
+  nextRefreshAt,
+  readUserRefresh,
+  refreshChoice,
+  refreshFromChoice,
+  writeUserRefresh,
 } from "../../utils/dashboardModel.mjs";
 import {
   Activity,
@@ -64,6 +73,7 @@ import {
   RefreshCw,
   Settings,
   SlidersHorizontal,
+  Timer,
   TrendingUp,
   Wallet,
   Building2,
@@ -111,7 +121,8 @@ const WIDGET_LIBRARY = [
   { id: "receivables", title: "Accounts Receivable (AR)", category: "AR Aging", span: 4, icon: HandCoins },
   { id: "payables", title: "Accounts Payable (AP)", category: "AP Aging", span: 4, icon: CreditCard },
   { id: "bankAccounts", title: "Bank Accounts", category: "COA: BANK / CASH", span: 4, icon: Landmark },
-  { id: "cashFlowChart", title: "Cash Flow", category: "Bank & cash accounts (COA: BANK / CASH)", span: 4, icon: ArrowLeftRight },
+  // Test Case 1 A9 (DB-10): bank and cash movement - not a classified cash flow statement
+  { id: "cashFlowChart", title: "Bank & Cash Movement", category: "Bank & cash GL accounts · not a cash flow statement", span: 4, icon: ArrowLeftRight },
   { id: "yearComparison", title: "Year to Year Comparison", category: "Income Statement · monthly revenue", span: 4, icon: ChartColumn },
   { id: "recentActivity", title: "Recent Activities", category: "Latest company activity · not limited to the period", span: 4, icon: Activity },
   // more widgets (Widget Library)
@@ -263,6 +274,11 @@ export default function Dashboard() {
   const [period, setPeriod] = useState(() => readUserPeriod(browserStorage(), userId, todayLocal()));
   const [customDraft, setCustomDraft] = useState(() => ({ from: period.from, to: period.to }));
   const [customError, setCustomError] = useState("");
+  // Test Case 1 A6 (DB-15): automatic refresh (per user, off by default), when the
+  // last load attempt ended, and a refresh that failed while figures were shown.
+  const [refreshPref, setRefreshPref] = useState(() => readUserRefresh(browserStorage(), userId));
+  const [lastAttemptAt, setLastAttemptAt] = useState(0);
+  const [refreshError, setRefreshError] = useState(null); // { at, message, key }
 
   const [companyState, setCompanyState] = useState({ status: "loading", companies: [], isSuperAdmin: false });
   const [companyId, setCompanyId] = useState("");
@@ -296,6 +312,9 @@ export default function Dashboard() {
   const setBranchValue = (value) => activeBranch.requestChange(value);
   const [request, setRequest] = useState({ status: "idle", data: null, message: "" });
   const guard = useRef(createRequestGuard());
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const scopeKey = `${companyId}|${branchValue}|${period.from}|${period.to}`;
 
   const activeWidgets = useMemo(
     () => activeWidgetIds.map((id) => WIDGET_LIBRARY.find((w) => w.id === id)).filter(Boolean),
@@ -330,6 +349,7 @@ export default function Dashboard() {
         const nextPeriod = readUserPeriod(storage, confirmedId, todayLocal());
         setUserId(confirmedId);
         setActiveWidgetIds(readUserLayout(storage, confirmedId, LIBRARY_IDS, DEFAULT_WIDGETS));
+        setRefreshPref(readUserRefresh(storage, confirmedId));
         setPeriod(nextPeriod);
         setCustomDraft({ from: nextPeriod.from, to: nextPeriod.to });
       }
@@ -388,24 +408,78 @@ export default function Dashboard() {
       message: "",
     }));
     const qs = dashboardSummaryQuery({ companyId, from: period.from, to: period.to, branch: branchValue });
+    const scope = { companyId, branch: branchValue, from: period.from, to: period.to };
+    const key = `${companyId}|${branchValue}|${period.from}|${period.to}`;
+    // Test Case 1 A6: a failed refresh keeps the figures on screen only when they
+    // are this exact company / branch / period (marked as not refreshed);
+    // otherwise nothing is shown. Either way the failure is stated.
+    const fail = (message) => {
+      const prev = requestRef.current.data;
+      if (keepFiguresAfterFailure(prev, scope)) {
+        setRequest({ status: "ready", data: prev, message: "" });
+        setRefreshError({ at: Date.now(), message, key });
+      } else {
+        setRequest({ status: "error", data: null, message });
+        setRefreshError(null);
+      }
+      setLastAttemptAt(Date.now());
+    };
     try {
       const res = await fetch(`${API_URL}/api/dashboard/summary?${qs}`, { credentials: "include", headers: authHeaders() });
       if (handleAuthError(res.status)) return;
       const body = await res.json().catch(() => null);
       if (!guard.current.isCurrent(ticket)) return;
       if (!res.ok || !body?.sections) {
-        setRequest({ status: "error", data: null, message: res.status < 500 && body?.message ? body.message : "Unable to load the dashboard." });
+        fail(res.status < 500 && body?.message ? body.message : "Unable to load the dashboard.");
         return;
       }
       setRequest({ status: "ready", data: { ...body, meta: { ...body.meta, requestedBranch: branchValue } }, message: "" });
+      setRefreshError(null);
+      setLastAttemptAt(Date.now());
     } catch {
-      if (guard.current.isCurrent(ticket)) setRequest({ status: "error", data: null, message: "Unable to reach the server." });
+      if (guard.current.isCurrent(ticket)) fail("Unable to reach the server.");
     }
   }, [companyId, period.from, period.to, branchState, branchValue, branchNeeded, branchScope.note]);
 
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
+
+  // Test Case 1 A6 (DB-15): automatic refresh. One timer, due one interval after
+  // the last attempt ENDED - so requests never overlap - and armed only while a
+  // company's figures (or its error) are settled. Paused while the tab is
+  // hidden (catches up when it is shown again). A company / branch / period
+  // change re-runs loadSummary, whose request guard drops any older response.
+  // Timer and listener are cleared on every change and on unmount.
+  useEffect(() => {
+    const due = nextRefreshAt(refreshPref, lastAttemptAt);
+    if (due === null || !companyId || !(request.status === "ready" || request.status === "error")) return undefined;
+    let timer = null;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = null;
+      if (document.visibilityState === "hidden") return;
+      timer = setTimeout(() => loadSummary(), Math.max(due - Date.now(), 0));
+    };
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", arm);
+    };
+  }, [refreshPref, lastAttemptAt, companyId, request.status, loadSummary]);
+
+  // leaving the dashboard: no late response is applied
+  useEffect(() => {
+    const g = guard.current;
+    return () => g.invalidate();
+  }, []);
+
+  function chooseRefresh(value) {
+    const next = refreshFromChoice(value, refreshPref);
+    setRefreshPref(next);
+    writeUserRefresh(browserStorage(), userId, next);
+  }
 
   // ---- layout --------------------------------------------------------
   function saveLayout(next) {
@@ -458,7 +532,11 @@ export default function Dashboard() {
   const liveScope = companyId ? { companyId: String(companyId), from: period.from, to: period.to, branch: branchValue } : null;
   const exportFor = sameExportScope(shownScope, liveScope) ? shownScope : null;
   const exporter = useDashboardExport(exportFor);
-  const exportReady = !!exportFor && request.status === "ready";
+  // a background refresh of the same scope does not interrupt Export (the file
+  // is generated from the server at download time anyway)
+  const exportReady = !!exportFor && (request.status === "ready" || request.status === "loading");
+  const shownRefreshError = refreshError && refreshError.key === scopeKey && summary ? refreshError : null;
+  const fresh = freshnessState({ status: shownRequest.status, summary, refreshError: shownRefreshError, pref: refreshPref, lastAttemptAt });
 
   function renderWidget(id) {
     const props = { st, currency, navigate, retry: loadSummary, summary, request: shownRequest, access, signedInUsername };
@@ -611,29 +689,43 @@ export default function Dashboard() {
         <div className="dx-welcome-text">
           <h1>{currentUsername(signedInUsername) ? `Welcome back, ${currentUsername(signedInUsername)}` : "Welcome back"}</h1>
           <p>Here's what's happening with your business - figures from your posted accounting records.</p>
-          <div className="ai-status-row dx-context" aria-live="polite">
-            <span className={`ai-pulse${request.status === "error" ? " dash-pulse-error" : ""}`}></span>
+          <div className="ai-status-row dx-context">
             <span className="dash-context-company">{company ? `Company: ${company.name}` : companyState.status === "loading" ? "Loading companies..." : "No company selected"}</span>
             {company && branch ? <span className="dash-context-branch">{`Branch: ${branch.label}`}</span> : null}
             <span>{periodText(period.from, period.to)}</span>
-            <span>
-              {request.status === "loading"
-                ? "Updating..."
-                : request.status === "error"
-                ? "Not loaded"
-                : summary
-                ? `Data as of ${formatDateTime(summary.meta.generatedAt)}`
-                : ""}
-            </span>
+            {/* Test Case 1 A6 (DB-15): data status - when the figures were last
+                fetched, never "live" / "real-time" */}
+            {fresh.kind !== "idle" ? (
+              <span className={`dx-freshness dx-fresh-${fresh.kind}`} data-testid="dash-freshness" role="status" aria-live="polite">
+                <span className="dx-fresh-dot" aria-hidden="true"></span>
+                <span data-testid="dash-freshness-text">{fresh.text}</span>
+                <span className="dx-fresh-auto" data-testid="dash-freshness-auto">
+                  {fresh.auto}
+                  {fresh.next ? `, next at ${formatClock(fresh.next)}` : ""}
+                </span>
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="dashboard-header-actions">
           <button type="button" className="dx-btn" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} data-testid="dash-customize">
             <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Done Customizing" : "Customize Dashboard"}
           </button>
-          <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"}>
-            <RefreshCw size={16} aria-hidden="true" /> Refresh
+          <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"} data-testid="dash-refresh">
+            <RefreshCw size={16} aria-hidden="true" className={request.status === "loading" ? "dx-spin" : undefined} /> {request.status === "loading" && summary ? "Refreshing..." : "Refresh"}
           </button>
+          <div className="dx-autorefresh">
+            <label htmlFor="dash-autorefresh">
+              <Timer size={15} aria-hidden="true" />
+              <span className="dash-sr-only">Automatic refresh</span>
+            </label>
+            <select id="dash-autorefresh" data-testid="dash-autorefresh" value={refreshChoice(refreshPref)} onChange={(e) => chooseRefresh(e.target.value)}>
+              <option value="off">Auto-refresh off</option>
+              {REFRESH_INTERVALS.map((m) => (
+                <option key={m} value={m}>{`Every ${m} min`}</option>
+              ))}
+            </select>
+          </div>
           <DashboardExportMenu exporter={exporter} disabled={!exportReady} />
           <button type="button" className="dx-btn dx-btn-primary" onClick={() => setShowLibrary((prev) => !prev)} aria-expanded={showLibrary} aria-controls="dash-widget-library">
             <Plus size={16} aria-hidden="true" /> Add Widget
@@ -661,6 +753,12 @@ export default function Dashboard() {
         {request.status === "branch" ? (
           <div className="dash-banner dash-banner-info" role="status" data-testid="dash-branch-required">
             {request.message}
+          </div>
+        ) : null}
+        {shownRefreshError ? (
+          <div className="dash-banner" role="alert" data-testid="dash-refresh-error">
+            Last refresh failed at {formatClock(shownRefreshError.at)}: {shownRefreshError.message} The figures shown were updated at {formatClock(summary.meta.generatedAt)}.{" "}
+            <button type="button" onClick={loadSummary} disabled={request.status === "loading"}>Try again</button>
           </div>
         ) : null}
         {request.status === "error" ? (

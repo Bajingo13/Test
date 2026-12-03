@@ -48,7 +48,9 @@ router.get("/export", authenticateToken, authorizePermission("DASHBOARD", "VIEW"
       "Content-Disposition": `attachment; filename="${out.filename}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
-      "Access-Control-Expose-Headers": "Content-Disposition",
+      // Test Case 1 A6: when the figures were read (also on the Overview sheet)
+      "X-Export-Generated-At": summary.meta.generatedAt,
+      "Access-Control-Expose-Headers": "Content-Disposition, X-Export-Generated-At",
     });
     res.send(out.buffer);
   } catch (err) {

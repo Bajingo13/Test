@@ -53,7 +53,8 @@ describe("page wiring", () => {
     expect(page).toMatch(/const shownScope = exportScope\(summary\);/);
     expect(page).toMatch(/const liveScope = companyId \? \{ companyId: String\(companyId\), from: period\.from, to: period\.to, branch: branchValue \} : null;/);
     expect(page).toMatch(/const exportFor = sameExportScope\(shownScope, liveScope\) \? shownScope : null;/);
-    expect(page).toMatch(/const exportReady = !!exportFor && request\.status === "ready";/);
+    // Test Case 1 A6: a background refresh of the same scope does not interrupt Export
+    expect(page).toMatch(/const exportReady = !!exportFor && \(request\.status === "ready" \|\| request\.status === "loading"\);/);
   });
 
   test("a scope change cancels the export in flight - never a stale file", () => {

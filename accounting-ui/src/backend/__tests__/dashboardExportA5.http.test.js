@@ -208,7 +208,7 @@ describe("CSV and Excel files", () => {
     const wb = await workbook(r.body);
     expect(wb.worksheets.map((w) => w.name)).toEqual([
       "Overview", "Selected Period", "Period Series", "Revenue and Profit", "Revenue Trend", "Revenue Breakdown",
-      "Expenses", "Expense Trend", "AR Aging", "AR Top Customers", "AP Aging", "AP Top Suppliers", "Cash Position", "Cash Flow",
+      "Expenses", "Expense Trend", "AR Aging", "AR Top Customers", "AP Aging", "AP Top Suppliers", "Cash Position", "Cash Movement",
     ]);
     const kpi = sheetRows(wb.getWorksheet("Revenue and Profit"), "Metric");
     expect(typeof kpi[0]["Current (PHP)"]).toBe("number");
@@ -303,7 +303,7 @@ describe("figures equal the dashboard and the reports", () => {
     const t = csvTable(rows, "Cash position");
     expect([`Opening balance (before ${FROM})`, "Inflows (debits)", "Outflows (credits)", `Ending balance (${TO})`].map((l) => Number(csvValue(t, l))))
       .toEqual([c.openingBalance, c.inflows, c.outflows, c.endingBalance]);
-    const flow = sheetRows(wb.getWorksheet("Cash Flow"), "From");
+    const flow = sheetRows(wb.getWorksheet("Cash Movement"), "From");
     expect(flow.map((r) => [r["Inflows (PHP)"], r["Outflows (PHP)"]])).toEqual(c.series.map((x) => [x.inflows, x.outflows]));
     expect(flow[flow.length - 1]["Closing balance (PHP)"]).toBe(c.endingBalance);
   });

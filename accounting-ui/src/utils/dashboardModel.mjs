@@ -268,11 +268,12 @@ export function activityVerb(action) {
 export const LAYOUT_KEY_PREFIX = "astrea_ai_dashboard_widgets_v2";
 export const PERIOD_KEY_PREFIX = "astrea_dashboard_period";
 export const COMPANY_KEY_PREFIX = "astrea_dashboard_company"; // Test Case 1 A1
+export const REFRESH_KEY_PREFIX = "astrea_dashboard_refresh"; // Test Case 1 A6
 
 export function storageKeys(userId) {
   const id = String(userId ?? "").trim();
   if (!/^[1-9]\d*$/.test(id)) return null;
-  return { layout: `${LAYOUT_KEY_PREFIX}:user:${id}`, period: `${PERIOD_KEY_PREFIX}:user:${id}`, company: `${COMPANY_KEY_PREFIX}:user:${id}` };
+  return { layout: `${LAYOUT_KEY_PREFIX}:user:${id}`, period: `${PERIOD_KEY_PREFIX}:user:${id}`, company: `${COMPANY_KEY_PREFIX}:user:${id}`, refresh: `${REFRESH_KEY_PREFIX}:user:${id}` };
 }
 
 // Test Case 1 A1 (DB-19 / persistence): the company last chosen on the
@@ -307,6 +308,75 @@ function writeJson(storage, key, value) {
   } catch {
     return false;
   }
+}
+
+// Test Case 1 A6 (DB-15): automatic refresh - off unless the user turns it on,
+// every 1 / 5 / 10 / 15 minutes, saved per user in this browser. Anything else
+// stored under the key is ignored (off).
+export const REFRESH_INTERVALS = [1, 5, 10, 15];
+export const REFRESH_OFF = { enabled: false, minutes: 5 };
+
+export function readUserRefresh(storage, userId) {
+  const keys = storageKeys(userId);
+  const saved = keys ? readJson(storage, keys.refresh) : null;
+  if (!saved || typeof saved !== "object" || !REFRESH_INTERVALS.includes(saved.minutes)) return { ...REFRESH_OFF };
+  return { enabled: saved.enabled === true, minutes: saved.minutes };
+}
+
+export function writeUserRefresh(storage, userId, pref) {
+  const keys = storageKeys(userId);
+  if (!keys || !pref || !REFRESH_INTERVALS.includes(pref.minutes)) return false;
+  return writeJson(storage, keys.refresh, { enabled: pref.enabled === true, minutes: pref.minutes });
+}
+
+// The <select> value for a preference ("off" or the minutes) and back.
+export function refreshChoice(pref) {
+  return pref?.enabled && REFRESH_INTERVALS.includes(pref.minutes) ? String(pref.minutes) : "off";
+}
+
+export function refreshFromChoice(value, previous = REFRESH_OFF) {
+  const minutes = Number(value);
+  if (value !== "off" && REFRESH_INTERVALS.includes(minutes)) return { enabled: true, minutes };
+  return { enabled: false, minutes: REFRESH_INTERVALS.includes(previous?.minutes) ? previous.minutes : REFRESH_OFF.minutes };
+}
+
+// When the next automatic refresh is due (ms since epoch), or null when off /
+// nothing has been loaded yet. Counted from the end of the last attempt, so
+// a slow or failed request never stacks another one behind it.
+export function nextRefreshAt(pref, lastAttemptAt) {
+  if (!pref?.enabled || !REFRESH_INTERVALS.includes(pref.minutes) || !Number.isFinite(lastAttemptAt) || lastAttemptAt <= 0) return null;
+  return lastAttemptAt + pref.minutes * 60000;
+}
+
+// A time of day; with the date when it is not today (a tab left open overnight).
+export function formatClock(value, now = new Date()) {
+  if (value === null || value === undefined || value === "") return "";
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return "";
+  const time = dt.toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  return dt.toDateString() === now.toDateString() ? time : `${dt.toLocaleDateString("en-PH", { month: "short", day: "numeric" })}, ${time}`;
+}
+
+// After a failed refresh the figures on screen are kept only when they are
+// exactly the selected company, branch and period (otherwise: no figures).
+export function keepFiguresAfterFailure(data, scope) {
+  const m = data?.meta;
+  if (!m || !scope) return false;
+  return String(m.companyId) === String(scope.companyId) && (m.requestedBranch || "") === (scope.branch || "") && m.from === scope.from && m.to === scope.to;
+}
+
+// The data-status line under the welcome title. Never says "live" or
+// "real-time": the figures change only when they are fetched again.
+//   kind: loading | refreshing | updated | failed | stale | idle
+export function freshnessState({ status, summary, refreshError, pref, lastAttemptAt }) {
+  const auto = pref?.enabled ? `Auto-refresh every ${pref.minutes} min` : "Auto-refresh off";
+  const next = nextRefreshAt(pref, lastAttemptAt);
+  const updated = summary?.meta?.generatedAt ? formatClock(summary.meta.generatedAt) : "";
+  if (status === "loading") return { kind: summary ? "refreshing" : "loading", text: summary ? "Refreshing..." : "Loading...", auto, next: null };
+  if (status === "error") return { kind: "failed", text: "Last refresh failed - no figures loaded", auto, next };
+  if (!summary) return { kind: "idle", text: "", auto, next: null };
+  if (refreshError) return { kind: "stale", text: `Last refresh failed at ${formatClock(refreshError.at)} - showing figures updated at ${updated}`, auto, next };
+  return { kind: "updated", text: `Updated at ${updated}`, auto, next };
 }
 
 export function readUserLayout(storage, userId, libraryIds, defaults) {

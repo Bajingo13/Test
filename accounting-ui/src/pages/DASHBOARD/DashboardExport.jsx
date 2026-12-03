@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
-import { EXPORT_FORMATS, dashboardExportQuery, exportFilename, sameExportScope } from "../../utils/dashboardModel.mjs";
+import { EXPORT_FORMATS, dashboardExportQuery, exportFilename, formatClock, sameExportScope } from "../../utils/dashboardModel.mjs";
 
 // Test Case 1 - Dashboard Phase A5 (DB-16): Export as CSV or Excel.
 //
@@ -28,7 +28,7 @@ function saveBlob(blob, filename) {
 }
 
 export function useDashboardExport(scope) {
-  const [state, setState] = useState({ status: "idle", format: "", message: "", filename: "" });
+  const [state, setState] = useState({ status: "idle", format: "", message: "", filename: "", generatedAt: "" });
   const job = useRef(null); // { controller, scope }
   const scopeKey = scope ? `${scope.companyId}|${scope.branch}|${scope.from}|${scope.to}` : "";
 
@@ -70,7 +70,8 @@ export function useDashboardExport(scope) {
         if (!blob.size) throw Object.assign(new Error("empty"), { userMessage: "The server returned an empty file." });
         const filename = exportFilename(res.headers.get("Content-Disposition"), `Dashboard_${scope.from}_to_${scope.to}.${format}`);
         saveBlob(blob, filename);
-        setState({ status: "done", format, message: "", filename });
+        // Test Case 1 A6: the file holds the figures as read at download time
+        setState({ status: "done", format, message: "", filename, generatedAt: res.headers.get("X-Export-Generated-At") || "" });
       } catch (err) {
         if (job.current !== mine) return; // cancelled: already reported
         setState({ status: "error", format, filename: "", message: err.userMessage || "Unable to reach the server." });
@@ -180,7 +181,7 @@ export function DashboardExportMenu({ exporter, disabled }) {
             </button>
           ))}
           <p className="dx-export-note">
-            Every section you may view for this company, branch and period - including widgets hidden from your layout. Bank names and account numbers are not included.
+            Every section you may view for this company, branch and period - including widgets hidden from your layout - read from the accounting records at the time of download. Bank names and account numbers are not included.
           </p>
         </div>
       ) : null}
@@ -206,7 +207,7 @@ export function DashboardExportStatus({ exporter, canRetry }) {
       {state.status === "working"
         ? `Preparing the ${LABEL[state.format]} export...`
         : state.status === "done"
-        ? `Downloaded ${state.filename}.`
+        ? `Downloaded ${state.filename}${state.generatedAt ? ` - figures as of ${formatClock(state.generatedAt)}` : ""}.`
         : state.message}
       {state.status !== "working" ? (
         <>
