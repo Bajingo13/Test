@@ -104,7 +104,8 @@ describe("layout follows the design reference", () => {
 
   test("charts have text alternatives", () => {
     expect((panels.match(/<table className="dash-sr-only">/g) || []).length).toBeGreaterThanOrEqual(2);
-    expect(panels).toMatch(/role="img" aria-label=\{`Monthly revenue/);
+    // Test Case 1 A4: the trend chart is an interactive group of labelled points
+    expect(panels).toMatch(/role="group" aria-label=\{`Monthly revenue/);
   });
 
   test("sidebar: icons on the top-level items, the shared branch control kept", () => {

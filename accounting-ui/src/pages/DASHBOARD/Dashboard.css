@@ -3035,3 +3035,87 @@
     max-width: 140px;
   }
 }
+
+/* ---------------------------------------------------------------------
+   Test Case 1 A4 - interactive charts and drill-downs
+   --------------------------------------------------------------------- */
+.dashboard-page .dx-legend-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-page .dx-legend-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.dashboard-page .dx-legend-toggle[aria-pressed="false"] {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.dashboard-page .dx-legend-toggle[aria-pressed="false"] .dx-dot {
+  opacity: 0.35;
+}
+
+.dashboard-page .dx-legend-toggle:focus-visible,
+.dashboard-page .dx-bucket-button:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* invisible hit areas over each data point / bar: hover, keyboard focus */
+.dx-hit {
+  fill: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.dx-hit.is-active {
+  fill: color-mix(in srgb, #2563eb 7%, transparent);
+}
+
+.dx-hit:focus-visible {
+  stroke: #60a5fa;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+.dashboard-page .dx-bucket-button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-page .dx-bucket-button:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+}
+
+.dx-breakdown-detail {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}

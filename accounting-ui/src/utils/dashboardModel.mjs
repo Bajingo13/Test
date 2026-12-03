@@ -610,3 +610,20 @@ export function initials(name) {
   if (!parts.length) return "?";
   return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
+
+// ---------------------------------------------------------------------------
+// Test Case 1 A4 (DB-06 / DB-07): AR / AP aging drill-down. Opens the AR or
+// AP Aging report for the dashboard's company and as-of date, optionally one
+// bucket (pages/REPORTS/agingDeepLink.mjs reads these). The branch is the
+// shared active branch, which the report pages already follow.
+export const AGING_BUCKETS = ["current", "days1to30", "days31to60", "days61to90", "over90"];
+
+export function agingReportLink({ kind, asOf, bucket, companyId }) {
+  const path = kind === "AP" ? "/reports/ap-aging" : "/reports/ar-aging";
+  const params = new URLSearchParams();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(asOf || ""))) params.set("asOf", asOf);
+  if (AGING_BUCKETS.includes(bucket)) params.set("bucket", bucket);
+  if (/^[1-9]\d*$/.test(String(companyId ?? "").trim())) params.set("companyId", String(companyId).trim());
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}

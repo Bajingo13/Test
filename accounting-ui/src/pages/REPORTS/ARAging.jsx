@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { agingDeepLink } from "./agingDeepLink.mjs";
 import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx";
 import { downloadCsvText, reportRowsToCsv } from "./reportCsv.mjs";
 import useReportPeriod from "./useReportPeriod.js";
@@ -28,11 +30,15 @@ function formatMoney(amount) {
 }
 
 export default function ARAging() {
-  const period = useReportPeriod({ defaultMode: AS_OF });
+  // Test Case 1 A4: a Dashboard drill-down opens this report on its as-of
+  // date, company and aging bucket (validated; malformed values are ignored).
+  const [searchParams] = useSearchParams();
+  const deepLink = useMemo(() => agingDeepLink(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const period = useReportPeriod({ defaultMode: AS_OF, ...(deepLink.asOf ? { defaultTo: deepLink.asOf } : {}) });
   const { asOfDate } = period;
   const [currencyFilter, setCurrencyFilter] = useState("");
   const [partyFilter, setPartyFilter] = useState("");
-  const [bucketFilter, setBucketFilter] = useState("");
+  const [bucketFilter, setBucketFilter] = useState(deepLink.bucket);
   const [statusFilter, setStatusFilter] = useState("OPEN");
 
   const [currencies, setCurrencies] = useState([]);
@@ -64,6 +70,13 @@ export default function ARAging() {
     })();
   }, []);
 
+  // Test Case 1 A4: arriving from the Dashboard, generate at once (the server
+  // re-checks the company, branch and permission).
+  useEffect(() => {
+    if (deepLink.asOf) generateReport();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const filteredRows = useMemo(() => {
     if (!bucketFilter) return rows;
     return rows.filter((r) => r.bucket === bucketFilter);
@@ -86,6 +99,7 @@ export default function ARAging() {
       const params = new URLSearchParams({ ...applied.params, status: statusFilter });
       if (currencyFilter) params.set("currency", currencyFilter);
       if (partyFilter) params.set("partyId", partyFilter);
+      if (deepLink.companyId) params.set("companyId", deepLink.companyId);
 
       const res = await fetch(`${API_URL}/api/reports/ar-aging?${params.toString()}`, {
         credentials: "include",

@@ -5,7 +5,7 @@
 // kpis, cash, receivables, payables, activity); these components only lay
 // the server's numbers out. Nothing is estimated; an empty or forbidden
 // section says so.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   canOpen,
   changeFrom,
@@ -24,6 +24,7 @@ import {
   shares,
   varianceDisplay,
   activityVerb,
+  agingReportLink,
 } from "../../utils/dashboardModel.mjs";
 
 // Loading / error / no-permission states shared by every data panel.
@@ -51,6 +52,52 @@ export function SectionGate({ state, onRetry, children }) {
 function compactMoney(amount, currency) {
   const n = Number(amount) || 0;
   return `${n < 0 ? "-" : ""}${currency?.symbol || currency?.code || ""}${formatCompact(Math.abs(n))}`;
+}
+
+// ---------------------------------------------------------------------------
+// Test Case 1 A4 (DB-11): chart interaction shared by every dashboard chart.
+// One tab stop per chart (roving tabindex); Arrow keys / Home / End move
+// between data points, Escape leaves; hover and focus show the point's real
+// values in a tooltip. Legends are toggle buttons that really hide / show a
+// series (aria-pressed).
+function useChartNav() {
+  const [active, setActive] = useState(null);
+  const ref = useRef(null);
+  const focusAt = (i) => ref.current?.querySelector(`[data-idx="${i}"]`)?.focus();
+  const bind = (i, count) => ({
+    "data-idx": i,
+    tabIndex: (active === null ? i === 0 : active === i) ? 0 : -1,
+    onFocus: () => setActive(i),
+    onBlur: () => setActive((a) => (a === i ? null : a)),
+    onMouseEnter: () => setActive(i),
+    onMouseLeave: () => setActive(null),
+    onKeyDown: (e) => {
+      const next = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: count - 1 }[e.key];
+      if (e.key === "Escape") { setActive(null); e.currentTarget.blur(); return; }
+      if (next === undefined) return;
+      e.preventDefault();
+      focusAt(Math.max(0, Math.min(count - 1, next)));
+    },
+  });
+  return { active, setActive, ref, bind };
+}
+
+function SeriesLegend({ series, hidden, onToggle, label }) {
+  return (
+    <div className="dx-legend" role="group" aria-label={label}>
+      {series.map((x) => (
+        <button key={x.key} type="button" className="dx-legend-toggle" aria-pressed={!hidden.has(x.key)} onClick={() => onToggle(x.key)} data-testid={`dx-legend-${x.testId || x.key}`}>
+          <i className={`dx-dot ${x.dot}`} aria-hidden="true"></i>{x.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function useHiddenSeries() {
+  const [hidden, setHidden] = useState(() => new Set());
+  const toggle = (key) => setHidden((h) => { const n = new Set(h); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  return [hidden, toggle];
 }
 
 export function ChangeBadge({ display, testId, compareLabel }) {
@@ -205,27 +252,30 @@ export function CashPositionCard({ st, currency, retry, summary, icon }) {
 // Monthly revenue trend (this year vs last year, by month)
 
 export function RevenueTrendPanel({ st, currency, retry }) {
-  const [hover, setHover] = useState(null);
+  const nav = useChartNav();
+  const [hidden, toggle] = useHiddenSeries();
   return (
     <SectionGate state={st("kpis")} onRetry={retry}>
       {(k) => {
         const rows = k.trend;
         const year = rows.length ? rows[rows.length - 1].month.slice(0, 4) : "";
         const prevYear = year ? String(Number(year) - 1) : "";
-        const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => [r.revenue, r.priorRevenue]), 0));
+        const legend = <SeriesLegend label="Revenue series" hidden={hidden} onToggle={toggle} series={[{ key: "revenue", label: year, dot: "dx-dot-blue", testId: "trend-current" }, { key: "priorRevenue", label: prevYear, dot: "dx-dot-muted", testId: "trend-prior" }]} />;
+        if (!rows.some((r) => r.revenue || r.priorRevenue)) return <p className="dash-state">No revenue recorded in {year} or {prevYear} up to {formatDate(k.asOf)}.</p>;
+        const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
+        const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         const W = 320, H = 150, L = 34, B = 18, T = 8;
-        const x = (i) => (rows.length === 1 ? L + (W - L) / 2 : L + (i * (W - L - 8)) / (rows.length - 1));
+        const step = rows.length > 1 ? (W - L - 8) / (rows.length - 1) : 0;
+        const x = (i) => (rows.length === 1 ? L + (W - L) / 2 : L + i * step);
         const y = (v) => T + (H - T - B) * (1 - Math.max(v, 0) / max);
         const line = (key) => rows.map((r, i) => `${x(i).toFixed(1)},${y(r[key]).toFixed(1)}`).join(" ");
-        const active = hover === null ? null : rows[hover];
+        const active = nav.active === null ? null : rows[nav.active];
+        const hitW = rows.length > 1 ? step : W - L;
         return (
           <div className="dx-trend">
-            <div className="dx-legend" aria-hidden="true">
-              <span><i className="dx-dot dx-dot-blue"></i>{year}</span>
-              <span><i className="dx-dot dx-dot-muted"></i>{prevYear}</span>
-            </div>
-            <div className="dx-chart-wrap">
-              <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="img" aria-label={`Monthly revenue ${year} compared with ${prevYear}`}>
+            {legend}
+            <div className="dx-chart-wrap" ref={nav.ref}>
+              <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="group" aria-label={`Monthly revenue ${year} compared with ${prevYear}. Use the arrow keys to move between months.`}>
                 {ticks.map((t) => (
                   <g key={t}>
                     <line x1={L} x2={W} y1={y(t)} y2={y(t)} className="dx-grid" />
@@ -233,22 +283,20 @@ export function RevenueTrendPanel({ st, currency, retry }) {
                   </g>
                 ))}
                 {rows.map((r, i) => <text key={r.month} x={x(i)} y={H - 4} className="dx-axis" textAnchor="middle">{r.label}</text>)}
-                <polyline points={line("priorRevenue")} className="dx-line-prior" />
-                <polyline points={line("revenue")} className="dx-line-current" />
+                {!hidden.has("priorRevenue") ? <polyline points={line("priorRevenue")} className="dx-line-prior" data-testid="dx-trend-prior-line" /> : null}
+                {!hidden.has("revenue") ? <polyline points={line("revenue")} className="dx-line-current" data-testid="dx-trend-current-line" /> : null}
+                {!hidden.has("revenue") ? rows.map((r, i) => <circle key={r.month} cx={x(i)} cy={y(r.revenue)} r={nav.active === i ? 4.5 : 3} className="dx-point" />) : null}
                 {rows.map((r, i) => (
-                  <circle
-                    key={r.month}
-                    cx={x(i)}
-                    cy={y(r.revenue)}
-                    r={hover === i ? 4.5 : 3}
-                    className="dx-point"
-                    tabIndex={0}
-                    role="button"
+                  <rect
+                    key={`hit-${r.month}`}
+                    x={x(i) - hitW / 2}
+                    y={T}
+                    width={hitW}
+                    height={H - T - B}
+                    className={`dx-hit${nav.active === i ? " is-active" : ""}`}
+                    role="img"
                     aria-label={`${r.label} ${year}: ${formatMoney(r.revenue, currency)}; ${prevYear}: ${formatMoney(r.priorRevenue, currency)}`}
-                    onMouseEnter={() => setHover(i)}
-                    onMouseLeave={() => setHover(null)}
-                    onFocus={() => setHover(i)}
-                    onBlur={() => setHover(null)}
+                    {...nav.bind(i, rows.length)}
                   />
                 ))}
               </svg>
@@ -291,31 +339,33 @@ function Donut({ rows, center, sub, label, activeKey = null }) {
   );
 }
 
-function Legend({ rows, currency }) {
-  return (
-    <ul className="dx-legend-list">
-      {rows.map((r, i) => (
-        <li key={r.label}>
-          <i className={`dx-swatch ${DONUT_COLORS[i % DONUT_COLORS.length]}`} aria-hidden="true"></i>
-          <span className="dx-legend-label" title={r.label}>{r.label}</span>
-          <span className="dx-legend-share">{r.share.toFixed(1)}%</span>
-          <span className="dash-sr-only"> {formatMoney(r.amount, currency)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 export function RevenueBreakdownPanel({ st, currency, retry }) {
+  const [focus, setFocus] = useState(null);
   return (
     <SectionGate state={st("kpis")} onRetry={retry}>
       {(k) => {
-        const s = shares(k.revenueBreakdown.groups);
+        const s = shares(k.revenueBreakdown.groups.map((g) => ({ ...g, key: g.label })));
         if (!s.rows.length) return <p className="dash-state">No revenue recorded this year.</p>;
+        const chosen = s.rows.find((r) => r.key === focus) || null;
         return (
           <div className="dx-donut-panel">
-            <Donut rows={s.rows} center={formatCompact(k.revenueBreakdown.total)} sub="YTD" label={`Revenue year to date by group, total ${formatMoney(k.revenueBreakdown.total, currency)}`} />
-            <Legend rows={s.rows} currency={currency} />
+            <Donut rows={s.rows} activeKey={chosen ? chosen.key : null} center={formatCompact(chosen ? chosen.amount : k.revenueBreakdown.total)} sub={chosen ? `${chosen.share.toFixed(1)}%` : "YTD"} label={`Revenue year to date by group, total ${formatMoney(k.revenueBreakdown.total, currency)}`} />
+            <ul className="dx-legend-list" aria-label="Revenue groups - select one to highlight it">
+              {s.rows.map((r, i) => (
+                <li key={r.key} className="dx-legend-item-button">
+                  <button type="button" className={`dx-legend-button${chosen?.key === r.key ? " is-active" : ""}`} aria-pressed={chosen?.key === r.key} onClick={() => setFocus(chosen?.key === r.key ? null : r.key)} onMouseEnter={() => setFocus(r.key)} onMouseLeave={() => setFocus(null)}>
+                    <i className={`dx-swatch ${DONUT_COLORS[i % DONUT_COLORS.length]}`} aria-hidden="true"></i>
+                    <span className="dx-legend-label" title={r.label}>{r.label}</span>
+                    <span className="dx-legend-share">{r.share.toFixed(1)}%</span>
+                    <span className="dash-sr-only"> {formatMoney(r.amount, currency)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="dx-breakdown-detail dx-span-all" role="status" data-testid="dx-breakdown-detail">
+              {chosen ? `${chosen.label}: ${formatMoney(chosen.amount, currency)} (${chosen.share.toFixed(1)}% of revenue)` : `Total ${formatMoney(k.revenueBreakdown.total, currency)} · select a group for its amount`}
+            </p>
             <p className="dash-footnote dx-span-all">By Group Code (Income Statement revenue lines), {periodText(k.periods.ytd.from, k.periods.ytd.to)}.</p>
           </div>
         );
@@ -340,6 +390,7 @@ const EXPENSE_VIEWS = [
 ];
 
 function ExpenseTrend({ rows, selected, currency }) {
+  const nav = useChartNav();
   const value = (r) => (selected ? r.by?.[selected] || 0 : r.total);
   const prior = (r) => (selected ? r.priorBy?.[selected] || 0 : r.priorTotal);
   const year = rows.length ? rows[rows.length - 1].month.slice(0, 4) : "";
@@ -349,21 +400,32 @@ function ExpenseTrend({ rows, selected, currency }) {
   const slot = W / Math.max(rows.length, 1);
   const bw = Math.min(8, slot / 3);
   const h = (v) => (Math.max(v, 0) / max) * (H - B - 4);
+  const active = nav.active === null ? null : rows[nav.active];
   return (
     <figure className="dx-exp-trend">
       <figcaption className="dx-muted">Monthly expenses {year} vs {prevYear}</figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="img" aria-label={`Monthly expenses ${year} compared with ${prevYear}`} data-testid="dx-expense-trend">
-        {rows.map((r, i) => {
-          const cx = slot * i + slot / 2;
-          return (
-            <g key={r.month}>
-              <rect x={cx - bw - 1} width={bw} y={H - B - h(prior(r))} height={h(prior(r))} rx="1.5" className="dx-bar-prior"><title>{`${r.label} ${prevYear}: ${formatMoney(prior(r), currency)}`}</title></rect>
-              <rect x={cx + 1} width={bw} y={H - B - h(value(r))} height={h(value(r))} rx="1.5" className="dx-bar-expense"><title>{`${r.label} ${year}: ${formatMoney(value(r), currency)}`}</title></rect>
-              <text x={cx} y={H - 2} className="dx-axis" textAnchor="middle">{r.label.slice(0, 1)}</text>
-            </g>
-          );
-        })}
-      </svg>
+      <div className="dx-chart-wrap" ref={nav.ref}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="group" aria-label={`Monthly expenses ${year} compared with ${prevYear}. Use the arrow keys to move between months.`} data-testid="dx-expense-trend">
+          {rows.map((r, i) => {
+            const cx = slot * i + slot / 2;
+            return (
+              <g key={r.month}>
+                <rect x={cx - bw - 1} width={bw} y={H - B - h(prior(r))} height={h(prior(r))} rx="1.5" className="dx-bar-prior"><title>{`${r.label} ${prevYear}: ${formatMoney(prior(r), currency)}`}</title></rect>
+                <rect x={cx + 1} width={bw} y={H - B - h(value(r))} height={h(value(r))} rx="1.5" className="dx-bar-expense"><title>{`${r.label} ${year}: ${formatMoney(value(r), currency)}`}</title></rect>
+                <text x={cx} y={H - 2} className="dx-axis" textAnchor="middle">{r.label.slice(0, 1)}</text>
+                <rect x={cx - slot / 2} y={0} width={slot} height={H - B} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${r.label} ${year}: ${formatMoney(value(r), currency)}; ${prevYear}: ${formatMoney(prior(r), currency)}`} {...nav.bind(i, rows.length)} />
+              </g>
+            );
+          })}
+        </svg>
+        {active ? (
+          <div className="dx-tooltip" role="status" data-testid="dx-expense-tooltip">
+            <strong>{active.label} {year}</strong>
+            <span>{formatMoney(value(active), currency)}</span>
+            <small>{prevYear}: {formatMoney(prior(active), currency)}</small>
+          </div>
+        ) : null}
+      </div>
       <table className="dash-sr-only">
         <caption>Monthly expenses {year} and {prevYear}</caption>
         <thead><tr><th scope="col">Month</th><th scope="col">{year}</th><th scope="col">{prevYear}</th></tr></thead>
@@ -481,12 +543,18 @@ const BUCKETS = [
   ["over90", "Over 90 Days", "dx-b5"],
 ];
 
-export function AgingPanel({ st, currency, retry, navigate, access, sectionKey, kind }) {
+export function AgingPanel({ st, currency, retry, navigate, access, summary, sectionKey, kind }) {
   const isAr = kind === "AR";
   return (
     <SectionGate state={st(sectionKey)} onRetry={retry}>
       {(a) => {
         const overdueShare = a.total > 0 ? Math.round((a.overdue / a.total) * 1000) / 10 : null;
+        // Test Case 1 A4 (DB-06 / DB-07): each bucket opens the AR / AP Aging
+        // report for this company, as-of date and bucket (same branch: the
+        // shared active branch) - only for users who may open that report.
+        const reportPath = isAr ? "/reports/ar-aging" : "/reports/ap-aging";
+        const canDrill = canOpen(access, isAr ? "/reports/ar-aging" : "/reports/ap-aging");
+        const link = (bucket) => agingReportLink({ kind, asOf: a.asOf, bucket, companyId: summary?.meta?.companyId });
         return (
           <div className="dx-aging" data-testid={`dx-aging-${kind.toLowerCase()}`}>
             <div className="dx-aging-top">
@@ -500,22 +568,31 @@ export function AgingPanel({ st, currency, retry, navigate, access, sectionKey, 
                 <small>{formatMoney(a.overdue, currency)}</small>
               </div>
             </div>
-            <ul className="dx-buckets">
-              {BUCKETS.map(([key, label, cls]) => (
-                <li key={key} title={`${label}: ${formatMoney(a.buckets[key] || 0, currency)}`}>
-                  <span className="dx-bucket-amount">
-                    <i className={`dx-dot ${cls}`} aria-hidden="true"></i>
-                    <span aria-hidden="true">{compactMoney(a.buckets[key] || 0, currency)}</span>
-                    <span className="dash-sr-only">{formatMoney(a.buckets[key] || 0, currency)}</span>
-                  </span>
-                  <span className="dx-muted">{label}</span>
-                </li>
-              ))}
+            <ul className="dx-buckets" aria-label={`${isAr ? "Receivables" : "Payables"} by aging bucket${canDrill ? " - select one to open the aging report" : ""}`}>
+              {BUCKETS.map(([key, label, cls]) => {
+                const body = (
+                  <>
+                    <span className="dx-bucket-amount">
+                      <i className={`dx-dot ${cls}`} aria-hidden="true"></i>
+                      <span aria-hidden="true">{compactMoney(a.buckets[key] || 0, currency)}</span>
+                      <span className="dash-sr-only">{formatMoney(a.buckets[key] || 0, currency)}</span>
+                    </span>
+                    <span className="dx-muted">{label}</span>
+                  </>
+                );
+                return (
+                  <li key={key} title={`${label}: ${formatMoney(a.buckets[key] || 0, currency)}`}>
+                    {canDrill ? (
+                      <button type="button" className="dx-bucket-button" onClick={() => navigate(link(key))} data-testid={`dx-aging-${kind.toLowerCase()}-${key}`} aria-label={`${label}: ${formatMoney(a.buckets[key] || 0, currency)} - open ${isAr ? "AR" : "AP"} Aging for this bucket`}>{body}</button>
+                    ) : body}
+                  </li>
+                );
+              })}
             </ul>
             <div className="dx-panel-foot">
               <span className="dx-muted">As of {formatDate(a.asOf)}</span>
-              {canOpen(access, isAr ? "/reports/ar-aging" : "/reports/ap-aging") ? (
-                <button type="button" className="dx-link" onClick={() => navigate(isAr ? "/reports/ar-aging" : "/reports/ap-aging")}>Open {isAr ? "AR" : "AP"} Aging →</button>
+              {canDrill ? (
+                <button type="button" className="dx-link" onClick={() => navigate(link(""))} data-testid={`dx-aging-${kind.toLowerCase()}-open`}>Open {isAr ? "AR" : "AP"} Aging →</button>
               ) : null}
             </div>
           </div>
@@ -576,19 +653,21 @@ export function BankAccountsPanel({ st, currency, retry, navigate, access, summa
 // can prove: opening, inflows, outflows, ending.
 
 export function CashFlowPanel({ st, currency, retry, summary }) {
+  const nav = useChartNav();
   return (
     <SectionGate state={st("cash")} onRetry={retry}>
       {(c) => {
         if (!c.accounts.length) return <p className="dash-state">No bank accounts available.</p>;
         const net = Math.round((c.inflows - c.outflows) * 100) / 100;
         const bars = [
-          ["Opening", c.openingBalance, "dx-bar-open"],
-          ["Inflows", c.inflows, "dx-bar-in"],
-          ["Outflows", -c.outflows, "dx-bar-out"],
-          ["Ending", c.endingBalance, "dx-bar-end"],
+          ["Opening", c.openingBalance, "dx-bar-open", "Bank and cash balance at the start of the period"],
+          ["Inflows", c.inflows, "dx-bar-in", "Money received into bank and cash accounts"],
+          ["Outflows", -c.outflows, "dx-bar-out", "Money paid out of bank and cash accounts"],
+          ["Ending", c.endingBalance, "dx-bar-end", "Bank and cash balance at the end of the period"],
         ];
         const maxAbs = Math.max(...bars.map((b) => Math.abs(b[1])), 1);
         const H = 110, mid = 55;
+        const active = nav.active === null ? null : bars[nav.active];
         return (
           <div className="dx-cashflow">
             <div className="dx-cf-stats">
@@ -596,20 +675,30 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
               <div><span className="dx-muted">Outflows</span><strong className="dx-neg">{formatMoney(c.outflows, currency)}</strong></div>
               <div><span className="dx-muted">Net change</span><strong className={net < 0 ? "dx-neg" : "dx-pos"}>{formatMoney(net, currency)}</strong></div>
             </div>
-            <svg viewBox={`0 0 200 ${H + 16}`} className="dx-chart" role="img" aria-label={`Bank and cash: opening ${formatMoney(c.openingBalance, currency)}, inflows ${formatMoney(c.inflows, currency)}, outflows ${formatMoney(c.outflows, currency)}, ending ${formatMoney(c.endingBalance, currency)}`}>
-              <line x1="0" x2="200" y1={mid} y2={mid} className="dx-grid" />
-              {bars.map(([label, v, cls], i) => {
-                const h = (Math.abs(v) / maxAbs) * (mid - 12);
-                const xPos = 12 + i * 48;
-                return (
-                  <g key={label}>
-                    <rect x={xPos} width="32" y={v >= 0 ? mid - h : mid} height={Math.max(h, 1)} rx="3" className={cls} />
-                    <text x={xPos + 16} y={v >= 0 ? mid - h - 3 : mid + h + 9} textAnchor="middle" className="dx-axis">{formatCompact(v)}</text>
-                    <text x={xPos + 16} y={H + 12} textAnchor="middle" className="dx-axis">{label}</text>
-                  </g>
-                );
-              })}
-            </svg>
+            <div className="dx-chart-wrap" ref={nav.ref}>
+              <svg viewBox={`0 0 200 ${H + 16}`} className="dx-chart" role="group" aria-label="Bank and cash movement: opening, inflows, outflows, ending. Use the arrow keys to move between bars.">
+                <line x1="0" x2="200" y1={mid} y2={mid} className="dx-grid" />
+                {bars.map(([label, v, cls], i) => {
+                  const h = (Math.abs(v) / maxAbs) * (mid - 12);
+                  const xPos = 12 + i * 48;
+                  return (
+                    <g key={label}>
+                      <rect x={xPos} width="32" y={v >= 0 ? mid - h : mid} height={Math.max(h, 1)} rx="3" className={cls} />
+                      <text x={xPos + 16} y={v >= 0 ? mid - h - 3 : mid + h + 9} textAnchor="middle" className="dx-axis">{formatCompact(v)}</text>
+                      <text x={xPos + 16} y={H + 12} textAnchor="middle" className="dx-axis">{label}</text>
+                      <rect x={xPos - 6} y={0} width="44" height={H + 16} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${label}: ${formatMoney(Math.abs(v), currency)}`} {...nav.bind(i, bars.length)} />
+                    </g>
+                  );
+                })}
+              </svg>
+              {active ? (
+                <div className="dx-tooltip" role="status" data-testid="dx-cashflow-tooltip">
+                  <strong>{active[0]}</strong>
+                  <span>{formatMoney(Math.abs(active[1]), currency)}</span>
+                  <small>{active[3]}</small>
+                </div>
+              ) : null}
+            </div>
             <p className="dash-footnote">Bank & cash accounts, {periodText(summary.meta.from, summary.meta.to)}. Operating / investing / financing classification is not set up, so it is not shown.</p>
           </div>
         );
@@ -622,42 +711,55 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
 // Year-to-year comparison (monthly revenue, this year vs last year)
 
 export function YearComparisonPanel({ st, currency, retry }) {
+  const nav = useChartNav();
+  const [hidden, toggle] = useHiddenSeries();
   return (
     <SectionGate state={st("kpis")} onRetry={retry}>
       {(k) => {
         const rows = k.trend;
         const year = rows.length ? rows[rows.length - 1].month.slice(0, 4) : "";
         const prevYear = year ? String(Number(year) - 1) : "";
-        const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => [r.revenue, r.priorRevenue]), 0));
+        const legend = <SeriesLegend label="Years" hidden={hidden} onToggle={toggle} series={[{ key: "priorRevenue", label: prevYear, dot: "dx-dot-muted", testId: "yoy-prior" }, { key: "revenue", label: year, dot: "dx-dot-blue", testId: "yoy-current" }]} />;
+        if (!rows.some((r) => r.revenue || r.priorRevenue)) return <p className="dash-state">No revenue recorded in {year} or {prevYear} up to {formatDate(k.asOf)}.</p>;
+        const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
+        const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         const W = 320, H = 130, L = 34, B = 16;
         const slot = (W - L) / Math.max(rows.length, 1);
         const bw = Math.min(10, slot / 3);
         const y = (v) => (H - B) * (1 - Math.max(v, 0) / max);
         const avg = rows.length ? Math.round((k.ytd.current.revenue / rows.length) * 100) / 100 : 0;
+        const active = nav.active === null ? null : rows[nav.active];
         return (
           <div className="dx-yoy">
-            <div className="dx-legend" aria-hidden="true">
-              <span><i className="dx-dot dx-dot-muted"></i>{prevYear}</span>
-              <span><i className="dx-dot dx-dot-blue"></i>{year}</span>
-            </div>
-            <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="img" aria-label={`Monthly revenue ${prevYear} and ${year}`}>
-              {ticks.map((t) => (
-                <g key={t}>
-                  <line x1={L} x2={W} y1={y(t)} y2={y(t)} className="dx-grid" />
-                  <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{formatCompact(t)}</text>
-                </g>
-              ))}
-              {rows.map((r, i) => {
-                const cx = L + slot * i + slot / 2;
-                return (
-                  <g key={r.month}>
-                    <rect x={cx - bw - 1} width={bw} y={y(r.priorRevenue)} height={H - B - y(r.priorRevenue)} rx="2" className="dx-bar-prior"><title>{`${r.label} ${prevYear}: ${formatMoney(r.priorRevenue, currency)}`}</title></rect>
-                    <rect x={cx + 1} width={bw} y={y(r.revenue)} height={H - B - y(r.revenue)} rx="2" className="dx-bar-current"><title>{`${r.label} ${year}: ${formatMoney(r.revenue, currency)}`}</title></rect>
-                    <text x={cx} y={H - 3} className="dx-axis" textAnchor="middle">{r.label}</text>
+            {legend}
+            <div className="dx-chart-wrap" ref={nav.ref}>
+              <svg viewBox={`0 0 ${W} ${H}`} className="dx-chart" role="group" aria-label={`Monthly revenue ${prevYear} and ${year}. Use the arrow keys to move between months.`}>
+                {ticks.map((t) => (
+                  <g key={t}>
+                    <line x1={L} x2={W} y1={y(t)} y2={y(t)} className="dx-grid" />
+                    <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{formatCompact(t)}</text>
                   </g>
-                );
-              })}
-            </svg>
+                ))}
+                {rows.map((r, i) => {
+                  const cx = L + slot * i + slot / 2;
+                  return (
+                    <g key={r.month}>
+                      {!hidden.has("priorRevenue") ? <rect x={cx - bw - 1} width={bw} y={y(r.priorRevenue)} height={H - B - y(r.priorRevenue)} rx="2" className="dx-bar-prior" data-testid="dx-yoy-prior-bar" /> : null}
+                      {!hidden.has("revenue") ? <rect x={cx + 1} width={bw} y={y(r.revenue)} height={H - B - y(r.revenue)} rx="2" className="dx-bar-current" data-testid="dx-yoy-current-bar" /> : null}
+                      <text x={cx} y={H - 3} className="dx-axis" textAnchor="middle">{r.label}</text>
+                      <rect x={cx - slot / 2} y={0} width={slot} height={H - B} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${r.label}: ${prevYear} ${formatMoney(r.priorRevenue, currency)}, ${year} ${formatMoney(r.revenue, currency)}`} {...nav.bind(i, rows.length)} />
+                    </g>
+                  );
+                })}
+              </svg>
+              {active ? (
+                <div className="dx-tooltip" role="status" data-testid="dx-yoy-tooltip">
+                  <strong>{active.label}</strong>
+                  <span>{year}: {formatMoney(active.revenue, currency)}</span>
+                  <small>{prevYear}: {formatMoney(active.priorRevenue, currency)}</small>
+                </div>
+              ) : null}
+            </div>
             <div className="dx-yoy-stats">
               <div>
                 <span className="dx-muted">YTD Variance</span>
