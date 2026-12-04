@@ -293,7 +293,8 @@ describe("TC-FS-GENLIB-UI-001 - General Libraries", () => {
       expect(gl).toMatch(/htmlFor="gl-notes">Notes</);
     });
     test("Save still sends the whole form (notes column unchanged)", () => {
-      expect(gl).toMatch(/body: JSON\.stringify\(form\)/);
+      // Phase B2: the whole form plus the selected company (multi-company users).
+      expect(gl).toMatch(/body: JSON\.stringify\(\{ \.\.\.form, companyId \}\)/);
       expect(gl).toMatch(/notes: "",/);
     });
   });

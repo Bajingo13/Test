@@ -132,7 +132,8 @@ describe("Shared / branch-only COA and General Library records", () => {
     expect(src).toContain("ownershipOptions(branches).map((o) =>");
     expect(src).toMatch(new RegExp(`id="${fieldId}"\\n\\s+value=\\{ownershipValue\\(form\\)\\}\\n\\s+disabled=\\{!isEditing\\}`));
     for (const action of ["CREATE", "EDIT", "DELETE"]) expect(src).toContain(`can("${perm}", "${action}")`);
-    expect(src).toContain("useAuthorizedBranches()");
+    // Phase B2: General Libraries asks for the branches of its selected company.
+    expect(src).toMatch(/useAuthorizedBranches\((companyId)?\)/);
   });
 
   test("COA sends the branch with every save (null = Shared)", () => {
