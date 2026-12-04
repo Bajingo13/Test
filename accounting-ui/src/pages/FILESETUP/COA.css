@@ -1474,3 +1474,411 @@ textarea {
     font-size: 11px;
   }
 }
+
+/* =====================================================================
+   Test Case 1 COA visual correction - the owner's reference (TEST CASE 1
+   p.19, 1476x955; shell offset +11 / +4 vs the image): title / subtitle /
+   breadcrumb at the left, More / Import / Generate Template / Add Account
+   (38px) top-aligned at the right; six content-proportioned classification
+   cards (72px); the account table (24px rows, 25px header, sticky header,
+   row menu) and the 336px Account Details panel filling the page height.
+   Every rule is scoped to .coa-page.
+   ===================================================================== */
+.coa-page.coa-workspace {
+  gap: 12px;
+  margin-top: -8px;
+  padding-bottom: 0;
+}
+
+.coa-page .coa-ws-header {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.coa-page .coa-ws-heading h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 30px;
+}
+
+.coa-page .coa-ws-heading .coa-subtext {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.coa-page .coa-breadcrumb {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 14px;
+}
+
+.coa-page .coa-ws-header .coa-ws-actions {
+  flex-wrap: nowrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.coa-page .coa-ws-header .coa-ws-actions > .btn,
+.coa-page .coa-ws-header .coa-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.coa-page .coa-menu-wrap,
+.coa-page .coa-row-menu-wrap {
+  position: relative;
+}
+
+.coa-page .coa-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+
+.coa-page .coa-menu .btn {
+  justify-content: flex-start;
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.coa-page .coa-menu .btn:hover:not(:disabled),
+.coa-page .coa-menu .btn:focus-visible {
+  background: var(--bg-hover, rgba(148, 163, 184, 0.14));
+}
+
+.coa-page .coa-menu .coa-menu-danger {
+  color: #dc2626;
+}
+
+.coa-page .coa-row-menu {
+  left: auto;
+  right: 0;
+  min-width: 160px;
+}
+
+/* classification cards: the reference's proportions, 72px */
+.coa-page .coa-kpis {
+  grid-template-columns: minmax(0, 190fr) minmax(0, 171fr) minmax(0, 173fr) minmax(0, 194fr) minmax(0, 218fr) minmax(0, 208fr);
+  gap: 15px;
+}
+
+.coa-page .coa-kpis .coa-kpi {
+  height: 72px;
+  min-height: 72px;
+  box-sizing: border-box;
+}
+
+/* table + details: side by side, filling the page (the reference ends at the
+   viewport bottom); the table scrolls under a sticky header */
+@media (min-width: 1280px) {
+  .coa-page .coa-ws-body {
+    grid-template-columns: minmax(0, 1fr) 336px;
+    align-items: stretch;
+    height: max(480px, calc(100vh - 260px));
+  }
+
+  .coa-page .coa-ws-body > .coa-table-card,
+  .coa-page .coa-ws-body > .coa-details {
+    min-height: 0;
+  }
+
+  .coa-page .coa-table-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .coa-page .coa-table-card .coa-tree-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .coa-page .coa-details {
+    overflow-y: auto;
+  }
+}
+
+.coa-page .coa-table-top {
+  padding: 10px 14px 0;
+}
+
+.coa-page .coa-tree thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 25px;
+  padding: 0 8px;
+  background: var(--bg-surface);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 25px;
+}
+
+.coa-page .coa-tree td {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.coa-page .coa-tree .coa-group-row td {
+  height: 25px;
+  padding: 0 8px;
+}
+
+.coa-page .coa-tree .coa-group-toggle {
+  min-height: 0;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+
+.coa-page .coa-tree .coa-code-btn {
+  min-height: 0;
+  height: 22px;
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.coa-page .coa-tree .coa-class-chip,
+.coa-page .coa-tree .coa-owner-chip,
+.coa-page .coa-tree .coa-rule-chip,
+.coa-page .coa-tree .coa-rule-more {
+  height: 18px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 18px;
+}
+
+.coa-page .coa-tree input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.coa-page .coa-tree .coa-col-check {
+  width: 34px;
+}
+
+.coa-page .coa-tree .coa-col-menu {
+  width: 40px;
+  text-align: center;
+}
+
+.coa-page .coa-row-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.coa-page .coa-row-menu-btn:hover,
+.coa-page .coa-row-menu-btn[aria-expanded="true"] {
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+}
+
+.coa-page .coa-row-menu-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.coa-page .coa-table-foot {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-color);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* Account Details: the reference's density */
+.coa-page .coa-details {
+  padding: 14px 16px;
+}
+
+.coa-page .coa-details-head h2 {
+  font-size: 15px;
+}
+
+.coa-page .coa-facts {
+  row-gap: 4px;
+}
+
+.coa-page .coa-facts dt,
+.coa-page .coa-facts dd {
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.coa-page .coa-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coa-page .coa-section-head h3 {
+  margin: 0;
+}
+
+.coa-page .coa-rule-list .coa-rule-chip {
+  min-height: 0;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  line-height: 22px;
+}
+
+.coa-page .coa-activity h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coa-page .coa-unavailable {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+/* phones / small tablets: comfortable touch targets */
+@media (max-width: 767px) {
+  .coa-page.coa-workspace {
+    margin-top: 0;
+  }
+
+  .coa-page .coa-ws-header {
+    flex-wrap: wrap;
+  }
+
+  .coa-page .coa-ws-header .coa-ws-actions {
+    flex-wrap: wrap;
+  }
+
+  .coa-page .coa-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .coa-page .coa-tree td,
+  .coa-page .coa-tree .coa-group-row td {
+    height: 40px;
+  }
+
+  .coa-page .coa-row-menu-btn,
+  .coa-page .coa-tree .coa-code-btn {
+    height: 36px;
+    min-width: 36px;
+  }
+
+  .coa-page .coa-menu {
+    right: auto;
+    left: 0;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  .coa-page .coa-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  .coa-page .coa-col-menu,
+  .coa-page .coa-table-foot {
+    display: none !important;
+  }
+}
+
+/* COA visual correction, pass 2 */
+.coa-page.coa-workspace {
+  margin-top: -4px;
+  min-height: 0;
+}
+
+.coa-page .coa-ws-header .coa-more-btn {
+  gap: 5px;
+  padding: 0 11px 0 12px;
+}
+
+.coa-page .coa-tree td {
+  height: 23px;
+}
+
+.coa-page .coa-tree .coa-group-row td {
+  height: 24px;
+}
+
+/* COA visual correction, pass 3: the reference's 21px field rows */
+.coa-page .coa-details .coa-facts {
+  row-gap: 0;
+  margin-top: 8px;
+}
+
+.coa-page .coa-details .coa-facts > div {
+  grid-template-columns: 118px minmax(0, 1fr);
+  padding: 2px 0;
+  font-size: 12px;
+}
+
+.coa-page .coa-details .coa-identity {
+  padding-bottom: 10px;
+}
+
+.coa-page .coa-details .coa-identity-title {
+  font-size: 14.5px;
+  line-height: 19px;
+}
+
+.coa-page .coa-details .coa-panel-section {
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+/* COA visual correction, pass 4: the header wraps on tablets */
+@media (max-width: 1099px) {
+  .coa-page .coa-ws-header,
+  .coa-page .coa-ws-header .coa-ws-actions {
+    flex-wrap: wrap;
+  }
+}

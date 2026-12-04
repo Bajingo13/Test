@@ -98,7 +98,11 @@ describe("COA.jsx - the owner's workspace, real data and real actions only", () 
   test("details panel: real fields, every validation rule with the account's own highlighted, no invented activity feed", () => {
     expect(coa).toMatch(/\{ label: "Created", value: account\.createdAt \}/);
     expect(coa).toMatch(/VALIDATION_OPTIONS\.map\(\(v\) => \{\s*const on = \(selectedAccount\.validations \|\| \[\]\)\.includes\(v\);/);
-    expect(coa).not.toMatch(/Recent Activit/);
+    // COA visual correction: the reference's Recent Activity keeps its place
+    // but is stated as not recorded - no entries, no data source, nothing invented
+    const activity = coa.slice(coa.indexOf('data-testid="coa-activity"'), coa.indexOf('<div className="coa-panel-foot">'));
+    expect(activity).toMatch(/Not recorded yet: account changes are not written to the activity log/);
+    expect(activity).not.toMatch(/\.map\(|fetch\(|audit/i);
   });
 
   test("feedback replaces native alerts (only the group-code load keeps its existing guarded alert); field errors are linked", () => {
@@ -117,5 +121,35 @@ describe("COA.jsx - the owner's workspace, real data and real actions only", () 
     expect(block).toMatch(/\[data-theme="dark"\] \.coa-page \.coa-notice/);
     expect(block).toMatch(/@media print \{\s*\.coa-page \.coa-ws-actions,/);
     expect(src("components", "layout", "GlobalHeader.css")).toMatch(/@media print \{\s*\.app-header,\s*\.sidebar,/);
+  });
+});
+
+describe("COA visual correction (TEST CASE 1 p.19, 1476x955)", () => {
+  const block = css.slice(css.indexOf("Test Case 1 COA visual correction"));
+  test("header actions in the reference order: More (Print, Expand all, Collapse all) / Import / Generate Template / Add Account", () => {
+    const actions = coa.slice(coa.indexOf('<div className="coa-toolbar coa-ws-actions">'), coa.indexOf("</header>"));
+    const order = ['data-testid="coa-more"', 'onClick={triggerImport}', 'data-testid="coa-template"', "onClick={handleAdd}"].map((s) => actions.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const more = actions.slice(actions.indexOf('id="coa-more-menu"'), actions.indexOf("onClick={triggerImport}"));
+    for (const id of ["coa-print", "coa-expand-all", "coa-collapse-all"]) expect(more).toContain(`data-testid="${id}"`);
+  });
+  test("row ⋯ menu: View / Edit (EDIT) / Delete (DELETE) through the existing handlers; Delete shares the panel's server call", () => {
+    expect(coa).toMatch(/data-testid="coa-row-menu"/);
+    expect(coa).toMatch(/\{canEditPerm \? \(\s*<button type="button" className="btn btn-ghost" onClick=\{\(\) => \{ loadAccount\(account\); setMode\("edit"\); focusDetails\(\); \}\} data-testid="coa-row-edit">/);
+    expect(coa).toMatch(/\{canDeletePerm \? \(\s*<button type="button" className="btn btn-ghost coa-menu-danger" onClick=\{\(\) => deleteAccount\(account\)\} data-testid="coa-row-delete">/);
+    expect(coa).toMatch(/async function handleDelete\(\) \{\s*if \(!form\.id\) return;\s*await deleteAccount\(form\);/);
+  });
+  test("no invented columns or tabs: the reference's Account Type / Normal Balance / Status / By Report Section are not shown", () => {
+    expect(coa).not.toMatch(/Account Type|Normal Balance|label: "Status"|By Report Section|By Account Type/);
+    expect((coa.match(/role="tab"/g) || []).length).toBe(2);
+  });
+  test("reference geometry: content-proportioned cards, 38px actions, 24px rows, 25px sticky header, 336px details filling the page", () => {
+    expect(block).toMatch(/grid-template-columns: minmax\(0, 190fr\) minmax\(0, 171fr\) minmax\(0, 173fr\) minmax\(0, 194fr\) minmax\(0, 218fr\) minmax\(0, 208fr\);/);
+    expect(block).toMatch(/height: 38px;/);
+    expect(block).toMatch(/\.coa-page \.coa-tree thead th \{\s*position: sticky;/);
+    expect(block).toMatch(/grid-template-columns: minmax\(0, 1fr\) 336px;/);
+    expect(block).toMatch(/\.coa-page \.coa-tree td \{\s*height: 23px;/);
+    expect(block).toMatch(/@media \(max-width: 767px\) \{[\s\S]*?height: 40px;/);
   });
 });

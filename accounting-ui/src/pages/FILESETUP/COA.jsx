@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  History,
+  MoreHorizontal,
   FileSpreadsheet,
   Folder,
   FolderOpen,
@@ -285,6 +287,14 @@ export default function COA() {
 
   async function handleDelete() {
     if (!form.id) return;
+    await deleteAccount(form);
+  }
+
+  // Test Case 1 COA visual correction: the panel's Delete and the row ⋯ menu
+  // use the same server call (the server decides; in-use accounts stay).
+  async function deleteAccount(target) {
+    const form = target;
+    if (!form?.id) return;
 
     const confirmDelete = window.confirm(`Delete account ${form.code} - ${form.title}?`);
     if (!confirmDelete) return;
@@ -637,10 +647,36 @@ export default function COA() {
   }
 
   const visibleIds = viewAccounts.map((a) => a.id);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [rowMenu, setRowMenu] = useState(null);
+  const moreRef = useRef(null);
+  const moreBtnRef = useRef(null);
+  const rowMenuRef = useRef(null);
   const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => checked.has(id));
   const filtersActive = Boolean(classFilter || ownerFilter || dateFrom || dateTo || search.trim());
   const selectableRows = canDeletePerm && !isEditing;
   const sortDir = (col) => (sortKey === `${col}-asc` ? "ascending" : sortKey === `${col}-desc` ? "descending" : "none");
+
+  // More menu / row ⋯ menu: close on an outside click or Escape (Escape
+  // returns focus to the More button).
+  useEffect(() => {
+    if (!moreOpen && rowMenu === null) return undefined;
+    const onDown = (e) => {
+      if (moreOpen && moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false);
+      if (rowMenu !== null && rowMenuRef.current && !rowMenuRef.current.contains(e.target)) setRowMenu(null);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (moreOpen) { setMoreOpen(false); moreBtnRef.current?.focus(); }
+      if (rowMenu !== null) setRowMenu(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen, rowMenu]);
 
   function clearFilters() {
     setSearch("");
@@ -665,9 +701,21 @@ export default function COA() {
         </div>
 
         <div className="coa-toolbar coa-ws-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => window.print()} data-testid="coa-print">
-            <Printer size={15} aria-hidden="true" /> Print
-          </button>
+          {/* More: Print and the tree controls (owner's reference: More / Import / Generate Template / Add Account) */}
+          <div className="coa-menu-wrap" ref={moreRef}>
+            <button type="button" ref={moreBtnRef} className="btn coa-more-btn" aria-expanded={moreOpen} aria-controls="coa-more-menu" onClick={() => setMoreOpen((o) => !o)} data-testid="coa-more">
+              <MoreHorizontal size={16} aria-hidden="true" /> More <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {moreOpen ? (
+              <div className="coa-menu" id="coa-more-menu" onClick={() => setMoreOpen(false)}>
+                <button type="button" className="btn btn-ghost" onClick={() => window.print()} data-testid="coa-print">
+                  <Printer size={15} aria-hidden="true" /> Print
+                </button>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set())} disabled={!collapsed.size} data-testid="coa-expand-all">Expand all</button>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set(tableGroups.map((g) => g.key)))} disabled={!tableGroups.length || collapsed.size === tableGroups.length} data-testid="coa-collapse-all">Collapse all</button>
+              </div>
+            ) : null}
+          </div>
           {canCreate ? (
             <button type="button" className="btn" onClick={triggerImport} disabled={!toolbar.canImport} data-testid="coa-import">
               <Upload size={15} aria-hidden="true" /> {previewLoading ? "Reading file..." : "Import"}
@@ -790,13 +838,9 @@ export default function COA() {
             </div>
           ) : null}
 
+          {selectableRows && checked.size ? (
           <div className="coa-table-bar">
-            <span className="coa-result-count" role="status" data-testid="coa-result-count">
-              {viewAccounts.length} of {accounts.length} account(s){filtersActive ? " match the filters" : ""}
-            </span>
             <span className="coa-table-bar-actions">
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set())} disabled={!collapsed.size} data-testid="coa-expand-all">Expand all</button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set(tableGroups.map((g) => g.key)))} disabled={!tableGroups.length || collapsed.size === tableGroups.length} data-testid="coa-collapse-all">Collapse all</button>
               {selectableRows && checked.size ? (
                 <button type="button" className="btn btn-danger btn-small" onClick={deleteChecked} disabled={bulkBusy} data-testid="coa-delete-selected">
                   <Trash2 size={14} aria-hidden="true" /> {bulkBusy ? "Deleting..." : `Delete selected (${checked.size})`}
@@ -804,6 +848,7 @@ export default function COA() {
               ) : null}
             </span>
           </div>
+          ) : null}
 
           <div className="coa-tree-wrap" tabIndex={-1}>
             <table className="coa-tree" aria-label="Chart of Accounts" aria-busy={loading}>
@@ -826,20 +871,21 @@ export default function COA() {
                       )}
                     </th>
                   ))}
+                  <th className="coa-col-menu"><span className="coa-sr-only">Actions</span></th>
                 </tr>
               </thead>
               {loadError ? (
                 <tbody>
-                  <tr><td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty" role="alert">{loadError} <button type="button" className="btn btn-small" onClick={() => loadAccounts(selectedId)}>Try again</button></td></tr>
+                  <tr><td colSpan={TABLE_COLUMNS.length + 2} className="coa-empty" role="alert">{loadError} <button type="button" className="btn btn-small" onClick={() => loadAccounts(selectedId)}>Try again</button></td></tr>
                 </tbody>
               ) : loading && !accounts.length ? (
                 <tbody>
-                  <tr><td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty" role="status">Loading accounts...</td></tr>
+                  <tr><td colSpan={TABLE_COLUMNS.length + 2} className="coa-empty" role="status">Loading accounts...</td></tr>
                 </tbody>
               ) : !viewAccounts.length ? (
                 <tbody>
                   <tr>
-                    <td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty">
+                    <td colSpan={TABLE_COLUMNS.length + 2} className="coa-empty">
                       {accounts.length ? <>No accounts match the search or filters. <button type="button" className="btn btn-small" onClick={clearFilters}>Clear filters</button></> : "No accounts yet."}
                     </td>
                   </tr>
@@ -851,7 +897,7 @@ export default function COA() {
                   return (
                     <tbody key={group.key} className="coa-group" data-testid="coa-group" data-group={group.key}>
                       <tr className="coa-group-row">
-                        <td colSpan={TABLE_COLUMNS.length + (selectableRows ? 1 : 0)}>
+                        <td colSpan={TABLE_COLUMNS.length + 1 + (selectableRows ? 1 : 0)}>
                           <button type="button" className="coa-group-toggle" onClick={() => toggleGroup(group.key)} aria-expanded={open} data-testid="coa-group-toggle">
                             {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
                             <FolderIcon size={15} className={`coa-folder coa-folder-${group.tone}`} aria-hidden="true" />
@@ -894,6 +940,32 @@ export default function COA() {
                                     </span>
                                   ) : <span className="coa-muted">-</span>}
                                 </td>
+                                <td className="coa-col-menu" onClick={(e) => e.stopPropagation()}>
+                                  <div className="coa-row-menu-wrap" ref={rowMenu === account.id ? rowMenuRef : undefined}>
+                                    <button
+                                      type="button"
+                                      className="coa-row-menu-btn"
+                                      aria-label={`Actions for ${account.code} ${account.title}`}
+                                      aria-expanded={rowMenu === account.id}
+                                      onClick={() => setRowMenu((m) => (m === account.id ? null : account.id))}
+                                      disabled={isEditing}
+                                      data-testid="coa-row-menu"
+                                    >
+                                      <MoreHorizontal size={16} aria-hidden="true" />
+                                    </button>
+                                    {rowMenu === account.id ? (
+                                      <div className="coa-menu coa-row-menu" role="group" aria-label={`Actions for ${account.code}`} onClick={() => setRowMenu(null)}>
+                                        <button type="button" className="btn btn-ghost" onClick={() => loadAccount(account)} data-testid="coa-row-view">View details</button>
+                                        {canEditPerm ? (
+                                          <button type="button" className="btn btn-ghost" onClick={() => { loadAccount(account); setMode("edit"); focusDetails(); }} data-testid="coa-row-edit">Edit account</button>
+                                        ) : null}
+                                        {canDeletePerm ? (
+                                          <button type="button" className="btn btn-ghost coa-menu-danger" onClick={() => deleteAccount(account)} data-testid="coa-row-delete">Delete account</button>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                </td>
                               </tr>
                             );
                           })
@@ -903,6 +975,11 @@ export default function COA() {
                 })
               )}
             </table>
+          </div>
+          <div className="coa-table-foot">
+            <span className="coa-result-count" role="status" data-testid="coa-result-count">
+              {viewAccounts.length} of {accounts.length} account(s){filtersActive ? " match the filters" : ""}
+            </span>
           </div>
         </section>
 
@@ -934,7 +1011,7 @@ export default function COA() {
                   <span className={selectedAccount.branchId ? "coa-owner-chip is-branch" : "coa-owner-chip"}>{ownershipLabel(selectedAccount, branches)}</span>
                 </div>
                 <dl className="coa-facts" data-testid="coa-facts">
-                  {getAccountDetails(selectedAccount).filter((d) => d.label !== "Title").map((d) => (
+                  {getAccountDetails(selectedAccount).map((d) => (
                     <div key={d.label} className={d.wide ? "is-wide" : ""}>
                       <dt>{d.label}</dt>
                       <dd>{d.value || <span className="coa-muted">-</span>}</dd>
@@ -943,7 +1020,14 @@ export default function COA() {
                 </dl>
 
                 <div className="coa-panel-section">
-                  <h3>Validation Rules <span className="coa-count">{selectedAccount.validations?.length || 0}</span></h3>
+                  <div className="coa-section-head">
+                    <h3>Validation Rules <span className="coa-count">{selectedAccount.validations?.length || 0}</span></h3>
+                    {canEditPerm ? (
+                      <button type="button" className="btn btn-ghost btn-small" onClick={handleEdit} disabled={!toolbar.canEdit} data-testid="coa-rules-edit">
+                        <Pencil size={13} aria-hidden="true" /> Edit
+                      </button>
+                    ) : null}
+                  </div>
                   {/* every rule, the account's own highlighted (owner's reference) */}
                   <ul className="coa-rule-list" data-testid="coa-detail-rules" aria-label="Validation rules (highlighted = assigned)">
                     {VALIDATION_OPTIONS.map((v) => {
@@ -972,6 +1056,13 @@ export default function COA() {
                   ) : (
                     <p className="coa-muted">No group codes.</p>
                   )}
+                </div>
+
+                {/* the reference's activity list: COA changes are not written to the
+                    audit log (server), so nothing is shown - never invented */}
+                <div className="coa-panel-section coa-activity" data-testid="coa-activity">
+                  <h3><History size={14} aria-hidden="true" /> Recent Activity</h3>
+                  <p className="coa-unavailable">Not recorded yet: account changes are not written to the activity log, so there is no history to show.</p>
                 </div>
 
                 <div className="coa-panel-foot">
