@@ -1,0 +1,121 @@
+/* =====================================================================
+   Test Case 1 shared-shell correction - the sidebar of the owner's
+   references (Dashboard image3 at its native 1536 width; COA image5 and
+   General Libraries image6 are the same shell at a smaller image scale -
+   the sidebar is ~13.6% of each image's width). One sidebar for every page:
+   212px open, the logo block left-aligned (~140px wordmark, caption
+   centred under it), 38px items on a 40px pitch with 19px icons and 14px
+   labels, a translucent blue active pill, child items aligned with their
+   group's label (no icons), uppercase section captions. The 64px / 60px
+   rail and the phone overlay are unchanged (Sidebar.css).
+   The reference's promotional card is not reproduced (it is a slogan with
+   no action - see the shell report).
+   ===================================================================== */
+.sidebar.expanded {
+  padding: 14px 12px 12px;
+}
+
+.sidebar.expanded .sidebar-logo-box {
+  align-self: flex-start;
+  align-items: center;
+  width: 160px;
+  margin: 0 0 12px;
+  padding: 0 0 0 6px;
+  gap: 0;
+}
+
+.sidebar.expanded .sidebar-logo-image {
+  width: 160px;
+  height: 50px;
+  object-fit: cover;
+  object-position: 50% 58%;
+}
+
+.sidebar.expanded .sidebar-logo-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  font-size: 8.5px;
+  letter-spacing: 0.3em;
+}
+
+.sidebar.expanded .sidebar-logo-caption::before,
+.sidebar.expanded .sidebar-logo-caption::after {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: rgba(147, 197, 253, 0.55);
+}
+
+.sidebar.expanded .sidebar-nav {
+  gap: 2px;
+}
+
+.sidebar.expanded .nav-link,
+.sidebar.expanded .nav-section-btn {
+  min-height: 38px;
+  padding: 0 12px 0 14px;
+  gap: 11px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sidebar.expanded .nav-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+}
+
+.sidebar.expanded .nav-label {
+  gap: 11px;
+}
+
+.sidebar.expanded .nav-link.active,
+.sidebar.expanded .rt-node.rt-active {
+  background: linear-gradient(90deg, rgba(37, 110, 235, 0.78), rgba(37, 110, 235, 0.52));
+  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.16);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sidebar.expanded .nav-link:not(.active):hover,
+.sidebar.expanded .nav-section-btn:hover,
+.sidebar.expanded .rt-node:not(.rt-active):hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sidebar.expanded .nav-link:focus-visible,
+.sidebar.expanded .nav-section-btn:focus-visible,
+.sidebar.expanded .rt-node:focus-visible,
+.sidebar-logo-box:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+/* child items: text aligned with the group's label (14 + 19 + 11 = 44px) */
+.sidebar.expanded .nav-group:not(.nav-group-section) .rt-node {
+  min-height: 34px;
+  padding: 0 10px 0 calc(44px + var(--rt-depth, 0) * 14px);
+  border-radius: 9px;
+  font-size: 13.5px;
+}
+
+.sidebar.expanded .nav-group-section .rt-node {
+  min-height: 34px;
+  padding: 0 10px 0 calc(14px + var(--rt-depth, 0) * 14px);
+  border-radius: 9px;
+  font-size: 13.5px;
+}
+
+.sidebar.expanded .nav-section-heading {
+  margin-top: 14px;
+  padding: 6px 14px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+.sidebar.expanded .sidebar-logout-button {
+  margin-top: 12px;
+}

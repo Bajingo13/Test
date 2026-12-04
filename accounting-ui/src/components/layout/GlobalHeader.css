@@ -237,3 +237,140 @@
     padding: 0 !important;
   }
 }
+
+/* =====================================================================
+   Test Case 1 shared-shell correction - the global header of the owner's
+   references (Dashboard image3 at its native 1536 width: 56px header,
+   35px bordered selectors with the icon inside the box, borderless icon
+   buttons, 36px avatar with name and role). One header for every page.
+   The visible "Company" / "Branch" words become the select's accessible
+   name only (an icon shows in the box, as in the reference).
+   ===================================================================== */
+.app-header {
+  border-bottom-color: #edf1f6;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .app-header {
+  border-bottom-color: var(--border-color);
+}
+
+.app-header .dx-field,
+.app-header .abs-header {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.app-header .dx-field > label,
+.app-header .abs-header > .abs-label {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  z-index: 1;
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  font-size: 0;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.app-header .dx-field > label svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* the branch fields have no icon of their own: a building icon */
+.app-header .dash-branch > label::before,
+.app-header .abs-header > .abs-label::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z'/%3E%3Cpath d='M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2'/%3E%3Cpath d='M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/%3E%3Cpath d='M10 6h4M10 10h4M10 14h4M10 18h4'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z'/%3E%3Cpath d='M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2'/%3E%3Cpath d='M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/%3E%3Cpath d='M10 6h4M10 10h4M10 14h4M10 18h4'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+
+.app-header .dx-field select,
+.app-header .dx-field strong,
+.app-header .abs-header .abs-select,
+.app-header .abs-header .abs-single {
+  box-sizing: border-box;
+  height: 35px;
+  max-width: 230px;
+  padding: 0 28px 0 34px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.app-header .dx-field strong,
+.app-header .abs-header .abs-single {
+  display: inline-flex;
+  align-items: center;
+  padding-right: 12px;
+}
+
+[data-theme="dark"] .app-header .dx-field select,
+[data-theme="dark"] .app-header .dx-field strong,
+[data-theme="dark"] .app-header .abs-header .abs-select,
+[data-theme="dark"] .app-header .abs-header .abs-single {
+  border-color: var(--border-color-strong);
+}
+
+/* theme / settings: borderless 36px icon buttons (the reference's icon slot) */
+.app-header .dx-icon-button,
+.app-header .theme-toggle {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  border-color: transparent;
+  border-radius: 10px;
+  background: transparent;
+}
+
+.app-header .dx-icon-button:hover,
+.app-header .theme-toggle:hover {
+  background: var(--bg-hover);
+}
+
+/* signed-in user: 36px avatar, name, role */
+.app-header .dash-identity {
+  gap: 10px;
+  margin-left: 6px;
+}
+
+.app-header .dx-avatar {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.app-header .dash-identity-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+.app-header .dash-identity-role {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: var(--text-secondary);
+}

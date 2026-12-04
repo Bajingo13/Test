@@ -9,6 +9,8 @@ import usePermissions from "../../hooks/usePermissions";
 // Test Case 1 A2.1 / Phase A: icons for the top-level navigation (owner's reference).
 import { BarChart3, ChevronDown, ChevronRight, Calculator, LayoutDashboard, LogOut, Menu, ShieldCheck } from "lucide-react";
 import "./Sidebar.css";
+// Test Case 1 shared-shell correction (after Sidebar.css, which ends with the phone rail rule)
+import "./SidebarReference.css";
 
 const PHONE_QUERY = "(max-width: 640px)";
 const isPhone = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
