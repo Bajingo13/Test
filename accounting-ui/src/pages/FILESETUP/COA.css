@@ -540,3 +540,937 @@ textarea {
 .coa-page .rtm-hint {
   color: var(--text-secondary);
 }
+
+/* =====================================================================
+   Test Case 1 Phase B1 - the owner's Chart of Accounts workspace
+   (TEST CASE 1.docx p.19): breadcrumb + title + actions, six
+   classification cards, a hierarchical account table with search / tabs /
+   filters, and an Account Details panel on the right. Phase A tokens
+   (#2563eb, 12px cards, compact 13px type). Every rule is scoped to
+   .coa-page; theme colours come from the shared CSS variables.
+   ===================================================================== */
+.coa-page.coa-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 0 20px;
+  max-width: none;
+}
+
+/* ---- header ---------------------------------------------------------- */
+.coa-page .coa-ws-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.coa-page .coa-breadcrumb {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-breadcrumb [aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.coa-page .coa-ws-heading h1 {
+  margin: 4px 0 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.coa-page .coa-ws-heading .coa-subtext {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-ws-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.coa-page .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.coa-page .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.coa-page .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.coa-page .btn:focus-visible,
+.coa-page .coa-kpi:focus-visible,
+.coa-page .coa-tabs button:focus-visible,
+.coa-page .coa-group-toggle:focus-visible,
+.coa-page .coa-code-btn:focus-visible,
+.coa-page .coa-sort-btn:focus-visible,
+.coa-page .coa-search input:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.coa-page .btn.btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.coa-page .btn.btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.coa-page .btn.btn-danger {
+  background: var(--bg-surface);
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.coa-page .btn.btn-danger:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.coa-page .btn.btn-ghost {
+  background: transparent;
+  box-shadow: none;
+}
+
+.coa-page .btn.btn-small {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.coa-page .btn.btn-icon {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+/* ---- classification cards ------------------------------------------- */
+.coa-page .coa-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.coa-page .coa-kpi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: auto;
+  min-height: 72px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.04);
+}
+
+.coa-page .coa-kpi:hover {
+  border-color: var(--border-color-strong);
+}
+
+.coa-page .coa-kpi.is-active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 1px #2563eb inset, 0 6px 18px rgba(37, 99, 235, 0.12);
+}
+
+.coa-page .coa-kpi-icon {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: #ffffff;
+}
+
+.coa-page .coa-kpi-all .coa-kpi-icon { background: #2563eb; }
+.coa-page .coa-kpi-asset .coa-kpi-icon { background: #16a34a; }
+.coa-page .coa-kpi-liability .coa-kpi-icon { background: #dc2626; }
+.coa-page .coa-kpi-equity .coa-kpi-icon { background: #7c3aed; }
+.coa-page .coa-kpi-income .coa-kpi-icon { background: #f59e0b; }
+.coa-page .coa-kpi-expense .coa-kpi-icon { background: #0d9488; }
+
+.coa-page .coa-kpi-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.coa-page .coa-kpi-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coa-page .coa-kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- messages ---------------------------------------------------------- */
+.coa-page .coa-notice {
+  position: relative;
+  padding: 10px 40px 10px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.coa-page .coa-notice-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.coa-page .coa-notice ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.coa-page .coa-notice-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  height: auto;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .coa-page .coa-notice {
+  border-color: #1e3a8a;
+  background: rgba(37, 99, 235, 0.14);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .coa-page .coa-notice-error {
+  border-color: #7f1d1d;
+  background: rgba(220, 38, 38, 0.14);
+  color: #fecaca;
+}
+
+/* ---- body: table + details ------------------------------------------- */
+.coa-page .coa-ws-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: start;
+}
+
+.coa-page .coa-table-card,
+.coa-page .coa-details {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.04);
+}
+
+.coa-page .coa-table-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.coa-page .coa-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.coa-page .coa-tabs button {
+  height: auto;
+  padding: 10px 10px 11px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.coa-page .coa-tabs button.is-active {
+  border-bottom-color: #2563eb;
+  color: #2563eb;
+}
+
+.coa-page .coa-table-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  min-width: 0;
+}
+
+.coa-page .coa-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 9px;
+  background: var(--bg-surface-muted);
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.coa-page .coa-search input {
+  width: 220px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.coa-page .coa-filter-btn.is-active {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.coa-page .coa-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface-muted);
+}
+
+.coa-page .coa-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-filter-field select,
+.coa-page .coa-filter-field input {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.coa-page .coa-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-table-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coa-page .coa-tree-wrap {
+  overflow-x: auto;
+  border-top: 1px solid var(--border-color);
+}
+
+.coa-page .coa-tree {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.coa-page .coa-tree th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.coa-page .coa-tree td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.coa-page .coa-col-check {
+  width: 34px;
+  text-align: center;
+}
+
+.coa-page .coa-col-code {
+  width: 120px;
+}
+
+.coa-page .coa-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.coa-page .coa-sort-mark {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.coa-page .coa-group-row td {
+  padding: 0;
+  background: var(--bg-surface-muted);
+}
+
+.coa-page .coa-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.coa-page .coa-folder { color: #f59e0b; }
+.coa-page .coa-folder-equity,
+.coa-page .coa-folder-expense,
+.coa-page .coa-folder-group { color: #2563eb; }
+
+.coa-page .coa-group-code {
+  font-variant-numeric: tabular-nums;
+}
+
+.coa-page .coa-group-label {
+  letter-spacing: 0.02em;
+}
+
+.coa-page .coa-group-count {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.coa-page .coa-row {
+  cursor: pointer;
+}
+
+.coa-page .coa-row:hover td {
+  background: var(--bg-hover);
+}
+
+.coa-page .coa-row.is-selected td {
+  background: color-mix(in srgb, #2563eb 9%, var(--bg-surface));
+}
+
+.coa-page .coa-row .coa-col-code {
+  padding-left: 30px;
+}
+
+.coa-page .coa-code-btn {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.coa-page .coa-code-btn:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.coa-page .coa-class-chip,
+.coa-page .coa-owner-chip,
+.coa-page .coa-rule-chip,
+.coa-page .coa-rule-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.coa-page .coa-class-chip {
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-owner-chip {
+  background: color-mix(in srgb, #16a34a 12%, transparent);
+  color: #15803d;
+}
+
+.coa-page .coa-owner-chip.is-branch {
+  background: color-mix(in srgb, #2563eb 12%, transparent);
+  color: #1d4ed8;
+}
+
+.coa-page .coa-rule-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.coa-page .coa-rule-chip {
+  background: color-mix(in srgb, #2563eb 10%, transparent);
+  color: #1d4ed8;
+}
+
+.coa-page .coa-rule-more {
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .coa-page .coa-owner-chip { color: #86efac; }
+[data-theme="dark"] .coa-page .coa-owner-chip.is-branch,
+[data-theme="dark"] .coa-page .coa-rule-chip,
+[data-theme="dark"] .coa-page .coa-code-btn { color: #93c5fd; }
+
+.coa-page .coa-muted {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.coa-page .coa-empty {
+  padding: 24px 14px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+/* ---- details panel ----------------------------------------------------- */
+.coa-page .coa-details {
+  position: sticky;
+  top: 12px;
+  padding: 14px 16px 16px;
+}
+
+.coa-page .coa-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.coa-page .coa-details-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.coa-page .coa-details-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.coa-page .coa-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.coa-page .coa-identity-code {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface-muted);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.coa-page .coa-identity-title {
+  flex: 1 1 140px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.coa-page .coa-facts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 10px 0 0;
+}
+
+.coa-page .coa-facts > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+
+.coa-page .coa-facts dt {
+  color: var(--text-secondary);
+}
+
+.coa-page .coa-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.coa-page .coa-panel-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.coa-page .coa-panel-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.coa-page .coa-count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.coa-page .coa-rule-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.coa-page .coa-rule-list .coa-rule-chip {
+  padding: 4px 10px;
+}
+
+.coa-page .coa-rule-chip.is-on {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.coa-page .coa-rule-chip.is-off {
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.coa-page .coa-group-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.coa-page .coa-panel-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.coa-page .coa-details-empty {
+  padding: 20px 0;
+  text-align: center;
+}
+
+/* the add / edit form inside the panel */
+.coa-page .coa-edit-form {
+  margin: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+.coa-page .coa-edit-form .coa-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.coa-page .coa-edit-form .field-wide {
+  grid-column: 1 / -1;
+}
+
+.coa-page .coa-edit-form .section-block {
+  margin-top: 14px;
+}
+
+.coa-page .coa-edit-form .validation-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coa-page .coa-edit-form .validation-chip {
+  width: auto;
+  min-height: 30px;
+  height: auto;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+}
+
+.coa-page .coa-edit-form .group-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.coa-page .coa-edit-form .coa-actions {
+  position: sticky;
+  bottom: 0;
+  margin-top: 14px;
+  padding-top: 10px;
+  background: var(--bg-surface);
+}
+
+.coa-page .coa-field-error {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+[data-theme="dark"] .coa-page .coa-field-error {
+  color: #fca5a5;
+}
+
+.coa-page .coa-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.coa-page .coa-print-note {
+  display: none;
+}
+
+/* ---- responsive ------------------------------------------------------- */
+@media (max-width: 1280px) {
+  .coa-page .coa-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1180px) {
+  .coa-page .coa-ws-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .coa-page .coa-details {
+    position: static;
+  }
+}
+
+@media (max-width: 640px) {
+  .coa-page .coa-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .coa-page .coa-kpi {
+    min-height: 60px;
+    padding: 10px;
+  }
+
+  .coa-page .coa-kpi-value {
+    font-size: 18px;
+  }
+
+  .coa-page .coa-ws-actions,
+  .coa-page .coa-table-tools {
+    width: 100%;
+  }
+
+  .coa-page .coa-search {
+    flex: 1 1 auto;
+  }
+
+  .coa-page .coa-search input {
+    width: 100%;
+  }
+
+  .coa-page .coa-tree .coa-col-branchName,
+  .coa-page .coa-tree .coa-col-validations {
+    display: none;
+  }
+
+  .coa-page .coa-row .coa-col-code {
+    padding-left: 12px;
+  }
+
+  .coa-page .coa-col-code {
+    width: auto;
+  }
+
+  .coa-page .coa-edit-form .coa-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* a global input { height: 42px; font-weight: 800 } rule from another page's
+   stylesheet (bundled app-wide) stretched the table checkboxes and the search
+   field - their own size applies again */
+.coa-page .coa-tree input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.coa-page .coa-search input {
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  font-weight: 400;
+  box-shadow: none;
+}
+
+.coa-page .coa-filter-field input {
+  font-weight: 400;
+}
+
+/* ---- print: the filtered account list only ---------------------------- */
+@media print {
+  .coa-page .coa-ws-actions,
+  .coa-page .coa-kpis,
+  .coa-page .coa-notice,
+  .coa-page .coa-table-top,
+  .coa-page .coa-filters,
+  .coa-page .coa-table-bar,
+  .coa-page .coa-details,
+  .coa-page .coa-col-check,
+  .coa-page .coa-breadcrumb {
+    display: none !important;
+  }
+
+  .coa-page .coa-ws-body {
+    display: block;
+  }
+
+  .coa-page .coa-table-card {
+    border: none;
+    box-shadow: none;
+  }
+
+  .coa-page .coa-print-note {
+    display: block;
+    font-size: 11px;
+  }
+}

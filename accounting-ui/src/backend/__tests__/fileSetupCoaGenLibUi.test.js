@@ -69,7 +69,8 @@ describe("TC-FS-COA-UI-001 - Chart of Accounts", () => {
       expect(coa).toMatch(/const ordered = sortRecords\(data, sortKey\);\s*setAccounts\(ordered\);/);
       expect(coa).toMatch(/setAccounts\(\(prev\) => sortRecords\(prev, sortKey\)\);/);
       expect(coa).toMatch(/const viewAccounts = useMemo\(\(\) => sortRecords\(filteredAccounts, sortKey\)/);
-      expect(coa).toMatch(/records=\{viewAccounts\}/);
+      // Phase B1: the account table (grouped tree) lists viewAccounts in place of the View dialog
+      expect(coa).toMatch(/const tableGroups = useMemo\(\(\) => groupAccounts\(viewAccounts, view\), \[viewAccounts, view\]\);/);
       expect(coa).toMatch(/loadAccount\(accounts\[currentIndex - 1\]\)/);
       expect(coa).toMatch(/loadAccount\(accounts\[currentIndex \+ 1\]\)/);
       expect(coa).toMatch(/const currentIndex = accounts\.findIndex/);

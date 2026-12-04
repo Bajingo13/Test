@@ -1,14 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  FileSpreadsheet,
+  Folder,
+  FolderOpen,
+  Layers,
+  Pencil,
+  Plus,
+  Printer,
+  Receipt,
+  Scale,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  Upload,
+  Wallet,
+} from "lucide-react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
 import { matchesDateRange } from "../../utils/dateRangeFilter.mjs";
-import RecordViewModal from "../../components/RecordViewModal";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import { DEFAULT_SORT, sortOptions, sortRecords, toolbarState } from "./fileSetupRecords.mjs";
 import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
+import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText } from "./coaWorkspace.mjs";
 import "./COA.css";
 import "../../components/RecurringTemplateModal.css";
 
@@ -48,6 +69,21 @@ const EMPTY_FORM = {
   branchId: null, // Multi-Branch: null = Shared account
 };
 
+// Test Case 1 Phase B1 - the owner's Chart of Accounts workspace: summary
+// cards, a hierarchical account table and an Account Details panel. The
+// table shows real fields only (the chart stores no account type, status or
+// normal balance, and no per-account activity is audited - see the Phase B1
+// report); every action below calls the existing, permission-checked API.
+const TABLE_COLUMNS = [
+  { key: "code", label: "Code", sort: "code" },
+  { key: "title", label: "Account Title", sort: "title" },
+  { key: "accountClass", label: "Class" },
+  { key: "branchName", label: "Branch" },
+  { key: "validations", label: "Validation Rules" },
+];
+
+const KPI_ICONS = { ALL: Layers, ASSET: Wallet, LIABILITY: CreditCard, EQUITY: Scale, INCOME: TrendingUp, EXPENSE: Receipt };
+
 export default function COA() {
   const { can } = usePermissions();
   const canCreate = can("FILESETUP.COA", "CREATE");
@@ -64,19 +100,30 @@ export default function COA() {
   const [search, setSearch] = useState("");
   // Phase 5: filters the account's own account_date (a required, genuine
   // business field on chart_of_accounts - NOT a technical created_at/
-  // updated_at timestamp - see the Phase 5 audit note in the Final Report
-  // for why this is the correct field, not an invented one).
+  // updated_at timestamp).
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  // Phase B1: classification filter (cards + Filters), owning-branch filter,
+  // table view (by class / by group code), collapsed groups, row checkboxes.
+  const [classFilter, setClassFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const [view, setView] = useState("class");
+  const [collapsed, setCollapsed] = useState(() => new Set());
+  const [checked, setChecked] = useState(() => new Set());
+  const [showFilters, setShowFilters] = useState(false);
+  const [notice, setNotice] = useState(null); // { tone: "ok" | "error", text, items? }
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [groupCode, setGroupCode] = useState("");
-  const [showPicker, setShowPicker] = useState(false);
   // Display order (default Account Code ascending, natural). `accounts` is
   // kept in this order, so Previous / Next and the account opened first
   // follow it - never the import / insertion order.
   const [sortKey, setSortKey] = useState(DEFAULT_SORT);
   const importInputRef = useRef(null);
+  const detailsRef = useRef(null);
 
   // Preview/confirm import flow: selecting a file only ever calls the
   // read-only /preview endpoint. The File object is held here so
@@ -128,6 +175,7 @@ export default function COA() {
   async function loadAccounts(keepId = null) {
     try {
       setLoading(true);
+      setLoadError("");
 
       const res = await fetch(`${API_BASE}/api/coa`, {
         credentials: "include",
@@ -138,12 +186,13 @@ export default function COA() {
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert(data.message || "Failed to load accounts");
+        setLoadError(data.message || "Failed to load accounts");
         return;
       }
 
       const ordered = sortRecords(data, sortKey);
       setAccounts(ordered);
+      setChecked((prev) => new Set([...prev].filter((id) => ordered.some((a) => a.id === id))));
 
       if (ordered.length > 0) {
         const first = ordered.find((a) => keepId !== null && Number(a.id) === Number(keepId)) || ordered[0];
@@ -159,7 +208,7 @@ export default function COA() {
       }
     } catch (error) {
       console.error("LOAD COA ERROR:", error);
-      alert("Unable to connect to COA server.");
+      setLoadError("Unable to connect to the Chart of Accounts server.");
     } finally {
       setLoading(false);
     }
@@ -175,14 +224,18 @@ export default function COA() {
           .join(" ")
           .toLowerCase()
           .includes(q);
-      return matchesText && matchesDateRange(account.date, { from: dateFrom, to: dateTo });
+      const matchesClass = !classFilter || account.accountClass === classFilter;
+      const matchesOwner = !ownerFilter || ownershipValue(account) === (ownerFilter === "shared" ? "" : ownerFilter);
+      return matchesText && matchesClass && matchesOwner && matchesDateRange(account.date, { from: dateFrom, to: dateTo });
     });
-  }, [accounts, search, dateFrom, dateTo]);
+  }, [accounts, search, classFilter, ownerFilter, dateFrom, dateTo]);
 
-  // The View dialog lists accounts in the selected order (default account
-  // code, natural); `accounts` - which Previous / Next walk - is kept in the
-  // same order. Client-side only: the API order is unchanged.
+  // The table lists accounts in the selected order (default account code,
+  // natural); `accounts` - which Previous / Next walk - is kept in the same
+  // order. Client-side only: the API order is unchanged.
   const viewAccounts = useMemo(() => sortRecords(filteredAccounts, sortKey).map((a) => ({ ...a, branchName: ownershipLabel(a, branches) })), [filteredAccounts, branches, sortKey]);
+  const tableGroups = useMemo(() => groupAccounts(viewAccounts, view), [viewAccounts, view]);
+  const counts = useMemo(() => classCounts(accounts), [accounts]);
 
   const currentIndex = accounts.findIndex((item) => item.id === selectedId);
   const isEditing = mode === "add" || mode === "edit";
@@ -201,28 +254,39 @@ export default function COA() {
       validations: [...(account.validations || [])],
       groups: [...(account.groups || [])],
     });
+    setFieldErrors({});
     setMode("view");
   }
 
   function handleAdd() {
     setMode("add");
     setSelectedId(null);
+    setFieldErrors({});
+    setNotice(null);
     setForm({
       ...EMPTY_FORM,
       validations: [],
       groups: [],
     });
+    focusDetails();
   }
 
   function handleEdit() {
     if (!form.id) return;
+    setNotice(null);
     setMode("edit");
+    focusDetails();
+  }
+
+  // On narrow screens the details panel sits under the table - bring it into view.
+  function focusDetails() {
+    requestAnimationFrame(() => detailsRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
   }
 
   async function handleDelete() {
     if (!form.id) return;
 
-    const confirmDelete = window.confirm("Delete this account?");
+    const confirmDelete = window.confirm(`Delete account ${form.code} - ${form.title}?`);
     if (!confirmDelete) return;
 
     try {
@@ -236,30 +300,36 @@ export default function COA() {
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert(data.message || "Failed to delete account");
+        setNotice({ tone: "error", text: deleteRefusalText(data, form) });
         return;
       }
 
-      alert(data.message || "Account deleted successfully");
+      setNotice({ tone: "ok", text: `${form.code} - ${form.title}: ${data.message || "Account deleted successfully"}` });
       await loadAccounts();
       setMode("view");
     } catch (error) {
       console.error("DELETE COA ERROR:", error);
-      alert("Unable to delete account.");
+      setNotice({ tone: "error", text: "Unable to delete the account. Nothing was changed." });
     }
   }
 
-  function handleView() {
-    setMode("view");
-    setShowPicker(true);
-  }
-
-  // Selecting in the View dialog loads the account into the page form through
-  // the normal selection path (so Edit / Delete / Previous / Next act on it)
-  // and closes the dialog, returning the user straight to that form.
-  function pickAccount(account) {
-    loadAccount(account);
-    setShowPicker(false);
+  async function deleteChecked() {
+    const ids = [...checked];
+    if (!ids.length || bulkBusy) return;
+    if (!window.confirm(`Delete ${ids.length} selected account(s)? Accounts that are in use are not deleted.`)) return;
+    setBulkBusy(true);
+    try {
+      const out = await postBulkDelete("/api/coa/bulk-delete", ids);
+      setNotice(bulkResultText(out));
+      if (!out.error) {
+        setChecked(new Set());
+        await loadAccounts(selectedId);
+      }
+    } catch {
+      setNotice({ tone: "error", text: "Unable to connect to the server. Nothing was deleted." });
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   const selectedAccount = accounts.find((item) => item.id === selectedId) || null;
@@ -270,39 +340,19 @@ export default function COA() {
       { label: "Title", value: account.title },
       { label: "Class", value: account.accountClass },
       { label: "Branch", value: ownershipLabel(account, branches) },
-      { label: "Date", value: account.date },
+      { label: "Account Date", value: account.date },
+      { label: "Created", value: account.createdAt },
       { label: "Description", value: account.description, wide: true },
-      {
-        label: "Validation Rules",
-        wide: true,
-        value: account.validations?.length ? (
-          <span className="rvm-tags">
-            {account.validations.map((item) => (
-              <span key={item} className="rvm-tag">{item}</span>
-            ))}
-          </span>
-        ) : null,
-      },
-      {
-        label: "Group Codes",
-        wide: true,
-        value: account.groups?.length ? (
-          <span className="rvm-tags">
-            {account.groups.map((item) => (
-              <span key={item.id} className="rvm-tag">
-                {item.code}
-                {item.description ? ` - ${item.description}` : ""}
-              </span>
-            ))}
-          </span>
-        ) : null,
-      },
     ];
   }
 
   async function handleSave() {
     if (!form.code.trim() || !form.title.trim()) {
-      alert("Code and Title are required.");
+      setFieldErrors({
+        code: form.code.trim() ? "" : "Code is required.",
+        title: form.title.trim() ? "" : "Title is required.",
+      });
+      setNotice({ tone: "error", text: "Code and Title are required." });
       return;
     }
 
@@ -339,17 +389,20 @@ export default function COA() {
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert(data.message || "Failed to save account");
+        const message = data.message || "Failed to save account";
+        setFieldErrors(/code/i.test(message) && /exist|duplicate|already/i.test(message) ? { code: message } : {});
+        setNotice({ tone: "error", text: message });
         return;
       }
 
-      alert(data.message || "Account saved successfully");
+      setFieldErrors({});
+      setNotice({ tone: "ok", text: `${payload.code} - ${payload.title}: ${data.message || "Account saved successfully"}` });
 
       await loadAccounts(data.id || form.id || null);
       setMode("view");
     } catch (error) {
       console.error("SAVE COA ERROR:", error);
-      alert("Unable to save account.");
+      setNotice({ tone: "error", text: "Unable to save the account. Nothing was changed." });
     }
   }
 
@@ -364,9 +417,16 @@ export default function COA() {
         });
       }
     } else {
-      setForm({ ...EMPTY_FORM, validations: [], groups: [] });
+      const first = accounts[0];
+      if (first) {
+        setSelectedId(first.id);
+        setForm({ ...first, validations: [...(first.validations || [])], groups: [...(first.groups || [])] });
+      } else {
+        setForm({ ...EMPTY_FORM, validations: [], groups: [] });
+      }
     }
 
+    setFieldErrors({});
     setMode("view");
   }
 
@@ -412,7 +472,7 @@ export default function COA() {
     );
 
     if (alreadyExists) {
-      alert("This group code is already added.");
+      setNotice({ tone: "error", text: `Group code ${selectedGroup.groupCode} is already added to this account.` });
       return;
     }
 
@@ -449,7 +509,7 @@ export default function COA() {
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert("Failed to generate template");
+        setNotice({ tone: "error", text: "Failed to generate the import template." });
         return;
       }
 
@@ -460,9 +520,10 @@ export default function COA() {
       link.download = "Chart_of_Accounts_Template.xlsx";
       link.click();
       URL.revokeObjectURL(url);
+      setNotice({ tone: "ok", text: "Import template downloaded (Chart_of_Accounts_Template.xlsx)." });
     } catch (error) {
       console.error("DOWNLOAD COA TEMPLATE ERROR:", error);
-      alert("Unable to download template.");
+      setNotice({ tone: "error", text: "Unable to download the import template." });
     }
   }
 
@@ -557,342 +618,600 @@ export default function COA() {
     setImportResult(null);
   }
 
-  return (
-    <div className="coa-page">
-      <div className="coa-layout">
-        <section className="coa-main-panel">
-          <div className="coa-header">
-            <div>
-              <p className="coa-mini-label">Astrea Blue</p>
-              <h1>Chart of Accounts</h1>
-              <p className="coa-subtext">
-                Modern account maintenance module for your accounting system.
-              </p>
-            </div>
+  function toggleGroup(key) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
-            <div className="coa-toolbar">
-              {canCreate ? (
-                <button type="button" className="btn btn-primary" onClick={handleAdd}>
-                  Add
-                </button>
-              ) : null}
-              {canEditPerm ? (
-                <button type="button" className="btn" onClick={handleEdit} disabled={!toolbar.canEdit}>
-                  Edit
-                </button>
-              ) : null}
-              {canDeletePerm ? (
-                <button type="button" className="btn btn-danger" onClick={handleDelete} disabled={!toolbar.canDelete}>
-                  Delete
-                </button>
-              ) : null}
-              <button type="button" className="btn" onClick={handleView}>
-                View
+  function toggleChecked(id) {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const visibleIds = viewAccounts.map((a) => a.id);
+  const allVisibleChecked = visibleIds.length > 0 && visibleIds.every((id) => checked.has(id));
+  const filtersActive = Boolean(classFilter || ownerFilter || dateFrom || dateTo || search.trim());
+  const selectableRows = canDeletePerm && !isEditing;
+  const sortDir = (col) => (sortKey === `${col}-asc` ? "ascending" : sortKey === `${col}-desc` ? "descending" : "none");
+
+  function clearFilters() {
+    setSearch("");
+    setClassFilter("");
+    setOwnerFilter("");
+    setDateFrom("");
+    setDateTo("");
+  }
+
+  return (
+    <div className="coa-page coa-workspace">
+      {/* ---- page header: breadcrumb, title, actions (owner's reference) ---- */}
+      <header className="coa-ws-header">
+        <div className="coa-ws-heading">
+          <h1>Chart of Accounts</h1>
+          <p className="coa-subtext">Manage your account structure and classification.</p>
+          <nav className="coa-breadcrumb" aria-label="Breadcrumb">
+            <span>Accounting</span>
+            <ChevronRight size={13} aria-hidden="true" />
+            <span aria-current="page">Chart of Accounts</span>
+          </nav>
+        </div>
+
+        <div className="coa-toolbar coa-ws-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => window.print()} data-testid="coa-print">
+            <Printer size={15} aria-hidden="true" /> Print
+          </button>
+          {canCreate ? (
+            <button type="button" className="btn" onClick={triggerImport} disabled={!toolbar.canImport} data-testid="coa-import">
+              <Upload size={15} aria-hidden="true" /> {previewLoading ? "Reading file..." : "Import"}
+            </button>
+          ) : null}
+          <button type="button" className="btn" onClick={downloadTemplate} data-testid="coa-template">
+            <FileSpreadsheet size={15} aria-hidden="true" /> Generate Template
+          </button>
+          {canCreate ? (
+            <button type="button" className="btn btn-primary" onClick={handleAdd}>
+              <Plus size={15} aria-hidden="true" /> Add Account
+            </button>
+          ) : null}
+          <input
+            type="file"
+            ref={importInputRef}
+            accept=".csv,.xlsx"
+            style={{ display: "none" }}
+            onChange={handleImportFileChange}
+            aria-label="Choose a Chart of Accounts file to import"
+          />
+        </div>
+      </header>
+
+      {/* ---- classification summary cards (real counts; a card filters the table) ---- */}
+      <section className="coa-kpis" aria-label="Accounts by classification">
+        {[{ key: "ALL", label: "Total Accounts", count: counts.total }, ...CLASS_GROUPS.map((g) => ({ key: g.key, label: g.card, count: counts[g.key] || 0 }))].map((c) => {
+          const Icon = KPI_ICONS[c.key];
+          const active = c.key === "ALL" ? !classFilter : classFilter === c.key;
+          return (
+            <button
+              key={c.key}
+              type="button"
+              className={`coa-kpi coa-kpi-${c.key.toLowerCase()}${active ? " is-active" : ""}`}
+              aria-pressed={active}
+              onClick={() => setClassFilter(c.key === "ALL" ? "" : classFilter === c.key ? "" : c.key)}
+              data-testid={`coa-kpi-${c.key.toLowerCase()}`}
+              title={c.key === "ALL" ? "Show every class" : `Show only ${c.label}`}
+            >
+              <span className="coa-kpi-icon" aria-hidden="true"><Icon size={18} /></span>
+              <span className="coa-kpi-text">
+                <span className="coa-kpi-label">{c.label}</span>
+                <strong className="coa-kpi-value">{loading && !accounts.length ? "-" : c.count}</strong>
+              </span>
+            </button>
+          );
+        })}
+      </section>
+
+      {notice ? (
+        <div className={`coa-notice coa-notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"} data-testid="coa-notice">
+          <span>{notice.text}</span>
+          {notice.items?.length ? (
+            <ul>
+              {notice.items.map((t, i) => <li key={i}>{t}</li>)}
+            </ul>
+          ) : null}
+          <button type="button" className="coa-notice-close" onClick={() => setNotice(null)} aria-label="Dismiss message">×</button>
+        </div>
+      ) : null}
+
+      <div className="coa-ws-body">
+        {/* ---- the account table ---- */}
+        <section className="coa-table-card" aria-label="Accounts" data-testid="coa-table-card">
+          <div className="coa-table-top">
+            <div className="coa-tabs" role="tablist" aria-label="Group accounts">
+              <button type="button" role="tab" aria-selected={view === "class"} className={view === "class" ? "is-active" : ""} onClick={() => setView("class")} data-testid="coa-tab-class">
+                All Accounts
               </button>
-              <button type="button" className="btn" onClick={() => window.print()}>
-                Print
+              <button type="button" role="tab" aria-selected={view === "group"} className={view === "group" ? "is-active" : ""} onClick={() => setView("group")} data-testid="coa-tab-group">
+                By Group Code
               </button>
-              <button type="button" className="btn" onClick={handlePrevious} disabled={!toolbar.canPrevious}>
-                Previous
+            </div>
+            <div className="coa-table-tools">
+              <label className="coa-search">
+                <Search size={15} aria-hidden="true" />
+                <span className="coa-sr-only">Search accounts by code, title or class</span>
+                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search accounts..." data-testid="coa-search" />
+              </label>
+              <button type="button" className={`btn coa-filter-btn${showFilters || filtersActive ? " is-active" : ""}`} onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters} aria-controls="coa-filters" data-testid="coa-filters-toggle">
+                <SlidersHorizontal size={15} aria-hidden="true" /> Filters
               </button>
-              <button type="button" className="btn" onClick={handleNext} disabled={!toolbar.canNext}>
-                Next
-              </button>
-              <button type="button" className="btn" onClick={downloadTemplate}>
-                Generate Template
-              </button>
-              {canCreate ? (
-                <button type="button" className="btn" onClick={triggerImport} disabled={!toolbar.canImport}>
-                  {previewLoading ? "Reading file..." : "Import"}
-                </button>
-              ) : null}
-              <input
-                type="file"
-                ref={importInputRef}
-                accept=".csv,.xlsx"
-                style={{ display: "none" }}
-                onChange={handleImportFileChange}
-              />
             </div>
           </div>
 
-          <RecordViewModal
-            open={showPicker}
-            onClose={() => setShowPicker(false)}
-            title="View Accounts"
-            subtitle="Select an account to open it."
-            searchValue={search}
-            onSearchChange={setSearch}
-            searchPlaceholder="Search code or title"
-            filters={
+          {showFilters ? (
+            <div className="coa-filters" id="coa-filters" data-testid="coa-filters">
+              <label className="coa-filter-field">
+                Class
+                <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} data-testid="coa-class-filter">
+                  <option value="">All classes</option>
+                  {CLASS_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label className="coa-filter-field">
+                Branch
+                <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} data-testid="coa-owner-filter">
+                  <option value="">All branches</option>
+                  <option value="shared">Shared</option>
+                  {ownershipOptions(branches).filter((o) => o.value).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              <label className="coa-filter-field">
+                Sort
+                <select value={sortKey} onChange={(e) => setSortKey(e.target.value)} aria-label="Sort accounts" data-testid="coa-sort">
+                  {sortOptions("Title").map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="coa-filter-field">
+                From
+                <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="Filter from account date" />
+              </label>
+              <label className="coa-filter-field">
+                To
+                <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label="Filter to account date" />
+              </label>
+              <button type="button" className="btn btn-ghost" onClick={clearFilters} disabled={!filtersActive} data-testid="coa-clear-filters">Clear</button>
+            </div>
+          ) : null}
+
+          <div className="coa-table-bar">
+            <span className="coa-result-count" role="status" data-testid="coa-result-count">
+              {viewAccounts.length} of {accounts.length} account(s){filtersActive ? " match the filters" : ""}
+            </span>
+            <span className="coa-table-bar-actions">
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set())} disabled={!collapsed.size} data-testid="coa-expand-all">Expand all</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => setCollapsed(new Set(tableGroups.map((g) => g.key)))} disabled={!tableGroups.length || collapsed.size === tableGroups.length} data-testid="coa-collapse-all">Collapse all</button>
+              {selectableRows && checked.size ? (
+                <button type="button" className="btn btn-danger btn-small" onClick={deleteChecked} disabled={bulkBusy} data-testid="coa-delete-selected">
+                  <Trash2 size={14} aria-hidden="true" /> {bulkBusy ? "Deleting..." : `Delete selected (${checked.size})`}
+                </button>
+              ) : null}
+            </span>
+          </div>
+
+          <div className="coa-tree-wrap" tabIndex={-1}>
+            <table className="coa-tree" aria-label="Chart of Accounts" aria-busy={loading}>
+              <thead>
+                <tr>
+                  {selectableRows ? (
+                    <th className="coa-col-check">
+                      <input type="checkbox" checked={allVisibleChecked} onChange={() => setChecked(allVisibleChecked ? new Set() : new Set(visibleIds))} aria-label="Select every listed account" data-testid="coa-check-all" />
+                    </th>
+                  ) : null}
+                  {TABLE_COLUMNS.map((col) => (
+                    <th key={col.key} className={`coa-col-${col.key}`} aria-sort={col.sort ? sortDir(col.sort) : undefined}>
+                      {col.sort ? (
+                        <button type="button" className="coa-sort-btn" onClick={() => setSortKey((k) => toggleSortKey(k, col.sort))} data-testid={`coa-sort-${col.sort}`}>
+                          {col.label}
+                          <span className="coa-sort-mark" aria-hidden="true">{sortDir(col.sort) === "ascending" ? "▲" : sortDir(col.sort) === "descending" ? "▼" : "↕"}</span>
+                        </button>
+                      ) : (
+                        col.label
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {loadError ? (
+                <tbody>
+                  <tr><td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty" role="alert">{loadError} <button type="button" className="btn btn-small" onClick={() => loadAccounts(selectedId)}>Try again</button></td></tr>
+                </tbody>
+              ) : loading && !accounts.length ? (
+                <tbody>
+                  <tr><td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty" role="status">Loading accounts...</td></tr>
+                </tbody>
+              ) : !viewAccounts.length ? (
+                <tbody>
+                  <tr>
+                    <td colSpan={TABLE_COLUMNS.length + 1} className="coa-empty">
+                      {accounts.length ? <>No accounts match the search or filters. <button type="button" className="btn btn-small" onClick={clearFilters}>Clear filters</button></> : "No accounts yet."}
+                    </td>
+                  </tr>
+                </tbody>
+              ) : (
+                tableGroups.map((group) => {
+                  const open = !collapsed.has(group.key);
+                  const FolderIcon = open ? FolderOpen : Folder;
+                  return (
+                    <tbody key={group.key} className="coa-group" data-testid="coa-group" data-group={group.key}>
+                      <tr className="coa-group-row">
+                        <td colSpan={TABLE_COLUMNS.length + (selectableRows ? 1 : 0)}>
+                          <button type="button" className="coa-group-toggle" onClick={() => toggleGroup(group.key)} aria-expanded={open} data-testid="coa-group-toggle">
+                            {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+                            <FolderIcon size={15} className={`coa-folder coa-folder-${group.tone}`} aria-hidden="true" />
+                            <span className="coa-group-code">{group.code}</span>
+                            <span className="coa-group-label">{group.label}</span>
+                            <span className="coa-group-count">{group.rows.length}</span>
+                          </button>
+                        </td>
+                      </tr>
+                      {open
+                        ? group.rows.map((account) => {
+                            const isSelected = account.id === selectedId && !isEditing;
+                            return (
+                              <tr
+                                key={`${group.key}-${account.id}`}
+                                className={`coa-row${isSelected ? " is-selected" : ""}`}
+                                aria-selected={isSelected}
+                                onClick={() => !isEditing && loadAccount(account)}
+                                data-testid="coa-row"
+                                data-code={account.code}
+                              >
+                                {selectableRows ? (
+                                  <td className="coa-col-check" onClick={(e) => e.stopPropagation()}>
+                                    <input type="checkbox" checked={checked.has(account.id)} onChange={() => toggleChecked(account.id)} aria-label={`Select ${account.code} ${account.title}`} />
+                                  </td>
+                                ) : null}
+                                <td className="coa-col-code">
+                                  <button type="button" className="coa-code-btn" onClick={(e) => { e.stopPropagation(); loadAccount(account); }} disabled={isEditing} aria-label={`Show details of ${account.code} ${account.title}`}>
+                                    {account.code}
+                                  </button>
+                                </td>
+                                <td className="coa-col-title">{account.title}</td>
+                                <td className="coa-col-accountClass"><span className={`coa-class-chip coa-class-${String(account.accountClass).toLowerCase()}`}>{account.accountClass}</span></td>
+                                <td className="coa-col-branchName"><span className={account.branchId ? "coa-owner-chip is-branch" : "coa-owner-chip"}>{account.branchName}</span></td>
+                                <td className="coa-col-validations">
+                                  {account.validations?.length ? (
+                                    <span className="coa-rule-chips">
+                                      {account.validations.slice(0, 2).map((v) => <span key={v} className="coa-rule-chip">{v}</span>)}
+                                      {account.validations.length > 2 ? <span className="coa-rule-more" title={account.validations.slice(2).join(", ")}>+{account.validations.length - 2}</span> : null}
+                                    </span>
+                                  ) : <span className="coa-muted">-</span>}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        : null}
+                    </tbody>
+                  );
+                })
+              )}
+            </table>
+          </div>
+        </section>
+
+        {/* ---- Account Details (view) / Add-Edit form ---- */}
+        <aside className="coa-details" ref={detailsRef} aria-label={isEditing ? (mode === "add" ? "Add account" : "Edit account") : "Account details"} data-testid="coa-details">
+          <div className="coa-details-head">
+            <h2>{mode === "add" ? "Add Account" : mode === "edit" ? "Edit Account" : "Account Details"}</h2>
+            <div className="coa-details-nav">
+              <button type="button" className="btn btn-icon" onClick={handlePrevious} disabled={!toolbar.canPrevious} aria-label="Previous account" title="Previous account">
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <button type="button" className="btn btn-icon" onClick={handleNext} disabled={!toolbar.canNext} aria-label="Next account" title="Next account">
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+              {canEditPerm ? (
+                <button type="button" className="btn" onClick={handleEdit} disabled={!toolbar.canEdit}>
+                  <Pencil size={14} aria-hidden="true" /> Edit
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {!isEditing ? (
+            selectedAccount ? (
               <>
-                <label className="rvm-filter">
-                  Sort
-                  <select value={sortKey} onChange={(e) => setSortKey(e.target.value)} aria-label="Sort accounts" data-testid="coa-sort">
-                    {sortOptions("Title").map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
+                <div className="coa-identity">
+                  <span className="coa-identity-code">{selectedAccount.code}</span>
+                  <span className="coa-identity-title">{selectedAccount.title}</span>
+                  <span className={selectedAccount.branchId ? "coa-owner-chip is-branch" : "coa-owner-chip"}>{ownershipLabel(selectedAccount, branches)}</span>
+                </div>
+                <dl className="coa-facts" data-testid="coa-facts">
+                  {getAccountDetails(selectedAccount).filter((d) => d.label !== "Title").map((d) => (
+                    <div key={d.label} className={d.wide ? "is-wide" : ""}>
+                      <dt>{d.label}</dt>
+                      <dd>{d.value || <span className="coa-muted">-</span>}</dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <div className="coa-panel-section">
+                  <h3>Validation Rules <span className="coa-count">{selectedAccount.validations?.length || 0}</span></h3>
+                  {/* every rule, the account's own highlighted (owner's reference) */}
+                  <ul className="coa-rule-list" data-testid="coa-detail-rules" aria-label="Validation rules (highlighted = assigned)">
+                    {VALIDATION_OPTIONS.map((v) => {
+                      const on = (selectedAccount.validations || []).includes(v);
+                      return (
+                        <li key={v} className={on ? "coa-rule-chip is-on" : "coa-rule-chip is-off"} data-on={on ? "true" : "false"}>
+                          {on ? <span className="coa-sr-only">Assigned: </span> : null}
+                          {v}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {(selectedAccount.validations || []).some((v) => !VALIDATION_OPTIONS.includes(v)) ? (
+                    <p className="coa-muted">Also assigned: {(selectedAccount.validations || []).filter((v) => !VALIDATION_OPTIONS.includes(v)).join(", ")}</p>
+                  ) : null}
+                </div>
+
+                <div className="coa-panel-section">
+                  <h3>Group Codes <span className="coa-count">{selectedAccount.groups?.length || 0}</span></h3>
+                  {selectedAccount.groups?.length ? (
+                    <ul className="coa-group-list">
+                      {selectedAccount.groups.map((g) => (
+                        <li key={g.id}><strong>{g.code}</strong>{g.description ? ` - ${g.description}` : ""}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="coa-muted">No group codes.</p>
+                  )}
+                </div>
+
+                <div className="coa-panel-foot">
+                  {canDeletePerm ? (
+                    <button type="button" className="btn btn-danger" onClick={handleDelete} disabled={!toolbar.canDelete}>
+                      <Trash2 size={14} aria-hidden="true" /> Delete account
+                    </button>
+                  ) : null}
+                  <span className="coa-muted">Accounts used by transactions, beginning balances or setup records cannot be deleted.</span>
+                </div>
+              </>
+            ) : (
+              <p className="coa-muted coa-details-empty">{loading ? "Loading..." : accounts.length ? "Select an account to see its details." : "No accounts yet."}</p>
+            )
+          ) : (
+            <form className="coa-card coa-edit-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }} noValidate>
+              <div className="coa-grid">
+                <div className="field">
+                  <label htmlFor="coa-code">
+                    Code <span className="fs-required" aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="coa-code"
+                    aria-required="true"
+                    aria-invalid={fieldErrors.code ? "true" : undefined}
+                    aria-describedby={fieldErrors.code ? "coa-code-error" : undefined}
+                    value={form.code}
+                    disabled={!isEditing}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, code: e.target.value }))
+                    }
+                  />
+                  {fieldErrors.code ? <span id="coa-code-error" className="coa-field-error">{fieldErrors.code}</span> : null}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="coa-date">Date</label>
+                  <input
+                    id="coa-date"
+                    type="date"
+                    value={form.date}
+                    disabled={!isEditing}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, date: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div className="field field-wide">
+                  <label htmlFor="coa-title">
+                    Title <span className="fs-required" aria-hidden="true">*</span>
+                  </label>
+                  <AutoResizeTextarea
+                    id="coa-title"
+                    aria-required="true"
+                    aria-invalid={fieldErrors.title ? "true" : undefined}
+                    aria-describedby={fieldErrors.title ? "coa-title-error" : undefined}
+                    value={form.title}
+                    disabled={!isEditing}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                  />
+                  {fieldErrors.title ? <span id="coa-title-error" className="coa-field-error">{fieldErrors.title}</span> : null}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="coa-class">Class</label>
+                  <select
+                    id="coa-class"
+                    value={form.accountClass}
+                    disabled={!isEditing}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        accountClass: e.target.value,
+                      }))
+                    }
+                  >
+                    {CLASS_OPTIONS.map((item) => (
+                      <option key={item}>{item}</option>
                     ))}
                   </select>
-                </label>
-                <label className="rvm-filter">
-                  From
-                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="Filter from account date" />
-                </label>
-                <label className="rvm-filter">
-                  To
-                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label="Filter to account date" />
-                </label>
-                {(dateFrom || dateTo) && (
-                  <button type="button" className="rvm-filter-clear" onClick={() => { setDateFrom(""); setDateTo(""); }}>
-                    Clear Dates
-                  </button>
-                )}
-              </>
-            }
-            columns={[
-              { key: "code", label: "Code" },
-              { key: "title", label: "Title" },
-              { key: "accountClass", label: "Class" },
-              { key: "branchName", label: "Branch" },
-              { key: "date", label: "Date" },
-            ]}
-            records={viewAccounts}
-            loading={loading}
-            emptyMessage="No accounts found."
-            selectedId={selectedId}
-            onSelect={pickAccount}
-            selectedRecord={selectedAccount}
-            detailsTitle="Selected Account"
-            getDetails={getAccountDetails}
-            bulkDelete={canDeletePerm && !isEditing ? {
-              noun: "account(s)",
-              onDelete: async (ids) => {
-                const out = await postBulkDelete("/api/coa/bulk-delete", ids);
-                if (!out.error) await loadAccounts(selectedId);
-                return out;
-              },
-            } : null}
-          />
+                </div>
 
-          <div className="coa-card">
-            <div className="coa-grid">
-              <div className="field">
-                <label htmlFor="coa-code">
-                  Code <span className="fs-required" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="coa-code"
-                  aria-required="true"
-                  value={form.code}
-                  disabled={!isEditing}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, code: e.target.value }))
-                  }
-                />
+                <div className="field">
+                  <label htmlFor="coa-branch">Branch</label>
+                  <select
+                    id="coa-branch"
+                    value={ownershipValue(form)}
+                    disabled={!isEditing}
+                    onChange={(e) => setForm((prev) => ({ ...prev, branchId: branchIdPayload(e.target.value) }))}
+                  >
+                    {ownershipOptions(branches).map((o) => (
+                      <option key={o.value || "shared"} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div className="field">
-                <label htmlFor="coa-date">Date</label>
-                <input
-                  id="coa-date"
-                  type="date"
-                  value={form.date}
-                  disabled={!isEditing}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, date: e.target.value }))
-                  }
-                />
+              <div className="section-block">
+                <div className="section-title-row">
+                  <h3>Validation Rules</h3>
+                  <span>{form.validations.length} selected</span>
+                </div>
+
+                <div className="validation-grid">
+                  {VALIDATION_OPTIONS.map((item) => {
+                    const checked = form.validations.includes(item);
+
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        disabled={!isEditing}
+                        aria-pressed={checked}
+                        className={
+                          checked ? "validation-chip active" : "validation-chip"
+                        }
+                        onClick={() => toggleValidation(item)}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="field field-wide">
-                <label htmlFor="coa-title">
-                  Title <span className="fs-required" aria-hidden="true">*</span>
-                </label>
-                <AutoResizeTextarea
-                  id="coa-title"
-                  aria-required="true"
-                  value={form.title}
-                  disabled={!isEditing}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, title: e.target.value }))
-                  }
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="coa-class">Class</label>
-                <select
-                  id="coa-class"
-                  value={form.accountClass}
+              <div className="section-block">
+                <h3 id="coa-description-label">Description</h3>
+                <textarea
+                  aria-labelledby="coa-description-label"
+                  rows="3"
+                  value={form.description}
                   disabled={!isEditing}
                   onChange={(e) =>
                     setForm((prev) => ({
                       ...prev,
-                      accountClass: e.target.value,
+                      description: e.target.value,
                     }))
                   }
-                >
-                  {CLASS_OPTIONS.map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
+                  placeholder="Enter account description"
+                />
               </div>
 
-              <div className="field">
-                <label htmlFor="coa-branch">Branch</label>
-                <select
-                  id="coa-branch"
-                  value={ownershipValue(form)}
-                  disabled={!isEditing}
-                  onChange={(e) => setForm((prev) => ({ ...prev, branchId: branchIdPayload(e.target.value) }))}
-                >
-                  {ownershipOptions(branches).map((o) => (
-                    <option key={o.value || "shared"} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
+              <div className="section-block group-section">
+                <div className="section-title-row">
+                  <div>
+                    <h3>Group Codes</h3>
+                    <p className="group-subtext">
+                      Assign group codes from the database to the selected account.
+                    </p>
+                  </div>
+                </div>
 
-            <div className="section-block">
-              <div className="section-title-row">
-                <h3>Validation Rules</h3>
-                <span>{form.validations.length} selected</span>
-              </div>
+                <div className="group-form">
+                  <select
+                    aria-label="Group Code"
+                    value={groupCode}
+                    disabled={!isEditing}
+                    onChange={(e) => setGroupCode(e.target.value)}
+                  >
+                    <option value="">Select Group Code</option>
 
-              <div className="validation-grid">
-                {VALIDATION_OPTIONS.map((item) => {
-                  const checked = form.validations.includes(item);
+                    {groupCodeOptions
+                      .filter((item) => item.status === "ACTIVE")
+                      .map((item) => (
+                        <option key={item.id} value={item.groupCode}>
+                          {item.groupCode} - {item.groupDescription}
+                        </option>
+                      ))}
+                  </select>
 
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      disabled={!isEditing}
-                      aria-pressed={checked}
-                      className={
-                        checked ? "validation-chip active" : "validation-chip"
-                      }
-                      onClick={() => toggleValidation(item)}
-                    >
-                      {item}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                  <button
+                    className="btn btn-dark"
+                    type="button"
+                    disabled={!isEditing || !groupCode}
+                    onClick={addGroupCode}
+                  >
+                    Insert
+                  </button>
+                </div>
 
-            <div className="section-block">
-              <h3 id="coa-description-label">Description</h3>
-              <textarea
-                aria-labelledby="coa-description-label"
-                rows="4"
-                value={form.description}
-                disabled={!isEditing}
-                onChange={(e) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    description: e.target.value,
-                  }))
-                }
-                placeholder="Enter account description"
-              />
-            </div>
+                <div className="table-wrap">
+                  <table className="coa-table">
+                    <thead>
+                      <tr>
+                        <th>Group Code</th>
+                        <th>Description</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
 
-            <div className="section-block group-section">
-              <div className="section-title-row">
-                <div>
-                  <h3>Group Codes</h3>
-                  <p className="group-subtext">
-                    Assign group codes from the database to the selected account.
-                  </p>
+                    <tbody>
+                      {form.groups.length > 0 ? (
+                        form.groups.map((item) => (
+                          <tr key={item.id}>
+                            <td>{item.code}</td>
+                            <td>{item.description}</td>
+                            <td>
+                              <button
+                                className="btn btn-danger btn-small"
+                                type="button"
+                                disabled={!isEditing}
+                                onClick={() => removeGroupCode(item.id)}
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan="3" className="empty-cell">
+                            No group codes yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
-              <div className="group-form">
-                <select
-                  aria-label="Group Code"
-                  value={groupCode}
-                  disabled={!isEditing}
-                  onChange={(e) => setGroupCode(e.target.value)}
-                >
-                  <option value="">Select Group Code</option>
-
-                  {groupCodeOptions
-                    .filter((item) => item.status === "ACTIVE")
-                    .map((item) => (
-                      <option key={item.id} value={item.groupCode}>
-                        {item.groupCode} - {item.groupDescription}
-                      </option>
-                    ))}
-                </select>
-
-                <button
-                  className="btn btn-dark"
-                  type="button"
-                  disabled={!isEditing || !groupCode}
-                  onClick={addGroupCode}
-                >
-                  Insert Group Code
-                </button>
-              </div>
-
-              <div className="table-wrap">
-                <table className="coa-table">
-                  <thead>
-                    <tr>
-                      <th>Group Code</th>
-                      <th>Description</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {form.groups.length > 0 ? (
-                      form.groups.map((item) => (
-                        <tr key={item.id}>
-                          <td>{item.code}</td>
-                          <td>{item.description}</td>
-                          <td>
-                            <button
-                              className="btn btn-danger btn-small"
-                              type="button"
-                              disabled={!isEditing}
-                              onClick={() => removeGroupCode(item.id)}
-                            >
-                              Remove
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan="3" className="empty-cell">
-                          No group codes yet.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {isEditing && (
               <div className="coa-actions">
                 <button className="btn" type="button" onClick={handleCancel}>
                   Cancel
                 </button>
                 <button
                   className="btn btn-primary"
-                  type="button"
-                  onClick={handleSave}
+                  type="submit"
                 >
                   Save Account
                 </button>
               </div>
-            )}
-          </div>
-        </section>
+            </form>
+          )}
+        </aside>
       </div>
+
+      <p className="coa-print-note">Chart of Accounts - {viewAccounts.length} account(s){filtersActive ? " (filtered view)" : ""}.</p>
 
       {previewFile && (
         <div className="rtm-overlay" onClick={(e) => e.target === e.currentTarget && !confirming && closeImportPreview()}>

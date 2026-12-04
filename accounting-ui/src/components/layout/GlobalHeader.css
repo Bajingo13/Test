@@ -221,3 +221,19 @@
     width: 100%;
   }
 }
+
+/* Test Case 1 Phase B1: printing a page prints the page, not the app shell
+   (sidebar, global header); the content uses the full sheet width. */
+@media print {
+  .app-header,
+  .sidebar,
+  .sidebar-backdrop {
+    display: none !important;
+  }
+
+  .app-main--sidebar-open,
+  .app-main--sidebar-collapsed {
+    margin-left: 0 !important;
+    padding: 0 !important;
+  }
+}
