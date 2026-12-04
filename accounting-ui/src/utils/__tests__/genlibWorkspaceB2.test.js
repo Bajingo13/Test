@@ -88,11 +88,88 @@ describe("balances, company, messages", () => {
   });
 });
 
-describe("GenLib.jsx - the owner's workspace, real data and real actions only", () => {
-  test("breadcrumb, title, description and header actions", () => {
+describe("summary, trend and quick actions from real statement rows (visual correction)", () => {
+  const T = "2026-12-04";
+  test("monthKeys: the 12 months ending with today's month, oldest first; the 12 before them with an offset", () => {
+    const k = W.monthKeys(T, 12);
+    expect(k[0]).toBe("2026-01");
+    expect(k[11]).toBe("2026-12");
+    expect(W.monthKeys(T, 12, 12)[0]).toBe("2025-01");
+    expect(W.monthKeys("2026-02-10", 3)).toEqual(["2025-12", "2026-01", "2026-02"]);
+  });
+
+  test("one statement request covers 24 months (last 12 + prior 12)", () => {
+    expect(W.statementWindow(T)).toEqual({ from: "2025-01-01", to: T });
+  });
+
+  test("AR: billings = invoices + AR beginning (the AR Billings & Collections rule), collections = ORs, memos are 'other'; nothing invented", () => {
+    const body = { rows: [
+      { transactionDate: "2025-03-10", sourceType: "INV", debit: 100, credit: 0 },
+      { transactionDate: "2026-01-05", sourceType: "INV", debit: 1000, credit: 0 },
+      { transactionDate: "2026-01-20", sourceType: "OR", debit: 0, credit: 400 },
+      { transactionDate: "2026-02-01", sourceType: "AR BEGINNING", debit: 50, credit: 0 },
+      { transactionDate: "2026-03-01", sourceType: "CREDIT MEMO", debit: 0, credit: 30 },
+      { transactionDate: "2026-03-02", sourceType: "CREDIT MEMO REVERSAL", debit: 30, credit: 0 },
+      { transactionDate: "2026-12-04", sourceType: "INV", debit: 200.25, credit: 0 },
+    ] };
+    const s = W.statementSummary(body, { kind: "AR", today: T });
+    expect(s.ytd).toEqual({ billed: 1250.25, settled: 400, other: 0, net: 850.25 });
+    expect(s.months.find((m) => m.key === "2026-01").total).toBe(1000);
+    expect(s.months.find((m) => m.key === "2026-12")).toEqual({ key: "2026-12", label: "Dec", year: "2026", total: 200.25 });
+    expect(s.last12).toBe(1250.25);
+    expect(s.prior12).toBe(100);
+    expect(s.changePct).toBe(1150);
+    expect(s.avgMonthly).toBe(104.19);
+  });
+
+  test("AP: payables = APVs (credit side), payments = CVs; no prior year -> no change % (never a made-up 0%)", () => {
+    const s = W.statementSummary({ rows: [{ transactionDate: "2026-06-01", sourceType: "APV", debit: 0, credit: 500 }, { transactionDate: "2026-07-01", sourceType: "CV", debit: 200, credit: 0 }] }, { kind: "AP", today: T });
+    expect(s.ytd).toEqual({ billed: 500, settled: 200, other: 0, net: 300 });
+    expect(s.changePct).toBeNull();
+    expect(W.statementSummary({}, { kind: "AR", today: T }).last12).toBe(0);
+  });
+
+  test("axis helpers", () => {
+    expect(W.niceCeiling(46656)).toBe(50000);
+    expect(W.niceCeiling(0)).toBe(0);
+    expect(W.niceCeiling(2100)).toBe(2500);
+    expect(W.compactAmount(50000)).toBe("50K");
+    expect(W.compactAmount(1250000)).toBe("1.3M");
+    expect(W.compactAmount(25000)).toBe("25K");
+    expect(W.displayDate("2026-11-27 18:10:14")).toEqual({ date: "Nov 27, 2026", time: "18:10" });
+    expect(W.displayDate("")).toEqual({ date: "-", time: "" });
+  });
+
+  test("quick actions: existing pages only, filtered by the user's permissions; none for other party types", () => {
+    const all = () => true;
+    expect(W.quickActionsFor("AR", all).map((a) => a.label)).toEqual(["Invoice List", "Quotation List", "AR Aging", "Statement of Account"]);
+    expect(W.quickActionsFor("AP", all).map((a) => a.path)).toEqual(["/transactions/apv", "/transactions/purchase-order", null, "/reports/ap-statement-of-accounts"]);
+    expect(W.quickActionsFor("AR", (m) => m === "REPORTS.AR").map((a) => a.key)).toEqual(["aging", "statement"]);
+    expect(W.quickActionsFor(null, all)).toEqual([]);
+    // no tile claims to create a document or preselect the party
+    for (const a of [...W.quickActionsFor("AR", all), ...W.quickActionsFor("AP", all)]) expect(a.label).not.toMatch(/^Create|Send Email|View Transactions/);
+  });
+});
+
+describe("GenLib.jsx - the owner's workspace (TEST CASE 1 p.20), real data and real actions only", () => {
+  test("breadcrumb, title, description; header actions in the reference order More / Delete / Print / Save (split)", () => {
     expect(gl).toMatch(/<nav className="gl-breadcrumb" aria-label="Breadcrumb">/);
     expect(gl).toMatch(/<h1>General Libraries<\/h1>/);
-    for (const id of ["gl-print", "gl-template", "gl-import", "gl-save", "gl-cancel"]) expect(gl).toContain(`data-testid="${id}"`);
+    const order = ['data-testid="gl-more"', 'onClick={handleDelete}', 'data-testid="gl-print"', 'data-testid="gl-save"', 'data-testid="gl-save-options"'].map((s) => gl.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const id of ["gl-template", "gl-import", "gl-cancel", "gl-save-new"]) expect(gl).toContain(`data-testid="${id}"`);
+  });
+
+  test("Save works on the real form: enabled only with unsaved changes, gated by CREATE (new) / EDIT (existing); fields editable only for users who may write", () => {
+    expect(gl).toMatch(/const isDirty = mode === "add" \|\| mode === "edit";/);
+    expect(gl).toMatch(/const isEditing = isDirty \|\| \(Boolean\(form\.id\) && canEditPerm\);/);
+    expect(gl).toMatch(/const canSave = mode === "add" \? canCreate : canEditPerm;/);
+    expect(gl).toMatch(/onClick=\{handleSave\} disabled=\{!isDirty \|\| saving\}/);
+    expect(gl).toMatch(/setMode\(\(m\) => \(m === "view" \? "edit" : m\)\);/);
+    // unsaved changes are never silently dropped
+    expect(gl).toMatch(/function confirmDiscard\(\) \{\s*return !isDirty \|\| window\.confirm\("Discard your unsaved changes\?"\);/);
+    expect(gl).toMatch(/useActiveBranchDirtyGuard\("genlib-form", mode === "add" \|\| mode === "edit"\);/);
   });
 
   test("every request carries the selected company (multi-company users no longer get 400)", () => {
@@ -103,16 +180,39 @@ describe("GenLib.jsx - the owner's workspace, real data and real actions only", 
     for (const p of ["template", "import/preview", "import"]) expect(gl).toContain(`/api/genlib/${p}\${companyQuery}`);
   });
 
-  test("type navigation and summary come from loaded records only", () => {
+  test("Option A: the compact record selector keeps company, search, type (with real counts), status, sort, list, bulk delete and Prev / Next", () => {
     expect(gl).toMatch(/const counts = useMemo\(\(\) => typeCounts\(records\), \[records\]\);/);
-    expect(gl).toMatch(/aria-pressed=/);
+    expect(gl).toMatch(/\{t\.label\} \(\{counts\[t\.key\]\}\)/);
+    for (const id of ["gl-finder-toggle", "gl-records", "gl-company", "gl-search", "gl-type-filter", "gl-status-filter", "genlib-sort", "gl-clear-filters", "gl-result-count", "gl-delete-selected", "gl-record-list", "gl-record"]) expect(gl).toContain(`data-testid="${id}"`);
+    expect(gl).toMatch(/role="dialog" aria-label="Find a record"/);
   });
 
-  test("open balance only through the permission-checked aging report; no invented activity, trends or credit data", () => {
+  test("full-width identity card; tab strip in the reference order; separate section cards incl. Tax + Credit side by side", () => {
+    expect(gl.indexOf('data-testid="gl-identity"')).toBeLessThan(gl.indexOf('className="gl-ws-body"'));
+    expect(gl).toMatch(/\["main", "Main Information"\],\s*\["additional", "Additional Information"\],\s*\["billing", "Billing & Tax"\],/);
+    for (const t of ["Basic Information", "Address Information", "Contact Information", "Tax Information", "Credit Management"]) expect(gl).toContain(`title="${t}"`);
+    expect(gl).toMatch(/<div className="gl-sec-pair">/);
+  });
+
+  test("right column in the reference order: Quick Actions, Summary, Billings Trend, Recent Activities", () => {
+    const order = ['data-testid="gl-quick"', 'data-testid="gl-summary"', 'data-testid="gl-trend"', 'data-testid="gl-activity"'].map((s) => gl.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  test("figures only from permission-checked reports; billings labelled Billings / Payables, never Sales; one statement request", () => {
     expect(gl).toMatch(/can\("REPORTS\.AR", "VIEW"\)/);
     expect(gl).toMatch(/can\("REPORTS\.AP", "VIEW"\)/);
-    expect(gl).toMatch(/agingReportLink\(\{ kind: ledger/);
-    expect(gl).not.toMatch(/Recent Activit|Sales Trend|Credit Limit|Credit Management/);
+    expect(gl).toMatch(/-statement-of-accounts\?\$\{qs\}/);
+    expect(gl).toMatch(/const billedWord = ledger === "AP" \? "Payables" : "Billings";/);
+    expect(gl).not.toMatch(/Sales Trend|Total Sales|Credit Utili[sz]ation|Credit Limit:/);
+    expect(gl).toMatch(/agingReportLink\(\{ kind: recordLedger/);
+  });
+
+  test("unsupported reference elements are shown as unavailable - never fabricated", () => {
+    expect(gl).toMatch(/data-testid="gl-credit-unavailable"/);
+    expect(gl).toMatch(/Not recorded yet: changes to party records are not written to the activity log/);
+    expect(gl).not.toMatch(/Last Modified|by System|John Dela Cruz/);
   });
 
   test("feedback replaces native alerts; field errors are linked", () => {
@@ -122,12 +222,19 @@ describe("GenLib.jsx - the owner's workspace, real data and real actions only", 
     expect(gl).toContain('"gl-name-error"');
   });
 
-  test("styles: the workspace block is page-scoped, with dark-mode, responsive and print rules", () => {
+  test("trend chart: one series (no legend), focusable named bars, a table view", () => {
+    expect(gl).toMatch(/aria-label=\{`\$\{m\.label\} \$\{m\.year\}: \$\{money\(m\.total\)\}`\}/);
+    expect(gl).toMatch(/<caption>\{label\} by month, last 12 months<\/caption>/);
+  });
+
+  test("styles: the workspace block is page-scoped, with dark mode, tablet / phone rules (bottom action bar, collapsible cards), sticky header and print", () => {
     const block = css.slice(css.indexOf("Test Case 1 Phase B2"));
     expect(block.length).toBeGreaterThan(100);
     expect(block).toMatch(/\[data-theme="dark"\] \.gl-page/);
-    expect(block).toMatch(/@media \(max-width: 640px\)/);
+    expect(block).toMatch(/@media \(max-width: 767px\) \{[\s\S]*?\.gl-page \.gl-ws-actions \{\s*position: fixed;/);
+    expect(block).toMatch(/\.gl-page \.gl-ws-header \{\s*position: sticky;/);
     expect(block).toMatch(/@media print/);
+    expect(gl).toMatch(/aria-expanded=\{open\}\s*aria-controls=\{`gl-sec-body-\$\{id\}`\}/);
   });
 });
 

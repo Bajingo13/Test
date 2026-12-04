@@ -124,7 +124,10 @@ describe("Shared / branch-only COA and General Library records", () => {
   test.each([
     ["COA", "pages/FILESETUP/COA.jsx", "coa-branch", "FILESETUP.COA"],
     ["General Libraries", "pages/FILESETUP/GenLib.jsx", "gl-owning-branch", "FILESETUP.GENLIB"],
-  ])("%s: Branch column + details, branch field only editable in add / edit, RBAC gating unchanged", (name, file, fieldId, perm) => {
+    // isEditing: COA = add / edit mode; General Libraries (Phase B2 visual
+    // correction) = add / edit, or in place for a user with EDIT - in both,
+    // only users who may write (asserted in genlibWorkspaceB2.test.js).
+  ])("%s: Branch column + details, branch field editable only while isEditing (only users who may write), RBAC gating unchanged", (name, file, fieldId, perm) => {
     const src = read(file);
     expect(src).toContain('{ key: "branchName", label: "Branch" }');
     expect(src).toContain('{ label: "Branch", value: ownershipLabel(');

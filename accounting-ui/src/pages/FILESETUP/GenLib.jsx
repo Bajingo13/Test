@@ -2,22 +2,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BarChart3,
-  Building2,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  CreditCard,
   FileSpreadsheet,
+  FileText,
+  History,
+  Home,
   Info,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
   Printer,
   Receipt,
+  Save,
   Search,
+  ShoppingCart,
   Trash2,
   Upload,
   UserRound,
+  Wallet,
   Zap,
 } from "lucide-react";
 import { generateNextCode } from "../../utils/genLibCode";
@@ -41,6 +50,12 @@ import {
   saveErrorField,
   deleteRefusalText,
   bulkResultText,
+  statementWindow,
+  statementSummary,
+  compactAmount,
+  niceCeiling,
+  quickActionsFor,
+  displayDate,
 } from "./genlibWorkspace.mjs";
 import "./GenLib.css";
 import "../../components/RecurringTemplateModal.css";
@@ -88,7 +103,8 @@ const EMPTY_FORM = {
   branchId: null,
 };
 
-// The record list in the Records panel (Phase B2; formerly the View dialog).
+// The rows of the record selector (Phase B2 correction: a compact searchable
+// selector on the identity card instead of the side Records panel).
 const RECORD_COLUMNS = [
   { key: "code", label: "Code" },
   { key: "name", label: "Name" },
@@ -105,18 +121,60 @@ const RECORD_COLUMNS = [
 ];
 
 const COMPANY_KEY = "astrea_genlib_company";
+const NARROW_QUERY = "(max-width: 767px)";
 
 function money(n) {
   return `₱${Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-// Test Case 1 Phase B2 - the owner's General Libraries workspace (TEST CASE
-// 1.docx p.20): breadcrumb + title + actions, party-type navigation, an
-// identity card, tabbed sections (Basic / Address / Contact, Billing & Tax,
-// Additional), and a right column with the record browser, a summary and
-// quick actions. Real fields and existing, permission-checked endpoints only;
-// every request names the company the user works in (GET /api/companies),
-// so users with several companies are served too.
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// Phones / small tablets: bottom action bar + collapsible section cards.
+function useNarrow(query = NARROW_QUERY) {
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = () => setNarrow(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [query]);
+  return narrow;
+}
+
+// Closes a popover on an outside click or Escape (Escape returns focus to its
+// trigger so keyboard users are not lost).
+function useDismiss(open, setOpen, boxRef, triggerRef) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef?.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, setOpen, boxRef, triggerRef]);
+}
+
+// Test Case 1 Phase B2 (visual correction) - the owner's General Libraries
+// workspace, TEST CASE 1.docx p.20: breadcrumb + title with More / Delete /
+// Print / Save at the top right; a full-width identity card (with the compact
+// record selector); a tab strip; separate Basic / Address / Contact / Tax /
+// Credit cards; and a right column of Quick Actions, Customer Summary, the
+// Billings trend and Recent Activities. Real fields and existing,
+// permission-checked endpoints only; every request names the company.
 export default function GenLib() {
   const navigate = useNavigate();
   const { can } = usePermissions();
@@ -126,7 +184,7 @@ export default function GenLib() {
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [mode, setMode] = useState("view");
-  // System-wide Active Branch: switching branch while adding/editing asks first.
+  // System-wide Active Branch: switching branch with unsaved changes asks first.
   useActiveBranchDirtyGuard("genlib-form", mode === "add" || mode === "edit");
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("main");
@@ -139,7 +197,7 @@ export default function GenLib() {
   // order, so Previous / Next and the record opened first follow it.
   const [sortKey, setSortKey] = useState(DEFAULT_SORT);
   const importInputRef = useRef(null);
-  // Phase B2: company context, messages, field errors, row checkboxes, balance.
+  // Company context, messages, field errors, row checkboxes, balance, statement.
   const [companies, setCompanies] = useState([]);
   const [companyId, setCompanyId] = useState("");
   const [companyError, setCompanyError] = useState("");
@@ -150,7 +208,25 @@ export default function GenLib() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [checked, setChecked] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [balance, setBalance] = useState({ status: "idle" });
+  const [statement, setStatement] = useState({ status: "idle" });
+  // Popovers: More menu, Save options, record selector; mobile section state.
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState({});
+  const moreRef = useRef(null);
+  const moreBtnRef = useRef(null);
+  const saveRef = useRef(null);
+  const saveBtnRef = useRef(null);
+  const finderRef = useRef(null);
+  const finderBtnRef = useRef(null);
+  const searchRef = useRef(null);
+  const narrow = useNarrow();
+  useDismiss(moreOpen, setMoreOpen, moreRef, moreBtnRef);
+  useDismiss(saveMenuOpen, setSaveMenuOpen, saveRef, saveBtnRef);
+  useDismiss(finderOpen, setFinderOpen, finderRef, finderBtnRef);
 
   // Import is preview -> confirm (same flow as COA / Group Codes): choosing a
   // file only calls the READ-ONLY preview endpoint. The File is held so
@@ -163,7 +239,14 @@ export default function GenLib() {
   const [importConfirming, setImportConfirming] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
-  const isEditing = mode === "add" || mode === "edit";
+  // isDirty: a new record, or a loaded record with unsaved changes.
+  // isEditing: the fields can be typed in - the owner's reference shows the
+  // record as an editable form with Save, so a user who may EDIT edits the
+  // selected record in place (the first change marks it dirty); a view-only
+  // user keeps read-only fields. The server re-checks every save.
+  const isDirty = mode === "add" || mode === "edit";
+  const isEditing = isDirty || (Boolean(form.id) && canEditPerm);
+  const canSave = mode === "add" ? canCreate : canEditPerm;
   const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
 
   // The companies this user may work in; the remembered one when still allowed.
@@ -203,8 +286,23 @@ export default function GenLib() {
     setRecords((prev) => sortRecords(prev, sortKey, { titleField: "name" }));
   }, [sortKey]);
 
+  useEffect(() => {
+    if (finderOpen) searchRef.current?.focus();
+  }, [finderOpen]);
+
+  // Success messages clear themselves; errors stay until dismissed.
+  useEffect(() => {
+    if (notice?.tone !== "ok") return undefined;
+    const t = setTimeout(() => setNotice((n) => (n === notice ? null : n)), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  function confirmDiscard() {
+    return !isDirty || window.confirm("Discard your unsaved changes?");
+  }
+
   function chooseCompanyId(value) {
-    if (isEditing) return;
+    if (isDirty) return;
     setCompanyId(value);
     setChecked(new Set());
     setNotice(null);
@@ -267,7 +365,7 @@ export default function GenLib() {
     index: currentIndex,
     total: records.length,
     hasRecord: Boolean(form.id),
-    isEditing,
+    isEditing: isDirty,
     // no company resolved yet = nothing to import into
     busy: importPreviewLoading || importConfirming || !companyId,
   });
@@ -275,6 +373,7 @@ export default function GenLib() {
   const company = companies.find((c) => String(c.id) === String(companyId)) || null;
 
   function loadRecord(record) {
+    if (record.id !== selectedId && !confirmDiscard()) return;
     setSelectedId(record.id);
     setForm({ ...record });
     setFieldErrors({});
@@ -295,15 +394,19 @@ export default function GenLib() {
     ];
   }
 
-  // Open AR / AP balance of the selected party: the existing aging report for
-  // this party (posted documents, base currency) - shown only to users who may
-  // open that report; the server re-checks REPORTS.AR / REPORTS.AP.
-  const ledger = selectedRecord && !isEditing ? ledgerForType(selectedRecord.type) : null;
+  // Customers -> AR, suppliers -> AP (ASTREABLUE's current transaction rule).
+  // Balances and the trend are shown only to users who may open that report;
+  // the server re-checks REPORTS.AR / REPORTS.AP.
+  const recordLedger = selectedRecord && mode !== "add" ? ledgerForType(selectedRecord.type) : null;
+  const ledger = selectedRecord && !isDirty ? recordLedger : null;
   const canSeeBalance = ledger === "AR" ? can("REPORTS.AR", "VIEW") : ledger === "AP" ? can("REPORTS.AP", "VIEW") : false;
+  const today = localToday();
+
+  // Open balance: the existing aging report for this party (posted, base currency).
   const loadBalance = useCallback(async (record, kind) => {
     setBalance({ status: "loading", id: record.id });
     try {
-      const qs = new URLSearchParams({ partyId: String(record.id), companyId: String(companyId), asOf: new Date().toISOString().slice(0, 10) });
+      const qs = new URLSearchParams({ partyId: String(record.id), companyId: String(companyId), asOf: today });
       const res = await fetch(`${API_BASE}/api/reports/${kind === "AR" ? "ar" : "ap"}-aging?${qs}`, { credentials: "include", headers: authHeaders() });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -316,19 +419,48 @@ export default function GenLib() {
     } catch {
       setBalance({ status: "error", id: record.id, message: "Unable to connect" });
     }
-  }, [companyId]);
+  }, [companyId, today]);
+
+  // Billings / payables: ONE request - the party's statement of accounts for
+  // the last 24 months (posted rows with dates), summarised client-side.
+  const loadStatement = useCallback(async (record, kind) => {
+    setStatement({ status: "loading", id: record.id });
+    try {
+      const win = statementWindow(today);
+      const qs = new URLSearchParams({ partyId: String(record.id), companyId: String(companyId), from: win.from, to: win.to });
+      const res = await fetch(`${API_BASE}/api/reports/${kind === "AR" ? "ar" : "ap"}-statement-of-accounts?${qs}`, { credentials: "include", headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (handleAuthError(res.status)) return;
+        setStatement({ status: "error", id: record.id, message: data.message || "Unavailable" });
+        return;
+      }
+      setStatement({ status: "ready", id: record.id, ...statementSummary(data, { kind, today }) });
+    } catch {
+      setStatement({ status: "error", id: record.id, message: "Unable to connect" });
+    }
+  }, [companyId, today]);
+
   useEffect(() => {
-    if (selectedRecord && ledger && canSeeBalance && companyId) loadBalance(selectedRecord, ledger);
-    else setBalance({ status: "idle" });
+    if (selectedRecord && ledger && canSeeBalance && companyId) {
+      loadBalance(selectedRecord, ledger);
+      loadStatement(selectedRecord, ledger);
+    } else {
+      setBalance({ status: "idle" });
+      setStatement({ status: "idle" });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRecord?.id, ledger, canSeeBalance, companyId]);
 
   function updateField(key, value) {
     setForm((prev) => ({ ...prev, [key]: value }));
+    // the first change to a loaded record starts editing it
+    setMode((m) => (m === "view" ? "edit" : m));
     if (fieldErrors[key]) setFieldErrors((prev) => ({ ...prev, [key]: "" }));
   }
 
-  function handleAdd() {
+  function handleAdd(opts) {
+    if (!opts?.afterSave && !confirmDiscard()) return;
     setMode("add");
     setSelectedId(null);
     setFieldErrors({});
@@ -345,6 +477,8 @@ export default function GenLib() {
     if (!form.id) return;
     setNotice(null);
     setMode("edit");
+    setActiveTab("main");
+    setTimeout(() => document.getElementById("gl-name")?.focus(), 0);
   }
 
   async function handleDelete() {
@@ -396,14 +530,18 @@ export default function GenLib() {
     }
   }
 
+  // Returns true when the record was saved.
   async function handleSave() {
+    if (!isDirty || saving) return false;
     if (!form.code.trim() || !form.name.trim()) {
       setFieldErrors({ code: form.code.trim() ? "" : "Code is required.", name: form.name.trim() ? "" : "Name is required." });
       setActiveTab("main");
+      setCollapsed((c) => ({ ...c, basic: false }));
       setNotice({ tone: "error", text: "Code and Name are required." });
-      return;
+      return false;
     }
 
+    setSaving(true);
     try {
       const url =
         mode === "add"
@@ -426,23 +564,34 @@ export default function GenLib() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (handleAuthError(res.status)) return;
+        if (handleAuthError(res.status)) return false;
         const message = data.message || "Failed to save record";
         const field = saveErrorField(message);
         setFieldErrors(field ? { [field]: message } : {});
-        if (field) setActiveTab("main");
+        if (field) {
+          setActiveTab("main");
+          setCollapsed((c) => ({ ...c, basic: false }));
+        }
         setNotice({ tone: "error", text: message });
-        return;
+        return false;
       }
 
       setFieldErrors({});
       setNotice({ tone: "ok", text: `${form.code.trim()} - ${form.name.trim()}: ${data.message || "Record saved successfully"}` });
       await loadRecords(data.id || form.id || null);
       setMode("view");
+      return true;
     } catch (error) {
       console.error("SAVE GENLIB ERROR:", error);
       setNotice({ tone: "error", text: "Unable to save the record. Nothing was changed." });
+      return false;
+    } finally {
+      setSaving(false);
     }
+  }
+
+  async function handleSaveAndNew() {
+    if (await handleSave()) handleAdd({ afterSave: true });
   }
 
   function handleCancel() {
@@ -597,38 +746,81 @@ export default function GenLib() {
     });
   }
 
-  const selectableRows = canDeletePerm && !isEditing;
+  function toggleSection(id) {
+    setCollapsed((c) => ({ ...c, [id]: !c[id] }));
+  }
+
+  function goTo(path) {
+    if (!confirmDiscard()) return;
+    navigate(path);
+  }
+
+  const selectableRows = canDeletePerm && !isDirty;
   const filtersActive = Boolean(typeFilter || statusFilter || search.trim());
-  const shownType = isEditing ? form.type : selectedRecord?.type || typeFilter;
+  const shownType = isDirty ? form.type : selectedRecord?.type || typeFilter;
+  const created = displayDate(form.createdAt);
+  const partyWord = typeLabel(selectedRecord?.type || form.type) || "Party";
+  const quick = recordLedger ? quickActionsFor(recordLedger, can) : [];
+  const stmtReady = statement.status === "ready" && statement.id === selectedRecord?.id;
+  const balReady = balance.status === "ready" && balance.id === selectedRecord?.id;
+  const billedWord = ledger === "AP" ? "Payables" : "Billings";
+  const settledWord = ledger === "AP" ? "Payments" : "Collections";
+  const sectionProps = (id) => ({ id, narrow, collapsed: Boolean(collapsed[id]) && !(id === "basic" && (fieldErrors.code || fieldErrors.name)), onToggle: toggleSection });
 
   return (
     <div className="gl-page gl-workspace">
-      {/* ---- header: breadcrumb, title, actions (owner's reference) ---- */}
+      {/* ---- header: breadcrumb, title, More / Delete / Print / Save ---- */}
       <header className="gl-ws-header">
         <div className="gl-ws-heading">
           <nav className="gl-breadcrumb" aria-label="Breadcrumb">
+            <Home size={12} aria-hidden="true" />
             <span>File Set-Up</span>
-            <ChevronRight size={13} aria-hidden="true" />
+            <ChevronRight size={12} aria-hidden="true" />
             <span>General Libraries</span>
-            {shownType ? (<><ChevronRight size={13} aria-hidden="true" /><span>{typeLabel(shownType, { plural: true })}</span></>) : null}
-            {mode === "add" ? (<><ChevronRight size={13} aria-hidden="true" /><span aria-current="page">New record</span></>) : selectedRecord ? (<><ChevronRight size={13} aria-hidden="true" /><span aria-current="page">{selectedRecord.code}</span></>) : null}
+            {shownType ? (<><ChevronRight size={12} aria-hidden="true" /><span>{typeLabel(shownType, { plural: true })}</span></>) : null}
+            {mode === "add" ? (<><ChevronRight size={12} aria-hidden="true" /><span aria-current="page">New record</span></>) : selectedRecord ? (<><ChevronRight size={12} aria-hidden="true" /><span aria-current="page">{selectedRecord.code}</span></>) : null}
           </nav>
           <h1>General Libraries</h1>
           <p className="gl-subtext">Maintain customers, suppliers, affiliates, branches, and other party records.</p>
         </div>
 
         <div className="gl-toolbar gl-ws-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => window.print()} data-testid="gl-print">
-            <Printer size={15} aria-hidden="true" /> Print
-          </button>
-          <button type="button" className="btn" onClick={downloadTemplate} disabled={!companyId} data-testid="gl-template">
-            <FileSpreadsheet size={15} aria-hidden="true" /> Generate Template
-          </button>
-          {canCreate ? (
-            <button type="button" className="btn" onClick={triggerImport} disabled={!toolbar.canImport} data-testid="gl-import">
-              <Upload size={15} aria-hidden="true" /> {importPreviewLoading ? "Reading file..." : "Import"}
+          <div className="gl-menu-wrap" ref={moreRef}>
+            <button
+              type="button"
+              ref={moreBtnRef}
+              className="btn gl-more-btn"
+              aria-label="More actions"
+              aria-expanded={moreOpen}
+              aria-controls="gl-more-menu"
+              onClick={() => { setMoreOpen((o) => !o); setSaveMenuOpen(false); }}
+              data-testid="gl-more"
+            >
+              <MoreHorizontal size={16} aria-hidden="true" /> <span className="gl-btn-label">More</span> <ChevronDown size={14} aria-hidden="true" className="gl-more-caret" />
             </button>
-          ) : null}
+            {moreOpen ? (
+              <div className="gl-menu" id="gl-more-menu" onClick={() => setMoreOpen(false)}>
+                {canCreate ? (
+                  <button type="button" className="btn btn-primary" onClick={handleAdd}>
+                    <Plus size={15} aria-hidden="true" /> Add Record
+                  </button>
+                ) : null}
+                {canEditPerm ? (
+                  <button type="button" className="btn" onClick={handleEdit} disabled={!toolbar.canEdit}>
+                    <Pencil size={15} aria-hidden="true" /> Edit Record
+                  </button>
+                ) : null}
+                {canCreate ? (
+                  <button type="button" className="btn" onClick={triggerImport} disabled={!toolbar.canImport} data-testid="gl-import">
+                    <Upload size={15} aria-hidden="true" /> {importPreviewLoading ? "Reading file..." : "Import"}
+                  </button>
+                ) : null}
+                <button type="button" className="btn" onClick={downloadTemplate} disabled={!companyId} data-testid="gl-template">
+                  <FileSpreadsheet size={15} aria-hidden="true" /> Generate Template
+                </button>
+              </div>
+            ) : null}
+          </div>
           <input
             type="file"
             ref={importInputRef}
@@ -637,48 +829,47 @@ export default function GenLib() {
             onChange={handleImportFileChange}
             aria-label="Choose a General Libraries file to import"
           />
-          {isEditing ? (
-            <>
-              <button type="button" className="btn" onClick={handleCancel} data-testid="gl-cancel">Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={handleSave} data-testid="gl-save">Save Record</button>
-            </>
-          ) : (
-            <>
-              {canDeletePerm ? (
-                <button type="button" className="btn btn-danger" onClick={handleDelete} disabled={!toolbar.canDelete}>
-                  <Trash2 size={15} aria-hidden="true" /> Delete
-                </button>
+          {canDeletePerm ? (
+            <button type="button" className="btn btn-danger" onClick={handleDelete} disabled={!toolbar.canDelete}>
+              <Trash2 size={15} aria-hidden="true" /> Delete
+            </button>
+          ) : null}
+          <button type="button" className="btn gl-print-btn" onClick={() => window.print()} aria-label="Print" data-testid="gl-print">
+            <Printer size={15} aria-hidden="true" /> <span className="gl-btn-label">Print</span>
+          </button>
+          {canSave ? (
+            <div className="gl-split" ref={saveRef}>
+              <button type="button" className="btn btn-primary gl-split-main" onClick={handleSave} disabled={!isDirty || saving} title={isDirty ? undefined : "No changes to save"} data-testid="gl-save">
+                <Save size={15} aria-hidden="true" /> {saving ? "Saving..." : "Save"}
+              </button>
+              <button
+                type="button"
+                ref={saveBtnRef}
+                className="btn btn-primary gl-split-caret"
+                aria-label="More save options"
+                aria-expanded={saveMenuOpen}
+                aria-controls="gl-save-menu"
+                onClick={() => { setSaveMenuOpen((o) => !o); setMoreOpen(false); }}
+                data-testid="gl-save-options"
+              >
+                <ChevronDown size={15} aria-hidden="true" />
+              </button>
+              {saveMenuOpen ? (
+                <div className="gl-menu gl-menu-right" id="gl-save-menu" onClick={() => setSaveMenuOpen(false)}>
+                  {canCreate ? (
+                    <button type="button" className="btn gl-menu-item" onClick={handleSaveAndNew} disabled={!isDirty || saving} data-testid="gl-save-new">
+                      <Plus size={15} aria-hidden="true" /> Save &amp; New
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn gl-menu-item" onClick={handleCancel} disabled={!isDirty} data-testid="gl-cancel">
+                    <History size={15} aria-hidden="true" /> Discard Changes
+                  </button>
+                </div>
               ) : null}
-              {canEditPerm ? (
-                <button type="button" className="btn" onClick={handleEdit} disabled={!toolbar.canEdit}>
-                  <Pencil size={15} aria-hidden="true" /> Edit
-                </button>
-              ) : null}
-              {canCreate ? (
-                <button type="button" className="btn btn-primary" onClick={handleAdd}>
-                  <Plus size={15} aria-hidden="true" /> Add Record
-                </button>
-              ) : null}
-            </>
-          )}
+            </div>
+          ) : null}
         </div>
       </header>
-
-      {/* ---- party-type navigation (owner's Customers / Suppliers / ... menu) ---- */}
-      <nav className="gl-type-nav" aria-label="Party types">
-        {[{ key: "", label: "All", count: counts.total }, ...PARTY_TYPE_TABS.map((t) => ({ key: t.key, label: t.label, count: counts[t.key] }))].map((t) => (
-          <button
-            key={t.key || "all"}
-            type="button"
-            className={typeFilter === t.key ? "gl-type-chip is-active" : "gl-type-chip"}
-            aria-pressed={typeFilter === t.key}
-            onClick={() => setTypeFilter(t.key)}
-            data-testid={`gl-type-${(t.key || "all").toLowerCase()}`}
-          >
-            {t.label} <span className="gl-type-count">{t.count}</span>
-          </button>
-        ))}
-      </nav>
 
       {companyError ? <div className="gl-notice gl-notice-error" role="alert">{companyError}</div> : null}
       {notice ? (
@@ -689,110 +880,252 @@ export default function GenLib() {
         </div>
       ) : null}
 
-      <div className="gl-ws-body">
-        <section className="gl-ws-main" aria-label="Record">
-          {/* ---- identity card ---- */}
-          <div className="gl-identity" data-testid="gl-identity">
-            <span className="gl-avatar" aria-hidden="true">{mode === "add" ? <Plus size={22} /> : initialsOf(form.name, form.code)}</span>
-            <div className="gl-identity-main">
-              <div className="gl-identity-code">{mode === "add" ? "New record" : form.code || "-"}</div>
-              <div className="gl-identity-name">{mode === "add" ? (form.name || "Not saved yet") : form.name || (loading ? "Loading..." : "No record selected")}</div>
-              <div className="gl-identity-chips">
-                {form.id || mode === "add" ? <span className="gl-type-pill">{typeLabel(form.type)}</span> : null}
-                {mode === "view" && form.id ? (
-                  <span className={`gl-status-badge gl-status-badge--${badge.tone}`} data-testid="gl-status-badge">
-                    {badge.label}
-                  </span>
+      {/* ---- identity card (full width) with the compact record selector ---- */}
+      <section className="gl-identity" data-testid="gl-identity" aria-label="Selected record">
+        <span className="gl-avatar" aria-hidden="true">{mode === "add" ? <Plus size={24} /> : initialsOf(form.name, form.code)}</span>
+        <div className="gl-identity-main">
+          <div className="gl-identity-code">{mode === "add" ? "New record" : form.code || "-"}</div>
+          <div className="gl-identity-line">
+            <span className="gl-identity-name">{mode === "add" ? (form.name || "Not saved yet") : form.name || (loading ? "Loading..." : "No record selected")}</span>
+            {form.id || mode === "add" ? <span className="gl-type-pill">{typeLabel(form.type)}</span> : null}
+            {mode === "view" && form.id ? (
+              <span className={`gl-status-badge gl-status-badge--${badge.tone}`} data-testid="gl-status-badge">
+                {badge.label}
+              </span>
+            ) : null}
+            {mode === "edit" ? <span className="gl-dirty-pill" data-testid="gl-dirty">Unsaved changes</span> : null}
+          </div>
+        </div>
+        <dl className="gl-identity-meta">
+          <div>
+            <dt>Party Type</dt>
+            <dd>{typeLabel(form.type) || "-"}</dd>
+          </div>
+          <div>
+            <dt>Date Created</dt>
+            <dd><CalendarDays size={14} aria-hidden="true" /> {mode === "add" ? "On save" : created.date}</dd>
+            {created.time && mode !== "add" ? <dd className="gl-meta-sub">at {created.time}</dd> : null}
+          </div>
+          <div>
+            <dt><label htmlFor="gl-owning-branch">Owning Branch</label></dt>
+            <dd>
+              <select
+                id="gl-owning-branch"
+                value={ownershipValue(form)}
+                disabled={!isEditing}
+                onChange={(e) => updateField("branchId", branchIdPayload(e.target.value))}
+              >
+                {ownershipOptions(branches).map((o) => (
+                  <option key={o.value || "shared"} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </dd>
+          </div>
+        </dl>
+
+        <div className="gl-finder" ref={finderRef}>
+          <button type="button" className="btn btn-icon" onClick={handlePrevious} disabled={!toolbar.canPrevious} aria-label="Previous record" title="Previous record">
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            ref={finderBtnRef}
+            className="btn gl-finder-toggle"
+            aria-expanded={finderOpen}
+            aria-controls="gl-finder-pop"
+            onClick={() => setFinderOpen((o) => !o)}
+            data-testid="gl-finder-toggle"
+          >
+            <Search size={14} aria-hidden="true" />
+            <span>Records</span>
+            <span className="gl-finder-count">{currentIndex >= 0 ? `${currentIndex + 1} / ${records.length}` : records.length}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="btn btn-icon" onClick={handleNext} disabled={!toolbar.canNext} aria-label="Next record" title="Next record">
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+
+          {finderOpen ? (
+            <div className="gl-finder-pop" id="gl-finder-pop" role="dialog" aria-label="Find a record" data-testid="gl-records">
+              {companies.length > 1 ? (
+                <label className="gl-filter-field">
+                  Company
+                  <select value={companyId} onChange={(e) => chooseCompanyId(e.target.value)} disabled={isDirty} data-testid="gl-company">
+                    {companies.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+                  </select>
+                </label>
+              ) : company ? (
+                <p className="gl-company-line">Company: <strong>{company.name}</strong></p>
+              ) : null}
+
+              <label className="gl-search">
+                <Search size={15} aria-hidden="true" />
+                <span className="gl-sr-only">Search code, name, TIN, phone, email</span>
+                <input ref={searchRef} type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search code, name, TIN, phone, email..." data-testid="gl-search" />
+              </label>
+
+              <div className="gl-filter-row">
+                <label className="gl-filter-field">
+                  Type
+                  <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by party type" data-testid="gl-type-filter">
+                    <option value="">All types ({counts.total})</option>
+                    {PARTY_TYPE_TABS.map((t) => (
+                      <option key={t.key} value={t.key}>{t.label} ({counts[t.key]})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="gl-filter-field">
+                  Status
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter by status" data-testid="gl-status-filter">
+                    <option value="">All statuses</option>
+                    {STATUS_OPTIONS.map((item) => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="gl-filter-field">
+                  Sort
+                  <select value={sortKey} onChange={(e) => setSortKey(e.target.value)} aria-label="Sort records" data-testid="genlib-sort">
+                    {sortOptions("Name").map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="gl-records-bar">
+                <span role="status" data-testid="gl-result-count">{listRecords.length} of {records.length} record(s)</span>
+                <button type="button" className="btn btn-ghost btn-small gl-clear" onClick={() => { setTypeFilter(""); setStatusFilter(""); setSearch(""); }} disabled={!filtersActive} data-testid="gl-clear-filters">
+                  Clear Filters
+                </button>
+                {selectableRows && checked.size ? (
+                  <button type="button" className="btn btn-danger btn-small" onClick={deleteChecked} disabled={bulkBusy} data-testid="gl-delete-selected">
+                    <Trash2 size={14} aria-hidden="true" /> {bulkBusy ? "Deleting..." : `Delete selected (${checked.size})`}
+                  </button>
                 ) : null}
               </div>
+
+              <div className="gl-record-list" role="listbox" aria-label="General Libraries records" aria-busy={loading} tabIndex={-1} data-testid="gl-record-list">
+                {loadError ? (
+                  <p className="gl-muted" role="alert">{loadError} <button type="button" className="btn btn-small" onClick={() => loadRecords(selectedId)}>Try again</button></p>
+                ) : loading && !records.length ? (
+                  <p className="gl-muted" role="status">Loading records...</p>
+                ) : !listRecords.length ? (
+                  <p className="gl-muted">{records.length ? "No matching records." : "No records yet."}</p>
+                ) : (
+                  listRecords.map((item) => {
+                    const isSel = item.id === selectedId && mode !== "add";
+                    return (
+                      <div key={item.id} className={isSel ? "gl-record is-selected" : "gl-record"} data-testid="gl-record" data-code={item.code}>
+                        {selectableRows ? (
+                          <input type="checkbox" checked={checked.has(item.id)} onChange={() => toggleChecked(item.id)} aria-label={`Select ${item.code} ${item.name}`} />
+                        ) : null}
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSel}
+                          className="gl-record-btn"
+                          onClick={() => { loadRecord(item); setFinderOpen(false); }}
+                        >
+                          <span className="gl-record-top">
+                            <strong>{item.code}</strong>
+                            {RECORD_COLUMNS.find((c) => c.key === "status").render(item)}
+                          </span>
+                          <span className="gl-record-name">{item.name}</span>
+                          <span className="gl-record-meta">{typeLabel(item.type)} · {item.branchName}</span>
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
-            <dl className="gl-identity-meta">
-              <div><dt>Party Type</dt><dd>{typeLabel(form.type) || "-"}</dd></div>
-              <div><dt>Owning Branch</dt><dd>{ownershipLabel(form, branches)}</dd></div>
-              <div><dt>Date Created</dt><dd>{form.createdAt || (mode === "add" ? "On save" : "-")}</dd></div>
-            </dl>
+          ) : null}
+        </div>
+      </section>
+
+      <div className="gl-ws-body">
+        <section className="gl-ws-main" aria-label="Record">
+          {/* ---- tab strip (its own card, as in the reference) ---- */}
+          <div className="gl-tabs gl-tabstrip" role="tablist" aria-label="Record details">
+            {[
+              ["main", "Main Information"],
+              ["additional", "Additional Information"],
+              ["billing", "Billing & Tax"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                id={`gl-tab-${key}`}
+                role="tab"
+                aria-selected={activeTab === key}
+                aria-controls={`gl-panel-${key}`}
+                className={activeTab === key ? "gl-tab active" : "gl-tab"}
+                onClick={() => setActiveTab(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
-          {/* ---- tabbed sections ---- */}
-          <div className="gl-card">
-            <div className="gl-tabs" role="tablist" aria-label="Record details">
-              {[
-                ["main", "Main Information"],
-                ["billing", "Billing & Tax"],
-                ["additional", "Additional Information"],
-              ].map(([key, label]) => (
-                <button
-                  key={key}
-                  id={`gl-tab-${key}`}
-                  role="tab"
-                  aria-selected={activeTab === key}
-                  aria-controls={`gl-panel-${key}`}
-                  className={activeTab === key ? "gl-tab active" : "gl-tab"}
-                  onClick={() => setActiveTab(key)}
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          {activeTab === "main" && (
+            <div className="tab-panel" role="tabpanel" id="gl-panel-main" aria-labelledby="gl-tab-main">
+              <GlSection {...sectionProps("basic")} icon={UserRound} title="Basic Information" sub="Enter the basic details for this party.">
+                <div className="gl-grid gl-grid-3">
+                  <div className="field">
+                    <label htmlFor="gl-code">
+                      Code <span className="fs-required" aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id="gl-code"
+                      aria-required="true"
+                      aria-invalid={fieldErrors.code ? "true" : undefined}
+                      aria-describedby={fieldErrors.code ? "gl-code-error" : undefined}
+                      value={form.code}
+                      placeholder="Enter code"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("code", e.target.value)}
+                    />
+                    {fieldErrors.code ? <span id="gl-code-error" className="gl-field-error">{fieldErrors.code}</span> : null}
+                  </div>
 
-            {activeTab === "main" && (
-              <div className="tab-panel" role="tabpanel" id="gl-panel-main" aria-labelledby="gl-tab-main">
-                <section className="gl-section" aria-labelledby="gl-sec-basic">
-                  <h2 id="gl-sec-basic" className="gl-section-title"><UserRound size={16} aria-hidden="true" /> Basic Information</h2>
-                  <p className="gl-section-sub">The party&apos;s identity and type.</p>
-                  <div className="gl-grid gl-grid-3">
-                    <div className="field">
-                      <label htmlFor="gl-code">
-                        Code <span className="fs-required" aria-hidden="true">*</span>
-                      </label>
-                      <input
-                        id="gl-code"
-                        aria-required="true"
-                        aria-invalid={fieldErrors.code ? "true" : undefined}
-                        aria-describedby={fieldErrors.code ? "gl-code-error" : undefined}
-                        value={form.code}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("code", e.target.value)}
-                      />
-                      {fieldErrors.code ? <span id="gl-code-error" className="gl-field-error">{fieldErrors.code}</span> : null}
-                    </div>
+                  <div className="field field-span-2">
+                    <label htmlFor="gl-name">
+                      Name <span className="fs-required" aria-hidden="true">*</span>
+                    </label>
+                    <AutoResizeTextarea
+                      id="gl-name"
+                      aria-required="true"
+                      aria-invalid={fieldErrors.name ? "true" : undefined}
+                      aria-describedby={fieldErrors.name ? "gl-name-error" : undefined}
+                      value={form.name}
+                      placeholder="Enter party name"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("name", e.target.value)}
+                    />
+                    {fieldErrors.name ? <span id="gl-name-error" className="gl-field-error">{fieldErrors.name}</span> : null}
+                  </div>
 
-                    <div className="field field-span-2">
-                      <label htmlFor="gl-name">
-                        Name <span className="fs-required" aria-hidden="true">*</span>
-                      </label>
-                      <AutoResizeTextarea
-                        id="gl-name"
-                        aria-required="true"
-                        aria-invalid={fieldErrors.name ? "true" : undefined}
-                        aria-describedby={fieldErrors.name ? "gl-name-error" : undefined}
-                        value={form.name}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("name", e.target.value)}
-                      />
-                      {fieldErrors.name ? <span id="gl-name-error" className="gl-field-error">{fieldErrors.name}</span> : null}
-                    </div>
+                  <div className="field">
+                    <label htmlFor="gl-type">
+                      Type <span className="fs-required" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                      id="gl-type"
+                      aria-required="true"
+                      value={form.type}
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("type", e.target.value)}
+                    >
+                      {PARTY_TYPES.map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
+                  </div>
 
-                    <div className="field">
-                      <label htmlFor="gl-type">
-                        Type <span className="fs-required" aria-hidden="true">*</span>
-                      </label>
-                      <select
-                        id="gl-type"
-                        aria-required="true"
-                        value={form.type}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("type", e.target.value)}
-                      >
-                        {PARTY_TYPES.map((item) => (
-                          <option key={item}>{item}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-status">Status</label>
+                  <div className="field">
+                    <label htmlFor="gl-status">Status</label>
+                    <div className={`gl-status-select gl-status-select--${badge.tone}`}>
                       <select
                         id="gl-status"
                         value={form.status}
@@ -804,171 +1137,165 @@ export default function GenLib() {
                         ))}
                       </select>
                     </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-start-date">Start Date</label>
-                      <input
-                        id="gl-start-date"
-                        type="date"
-                        value={form.startDate || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("startDate", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-owning-branch">Owning Branch</label>
-                      <select
-                        id="gl-owning-branch"
-                        value={ownershipValue(form)}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("branchId", branchIdPayload(e.target.value))}
-                      >
-                        {ownershipOptions(branches).map((o) => (
-                          <option key={o.value || "shared"} value={o.value}>{o.label}</option>
-                        ))}
-                      </select>
-                    </div>
                   </div>
-                </section>
 
-                <section className="gl-section" aria-labelledby="gl-sec-address">
-                  <h2 id="gl-sec-address" className="gl-section-title"><MapPin size={16} aria-hidden="true" /> Address Information</h2>
-                  <p className="gl-section-sub">Where the party is reached.</p>
-                  <div className="gl-grid">
-                    <div className="field">
-                      <label htmlFor="gl-address1">Address Line 1</label>
-                      <AutoResizeTextarea
-                        id="gl-address1"
-                        value={form.address1 || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("address1", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-address2">Address Line 2</label>
-                      <AutoResizeTextarea
-                        id="gl-address2"
-                        value={form.address2 || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("address2", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-address3">Address Line 3</label>
-                      <AutoResizeTextarea
-                        id="gl-address3"
-                        value={form.address3 || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("address3", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-attention">Attention</label>
-                      <input
-                        id="gl-attention"
-                        value={form.attention || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("attention", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-position">Position</label>
-                      <input
-                        id="gl-position"
-                        value={form.position || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("position", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field checkbox-field gl-checks">
-                      <label className="checkbox-wrap">
-                        <input
-                          type="checkbox"
-                          checked={!!form.isProspective}
-                          disabled={!isEditing}
-                          onChange={(e) => updateField("isProspective", e.target.checked)}
-                        />
-                        <span>Prospective Client</span>
-                      </label>
-                      <label className="checkbox-wrap">
-                        <input
-                          type="checkbox"
-                          checked={!!form.isClient}
-                          disabled={!isEditing}
-                          onChange={(e) => updateField("isClient", e.target.checked)}
-                        />
-                        <span>Client</span>
-                      </label>
-                    </div>
+                  <div className="field">
+                    <label htmlFor="gl-start-date">Start Date</label>
+                    <input
+                      id="gl-start-date"
+                      type="date"
+                      value={form.startDate || ""}
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("startDate", e.target.value)}
+                    />
                   </div>
-                </section>
+                </div>
+              </GlSection>
 
-                <section className="gl-section" aria-labelledby="gl-sec-contact">
-                  <h2 id="gl-sec-contact" className="gl-section-title"><Phone size={16} aria-hidden="true" /> Contact Information</h2>
-                  <p className="gl-section-sub">Phone and email.</p>
-                  <div className="gl-grid gl-grid-4">
-                    <div className="field">
-                      <label htmlFor="gl-telephone">Telephone No.</label>
-                      <input
-                        id="gl-telephone"
-                        value={form.telephone || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("telephone", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-mobile">Mobile No.</label>
-                      <input
-                        id="gl-mobile"
-                        value={form.mobile || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("mobile", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-fax">Fax No.</label>
-                      <input
-                        id="gl-fax"
-                        value={form.fax || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("fax", e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="gl-email">Email</label>
-                      <input
-                        id="gl-email"
-                        type="email"
-                        value={form.email || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("email", e.target.value)}
-                      />
-                    </div>
+              <GlSection {...sectionProps("address")} icon={MapPin} title="Address Information" sub="Enter the party's address details.">
+                <div className="gl-grid">
+                  <div className="field">
+                    <label htmlFor="gl-address1">Address Line 1</label>
+                    <AutoResizeTextarea
+                      id="gl-address1"
+                      value={form.address1 || ""}
+                      placeholder="Enter address line 1"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("address1", e.target.value)}
+                    />
                   </div>
-                </section>
-              </div>
-            )}
 
-            {activeTab === "billing" && (
-              <div className="tab-panel" role="tabpanel" id="gl-panel-billing" aria-labelledby="gl-tab-billing">
-                <section className="gl-section" aria-labelledby="gl-sec-tax">
-                  <h2 id="gl-sec-tax" className="gl-section-title"><Receipt size={16} aria-hidden="true" /> Tax Information</h2>
-                  <p className="gl-section-sub">BIR registration and withholding codes.</p>
-                  <div className="gl-grid gl-grid-3">
+                  <div className="field">
+                    <label htmlFor="gl-address2">Address Line 2</label>
+                    <AutoResizeTextarea
+                      id="gl-address2"
+                      value={form.address2 || ""}
+                      placeholder="Enter address line 2"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("address2", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-address3">Address Line 3</label>
+                    <AutoResizeTextarea
+                      id="gl-address3"
+                      value={form.address3 || ""}
+                      placeholder="Enter address line 3"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("address3", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-attention">Attention</label>
+                    <input
+                      id="gl-attention"
+                      value={form.attention || ""}
+                      placeholder="Enter contact person or attention"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("attention", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-position">Position</label>
+                    <input
+                      id="gl-position"
+                      value={form.position || ""}
+                      placeholder="Enter position"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("position", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field checkbox-field gl-checks">
+                    <label className="checkbox-wrap">
+                      <input
+                        type="checkbox"
+                        checked={!!form.isProspective}
+                        disabled={!isEditing}
+                        onChange={(e) => updateField("isProspective", e.target.checked)}
+                      />
+                      <span>
+                        Prospective Client
+                        <small>Mark if this is a prospective client</small>
+                      </span>
+                    </label>
+                    <label className="checkbox-wrap">
+                      <input
+                        type="checkbox"
+                        checked={!!form.isClient}
+                        disabled={!isEditing}
+                        onChange={(e) => updateField("isClient", e.target.checked)}
+                      />
+                      <span>
+                        Client
+                        <small>Mark if this party is a client</small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </GlSection>
+
+              <GlSection {...sectionProps("contact")} icon={Phone} title="Contact Information">
+                <div className="gl-grid gl-grid-3">
+                  <div className="field">
+                    <label htmlFor="gl-mobile">Mobile Number</label>
+                    <input
+                      id="gl-mobile"
+                      value={form.mobile || ""}
+                      placeholder="Enter mobile number"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("mobile", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-telephone">Telephone Number</label>
+                    <input
+                      id="gl-telephone"
+                      value={form.telephone || ""}
+                      placeholder="Enter telephone number"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("telephone", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-fax">Fax Number</label>
+                    <input
+                      id="gl-fax"
+                      value={form.fax || ""}
+                      placeholder="Enter fax number"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("fax", e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="gl-email">Email Address</label>
+                    <input
+                      id="gl-email"
+                      type="email"
+                      value={form.email || ""}
+                      placeholder="Enter email address"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("email", e.target.value)}
+                    />
+                  </div>
+                </div>
+              </GlSection>
+
+              <div className="gl-sec-pair">
+                <GlSection {...sectionProps("tax")} icon={Receipt} title="Tax Information" sub="Enter tax and compliance information.">
+                  <div className="gl-grid gl-grid-tax">
                     <div className="field">
                       <label htmlFor="gl-tin">TIN</label>
                       <input
                         id="gl-tin"
                         value={form.tin || ""}
+                        placeholder="Enter TIN"
                         disabled={!isEditing}
                         onChange={(e) => updateField("tin", e.target.value)}
                       />
@@ -985,7 +1312,7 @@ export default function GenLib() {
                     </div>
 
                     <div className="field">
-                      <label htmlFor="gl-rdo-code">RDO Code</label>
+                      <label htmlFor="gl-rdo-code" title="RDO Code">RDO</label>
                       <input
                         id="gl-rdo-code"
                         value={form.rdoCode || ""}
@@ -995,7 +1322,7 @@ export default function GenLib() {
                     </div>
 
                     <div className="field">
-                      <label htmlFor="gl-atc-code">ATC Code</label>
+                      <label htmlFor="gl-atc-code" title="ATC Code">ATC</label>
                       <input
                         id="gl-atc-code"
                         value={form.atcCode || ""}
@@ -1005,222 +1332,177 @@ export default function GenLib() {
                     </div>
 
                     <div className="field">
-                      <label htmlFor="gl-ewt-code">EWT Code</label>
+                      <label htmlFor="gl-ewt-code">Withholding Tax</label>
                       <input
                         id="gl-ewt-code"
                         value={form.ewtCode || ""}
+                        placeholder="EWT code"
                         disabled={!isEditing}
                         onChange={(e) => updateField("ewtCode", e.target.value)}
                       />
                     </div>
                   </div>
-                </section>
+                </GlSection>
+
+                <GlSection {...sectionProps("credit")} icon={CreditCard} title="Credit Management" sub="Credit limit and credit status." className="gl-sec-unavailable">
+                  <p className="gl-unavailable" data-testid="gl-credit-unavailable">
+                    Not available: party records store no credit limit or risk rating. Outstanding balances are in the summary.
+                  </p>
+                </GlSection>
               </div>
-            )}
+            </div>
+          )}
 
-            {activeTab === "additional" && (
-              <div className="tab-panel" role="tabpanel" id="gl-panel-additional" aria-labelledby="gl-tab-additional">
-                <section className="gl-section" aria-labelledby="gl-sec-additional">
-                  <h2 id="gl-sec-additional" className="gl-section-title"><Info size={16} aria-hidden="true" /> Additional Information</h2>
-                  <p className="gl-section-sub">Classification and notes.</p>
-                  <div className="gl-grid">
-                    <div className="field">
-                      <label htmlFor="gl-category">Category</label>
-                      <select
-                        id="gl-category"
-                        value={form.category}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("category", e.target.value)}
-                      >
-                        {CATEGORY_OPTIONS.map((item) => (
-                          <option key={item}>{item}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field field-span-2">
-                      <label htmlFor="gl-notes">Notes</label>
-                      <textarea
-                        id="gl-notes"
-                        rows="5"
-                        value={form.notes || ""}
-                        disabled={!isEditing}
-                        onChange={(e) => updateField("notes", e.target.value)}
-                      />
-                    </div>
+          {activeTab === "additional" && (
+            <div className="tab-panel" role="tabpanel" id="gl-panel-additional" aria-labelledby="gl-tab-additional">
+              <GlSection {...sectionProps("additional")} icon={Info} title="Additional Information" sub="Classification and notes.">
+                <div className="gl-grid">
+                  <div className="field">
+                    <label htmlFor="gl-category">Category</label>
+                    <select
+                      id="gl-category"
+                      value={form.category}
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("category", e.target.value)}
+                    >
+                      {CATEGORY_OPTIONS.map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
                   </div>
-                </section>
-              </div>
-            )}
 
-            {isEditing && (
-              <div className="gl-actions">
-                <button className="btn" type="button" onClick={handleCancel}>
-                  Cancel
-                </button>
-                <button className="btn btn-primary" type="button" onClick={handleSave}>
-                  Save Record
-                </button>
-              </div>
-            )}
-          </div>
+                  <div className="field field-span-2">
+                    <label htmlFor="gl-notes">Notes</label>
+                    <textarea
+                      id="gl-notes"
+                      rows="5"
+                      value={form.notes || ""}
+                      placeholder="Enter notes"
+                      disabled={!isEditing}
+                      onChange={(e) => updateField("notes", e.target.value)}
+                    />
+                  </div>
+                </div>
+              </GlSection>
+            </div>
+          )}
+
+          {activeTab === "billing" && (
+            <div className="tab-panel" role="tabpanel" id="gl-panel-billing" aria-labelledby="gl-tab-billing">
+              <GlSection {...sectionProps("billing")} icon={Wallet} title="Billing (Year to Date)" sub={ledger ? `Posted ${ledger} documents from January 1 to ${displayDate(today).date}.` : "Customers (AR) and suppliers (AP) only."}>
+                {!ledger || !canSeeBalance ? (
+                  <p className="gl-unavailable">{isDirty ? "Save the record to see its billing." : ledger ? `Needs access to the ${ledger} reports.` : `${partyWord} records carry no AR / AP documents.`}</p>
+                ) : stmtReady ? (
+                  <dl className="gl-stat-grid" data-testid="gl-billing-ytd">
+                    <div><dt>{billedWord}</dt><dd>{money(statement.ytd.billed)}</dd></div>
+                    <div><dt>{settledWord}</dt><dd>{money(statement.ytd.settled)}</dd></div>
+                    <div><dt>Memos and reversals</dt><dd>{money(statement.ytd.other)}</dd></div>
+                    <div><dt>Net change</dt><dd>{money(statement.ytd.net)}</dd></div>
+                  </dl>
+                ) : (
+                  <p className="gl-muted" role={statement.status === "error" ? "alert" : "status"}>{statement.status === "error" ? statement.message : "Loading..."}</p>
+                )}
+              </GlSection>
+              <GlSection {...sectionProps("taxreg")} icon={Receipt} title="Tax Registration" sub="Edit these on Main Information.">
+                <dl className="gl-stat-grid gl-stat-grid--plain">
+                  <div><dt>TIN</dt><dd>{form.tin || "-"}</dd></div>
+                  <div><dt>Branch Code</dt><dd>{form.branchCode || "-"}</dd></div>
+                  <div><dt>RDO Code</dt><dd>{form.rdoCode || "-"}</dd></div>
+                  <div><dt>ATC Code</dt><dd>{form.atcCode || "-"}</dd></div>
+                  <div><dt>Withholding Tax</dt><dd>{form.ewtCode || "-"}</dd></div>
+                </dl>
+              </GlSection>
+            </div>
+          )}
         </section>
 
-        {/* ---- right column: records, summary, quick actions ---- */}
-        <aside className="gl-ws-side" aria-label="Records and summary">
-          <section className="gl-panel gl-records" aria-labelledby="gl-records-title" data-testid="gl-records">
-            <div className="gl-panel-head">
-              <h2 id="gl-records-title"><Building2 size={16} aria-hidden="true" /> Records</h2>
-              <div className="gl-panel-nav">
-                <button type="button" className="btn btn-icon" onClick={handlePrevious} disabled={!toolbar.canPrevious} aria-label="Previous record" title="Previous record">
-                  <ChevronLeft size={16} aria-hidden="true" />
-                </button>
-                <button type="button" className="btn btn-icon" onClick={handleNext} disabled={!toolbar.canNext} aria-label="Next record" title="Next record">
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {companies.length > 1 ? (
-              <label className="gl-filter-field">
-                Company
-                <select value={companyId} onChange={(e) => chooseCompanyId(e.target.value)} disabled={isEditing} data-testid="gl-company">
-                  {companies.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
-                </select>
-              </label>
-            ) : company ? (
-              <p className="gl-company-line">Company: <strong>{company.name}</strong></p>
-            ) : null}
-
-            <label className="gl-search">
-              <Search size={15} aria-hidden="true" />
-              <span className="gl-sr-only">Search code, name, TIN, phone, email</span>
-              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search code, name, TIN, phone, email..." data-testid="gl-search" />
-            </label>
-
-            <div className="gl-filter-row">
-              <label className="gl-filter-field">
-                Type
-                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by party type" data-testid="gl-type-filter">
-                  <option value="">All types</option>
-                  {PARTY_TYPES.map((item) => (
-                    <option key={item} value={item}>{item}</option>
+        {/* ---- right column: Quick Actions, Summary, Billings trend, Recent Activities ---- */}
+        <aside className="gl-ws-side" aria-label="Quick actions and summary">
+          <section className="gl-panel" aria-labelledby="gl-quick-title" data-testid="gl-quick">
+            <h2 id="gl-quick-title"><Zap size={16} aria-hidden="true" /> Quick Actions</h2>
+            {quick.length ? (
+              <>
+                <div className="gl-quick-grid">
+                  {quick.map((a) => (
+                    <button
+                      key={a.key}
+                      type="button"
+                      className={`gl-quick gl-quick--${a.tone}`}
+                      onClick={() => goTo(a.key === "aging" ? agingReportLink({ kind: recordLedger, asOf: today, companyId }) : a.path)}
+                      data-testid={`gl-quick-${a.key}`}
+                    >
+                      {a.key === "aging" ? <CalendarDays size={18} aria-hidden="true" /> : a.key === "statement" ? <ClipboardList size={18} aria-hidden="true" /> : a.key === "po" ? <ShoppingCart size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}
+                      <span>{a.label}</span>
+                    </button>
                   ))}
-                </select>
-              </label>
-              <label className="gl-filter-field">
-                Status
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter by status" data-testid="gl-status-filter">
-                  <option value="">All statuses</option>
-                  {STATUS_OPTIONS.map((item) => (
-                    <option key={item} value={item}>{item}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="gl-filter-field">
-                Sort
-                <select value={sortKey} onChange={(e) => setSortKey(e.target.value)} aria-label="Sort records" data-testid="genlib-sort">
-                  {sortOptions("Name").map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {filtersActive ? (
-              <button type="button" className="btn btn-ghost btn-small gl-clear" onClick={() => { setTypeFilter(""); setStatusFilter(""); setSearch(""); }} data-testid="gl-clear-filters">
-                Clear Filters
-              </button>
-            ) : null}
-
-            <div className="gl-records-bar">
-              <span role="status" data-testid="gl-result-count">{listRecords.length} of {records.length} record(s)</span>
-              {selectableRows && checked.size ? (
-                <button type="button" className="btn btn-danger btn-small" onClick={deleteChecked} disabled={bulkBusy} data-testid="gl-delete-selected">
-                  <Trash2 size={14} aria-hidden="true" /> {bulkBusy ? "Deleting..." : `Delete selected (${checked.size})`}
-                </button>
-              ) : null}
-            </div>
-
-            <div className="gl-record-list" role="listbox" aria-label="General Libraries records" aria-busy={loading} tabIndex={-1} data-testid="gl-record-list">
-              {loadError ? (
-                <p className="gl-muted" role="alert">{loadError} <button type="button" className="btn btn-small" onClick={() => loadRecords(selectedId)}>Try again</button></p>
-              ) : loading && !records.length ? (
-                <p className="gl-muted" role="status">Loading records...</p>
-              ) : !listRecords.length ? (
-                <p className="gl-muted">{records.length ? "No matching records." : "No records yet."}</p>
-              ) : (
-                listRecords.map((item) => {
-                  const isSel = item.id === selectedId && !isEditing;
-                  return (
-                    <div key={item.id} className={isSel ? "gl-record is-selected" : "gl-record"} data-testid="gl-record" data-code={item.code}>
-                      {selectableRows ? (
-                        <input type="checkbox" checked={checked.has(item.id)} onChange={() => toggleChecked(item.id)} aria-label={`Select ${item.code} ${item.name}`} />
-                      ) : null}
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={isSel}
-                        className="gl-record-btn"
-                        onClick={() => loadRecord(item)}
-                        disabled={isEditing}
-                      >
-                        <span className="gl-record-top">
-                          <strong>{item.code}</strong>
-                          {RECORD_COLUMNS.find((c) => c.key === "status").render(item)}
-                        </span>
-                        <span className="gl-record-name">{item.name}</span>
-                        <span className="gl-record-meta">{typeLabel(item.type)} · {item.branchName}</span>
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                </div>
+                <p className="gl-quick-note">Opens the page for this company; choose the {recordLedger === "AR" ? "customer" : "supplier"} there.</p>
+              </>
+            ) : (
+              <p className="gl-muted">{mode === "add" ? "Save the record first." : recordLedger ? "You have no access to the related pages." : `No transaction shortcuts for ${partyWord.toLowerCase()} records.`}</p>
+            )}
           </section>
 
           <section className="gl-panel" aria-labelledby="gl-summary-title" data-testid="gl-summary">
-            <h2 id="gl-summary-title"><BarChart3 size={16} aria-hidden="true" /> Record Summary</h2>
-            {selectedRecord && !isEditing ? (
-              <>
-                <dl className="gl-summary-grid">
-                  {getRecordDetails(selectedRecord).filter((d) => !["Code", "Name"].includes(d.label)).map((d) => (
-                    <div key={d.label}><dt>{d.label}</dt><dd>{d.value || "-"}</dd></div>
-                  ))}
-                  {company ? <div><dt>Company</dt><dd>{company.name}</dd></div> : null}
-                </dl>
-                {ledger && canSeeBalance ? (
-                  <div className="gl-balance" data-testid="gl-balance">
-                    <span className="gl-balance-label">{ledger === "AR" ? "Open receivable" : "Open payable"} (posted, as of {balance.asOf || "today"})</span>
-                    {balance.status === "ready" && balance.id === selectedRecord.id ? (
-                      <>
-                        <strong className="gl-balance-value">{money(balance.total)}</strong>
-                        <span className="gl-muted">{balance.documents} open document(s)</span>
-                      </>
-                    ) : balance.status === "error" ? (
-                      <span className="gl-muted" role="alert">{balance.message}</span>
-                    ) : (
-                      <span className="gl-muted" role="status">Loading...</span>
-                    )}
-                  </div>
-                ) : null}
-              </>
+            <h2 id="gl-summary-title"><BarChart3 size={16} aria-hidden="true" /> {ledger ? `${partyWord} Summary` : "Record Summary"}</h2>
+            {!selectedRecord || isDirty ? (
+              <p className="gl-muted">{isDirty ? "Save the record to see its summary." : "Select a record."}</p>
+            ) : ledger && canSeeBalance ? (
+              <dl className="gl-summary-grid">
+                <div data-testid="gl-sum-billed">
+                  <dt>{billedWord} (YTD)</dt>
+                  <dd>{stmtReady ? money(statement.ytd.billed) : statement.status === "error" ? "Unavailable" : "..."}</dd>
+                </div>
+                <div data-testid="gl-balance">
+                  <dt>Outstanding {ledger}</dt>
+                  <dd>{balReady ? money(balance.total) : balance.status === "error" ? "Unavailable" : "..."}</dd>
+                </div>
+                <div data-testid="gl-sum-docs">
+                  <dt>Open Documents</dt>
+                  <dd>{balReady ? balance.documents : "..."}</dd>
+                </div>
+                <div data-testid="gl-sum-since">
+                  <dt>{partyWord} Since</dt>
+                  <dd>{displayDate(selectedRecord.startDate || selectedRecord.createdAt).date}</dd>
+                </div>
+              </dl>
             ) : (
-              <p className="gl-muted">{isEditing ? "Save the record to see its summary." : "Select a record."}</p>
+              <dl className="gl-summary-grid">
+                {getRecordDetails(selectedRecord).filter((d) => ["Type", "Branch", "Status", "Start Date"].includes(d.label)).map((d) => (
+                  <div key={d.label}><dt>{d.label}</dt><dd>{d.value || "-"}</dd></div>
+                ))}
+              </dl>
             )}
           </section>
 
-          {ledger && canSeeBalance && selectedRecord && !isEditing ? (
-            <section className="gl-panel" aria-labelledby="gl-quick-title" data-testid="gl-quick">
-              <h2 id="gl-quick-title"><Zap size={16} aria-hidden="true" /> Quick Actions</h2>
-              <div className="gl-quick-grid">
-                <button type="button" className="gl-quick" onClick={() => navigate(agingReportLink({ kind: ledger, asOf: new Date().toISOString().slice(0, 10), companyId }))} data-testid="gl-quick-aging">
-                  <CalendarDays size={18} aria-hidden="true" />
-                  <span>Open {ledger} Aging</span>
-                </button>
-              </div>
-              <p className="gl-muted">Opens the {ledger} Aging report for this company; choose the {ledger === "AR" ? "customer" : "supplier"} there.</p>
-            </section>
-          ) : null}
+          <section className="gl-panel" aria-labelledby="gl-trend-title" data-testid="gl-trend">
+            <div className="gl-panel-head">
+              <h2 id="gl-trend-title"><BarChart3 size={16} aria-hidden="true" /> {billedWord} Trend</h2>
+              <span className="gl-chip">Last 12 months</span>
+            </div>
+            {ledger && canSeeBalance && stmtReady ? (
+              <>
+                <TrendBars months={statement.months} label={billedWord} />
+                <dl className="gl-trend-foot">
+                  <div><dt>{billedWord} (12 mo)</dt><dd>{money(statement.last12)}</dd></div>
+                  <div>
+                    <dt>vs. prior 12 mo</dt>
+                    <dd>{statement.changePct === null ? "-" : `${statement.changePct > 0 ? "+" : ""}${statement.changePct}%`}</dd>
+                  </div>
+                  <div><dt>Avg. Monthly</dt><dd>{money(statement.avgMonthly)}</dd></div>
+                </dl>
+              </>
+            ) : (
+              <p className="gl-muted" role={statement.status === "error" ? "alert" : undefined}>
+                {isDirty || !selectedRecord ? "Select a saved record." : !ledger ? `Billings apply to customers (AR) and suppliers (AP) only.` : !canSeeBalance ? `Needs access to the ${ledger} reports.` : statement.status === "error" ? statement.message : "Loading..."}
+              </p>
+            )}
+          </section>
+
+          <section className="gl-panel" aria-labelledby="gl-activity-title" data-testid="gl-activity">
+            <h2 id="gl-activity-title"><History size={16} aria-hidden="true" /> Recent Activities</h2>
+            <p className="gl-unavailable">Not recorded yet: changes to party records are not written to the activity log, so there is no history to show.</p>
+          </section>
         </aside>
       </div>
 
@@ -1326,6 +1608,86 @@ export default function GenLib() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// A section card (the reference's Basic / Address / Contact / Tax / Credit
+// cards). On phones the header gets a collapse toggle (TEST CASE 1: "Collapsible
+// cards on mobile"); a section holding a field error is always open.
+function GlSection({ id, icon: Icon, title, sub, narrow, collapsed, onToggle, className = "", children }) {
+  const open = !(narrow && collapsed);
+  return (
+    <section className={`gl-sec ${className}`.trim()} aria-labelledby={`gl-sec-${id}`}>
+      <div className="gl-sec-head">
+        <span className="gl-sec-icon" aria-hidden="true"><Icon size={14} /></span>
+        <div className="gl-sec-titles">
+          <h2 id={`gl-sec-${id}`} className="gl-section-title">{title}</h2>
+          {sub ? <p className="gl-section-sub">{sub}</p> : null}
+        </div>
+        {narrow ? (
+          <button
+            type="button"
+            className="gl-sec-toggle"
+            aria-expanded={open}
+            aria-controls={`gl-sec-body-${id}`}
+            aria-label={`${open ? "Collapse" : "Expand"} ${title}`}
+            onClick={() => onToggle(id)}
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      <div className="gl-sec-body" id={`gl-sec-body-${id}`} hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// 12 monthly bars (one series: the title names it, no legend). Each bar is
+// focusable and named; hover / focus shows its value; a table view is provided
+// for screen readers.
+function TrendBars({ months, label }) {
+  const [active, setActive] = useState(null);
+  const max = Math.max(0, ...months.map((m) => m.total));
+  const top = niceCeiling(max);
+  const shown = active === null ? null : months[active];
+  return (
+    <div className="gl-trend-chart">
+      <div className="gl-trend-tip" aria-live="polite">{shown ? `${shown.label} ${shown.year}: ${money(shown.total)}` : ""}</div>
+      <div className="gl-trend-plot">
+        <div className="gl-trend-axis" aria-hidden="true">
+          <span>{compactAmount(top)}</span>
+          <span>{compactAmount(top / 2)}</span>
+          <span>0</span>
+        </div>
+        <div className="gl-trend-bars">
+          {months.map((m, i) => (
+            <div
+              key={m.key}
+              className="gl-trend-col"
+              tabIndex={0}
+              aria-label={`${m.label} ${m.year}: ${money(m.total)}`}
+              onMouseEnter={() => setActive(i)}
+              onMouseLeave={() => setActive(null)}
+              onFocus={() => setActive(i)}
+              onBlur={() => setActive(null)}
+            >
+              <span className="gl-trend-bar" style={{ height: top ? `${(m.total / top) * 100}%` : 0 }} />
+              <span className="gl-trend-month" aria-hidden="true">{m.label}</span>
+            </div>
+          ))}
+          {max === 0 ? <p className="gl-trend-empty">No posted {label.toLowerCase()} in the last 12 months.</p> : null}
+        </div>
+      </div>
+      <div className="gl-sr-only">
+        <table>
+          <caption>{label} by month, last 12 months</caption>
+          <thead><tr><th scope="col">Month</th><th scope="col">Amount</th></tr></thead>
+          <tbody>{months.map((m) => <tr key={m.key}><td>{m.label} {m.year}</td><td>{money(m.total)}</td></tr>)}</tbody>
+        </table>
+      </div>
     </div>
   );
 }

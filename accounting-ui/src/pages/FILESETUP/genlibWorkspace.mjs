@@ -119,3 +119,121 @@ export function bulkResultText(out) {
   const items = (out.results || []).filter((r) => r.status !== "deleted").map((r) => `${r.label || `#${r.id}`} (${r.status}): ${r.reason || ""}${describeReferences(r.references)}`.trim());
   return { tone: s.deleted === s.requested ? "ok" : "error", text: parts.join(" "), items };
 }
+
+// ---- Phase B2 visual correction: summary, trend and quick actions -------
+// One request per selected customer / supplier: GET /api/reports/{ar|ap}-
+// statement-of-accounts for the last 24 months (posted rows, base currency,
+// each with its date). Everything below is computed from those rows - no
+// figure is estimated or invented.
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function ymd(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// The n calendar months ending with today's month, oldest first ("YYYY-MM").
+export function monthKeys(today, n = 12, offset = 0) {
+  const [y, m] = String(today).split("-").map(Number);
+  const out = [];
+  for (let i = n - 1 + offset; i >= offset; i -= 1) {
+    const d = new Date(y, m - 1 - i, 1);
+    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+// From the first day of the month 23 months ago through today: the last 12
+// months plus the 12 before them (for the "vs prior 12 months" change).
+export function statementWindow(today) {
+  const [y, m] = String(today).split("-").map(Number);
+  return { from: ymd(new Date(y, m - 1 - 23, 1)), to: String(today) };
+}
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// AR: billings = posted invoices and AR beginning balances (the debit side, the
+// same rule as the AR Billings & Collections report), collections = official
+// receipts. AP: payables = posted APVs and AP beginning balances (credit side),
+// payments = check vouchers. "Other" = memos and memo reversals, so
+// billed - settled + other equals the statement's net movement.
+export function statementSummary(body, { kind, today }) {
+  const rows = Array.isArray(body?.rows) ? body.rows : [];
+  const ar = kind !== "AP";
+  const billedOf = (r) => (ar ? (r.sourceType === "INV" || r.sourceType === "AR BEGINNING" ? Number(r.debit) || 0 : 0) : (r.sourceType === "APV" || r.sourceType === "AP BEGINNING" ? Number(r.credit) || 0 : 0));
+  const settledOf = (r) => (ar ? (r.sourceType === "OR" ? Number(r.credit) || 0 : 0) : (r.sourceType === "CV" ? Number(r.debit) || 0 : 0));
+  const netOf = (r) => (ar ? (Number(r.debit) || 0) - (Number(r.credit) || 0) : (Number(r.credit) || 0) - (Number(r.debit) || 0));
+  const last = monthKeys(today, 12);
+  const prior = monthKeys(today, 12, 12);
+  const byMonth = {};
+  const yearStart = `${String(today).slice(0, 4)}-01-01`;
+  const ytd = { billed: 0, settled: 0, net: 0 };
+  for (const r of rows) {
+    const date = String(r.transactionDate || "");
+    const key = date.slice(0, 7);
+    byMonth[key] = (byMonth[key] || 0) + billedOf(r);
+    if (date >= yearStart && date <= String(today)) {
+      ytd.billed += billedOf(r);
+      ytd.settled += settledOf(r);
+      ytd.net += netOf(r);
+    }
+  }
+  const months = last.map((k) => ({ key: k, label: MONTHS[Number(k.slice(5)) - 1], year: k.slice(0, 4), total: round2(byMonth[k] || 0) }));
+  const last12 = round2(months.reduce((s, x) => s + x.total, 0));
+  const prior12 = round2(prior.reduce((s, k) => s + (byMonth[k] || 0), 0));
+  return {
+    months,
+    ytd: { billed: round2(ytd.billed), settled: round2(ytd.settled), other: round2(ytd.net - (ytd.billed - ytd.settled)), net: round2(ytd.net) },
+    last12,
+    prior12,
+    avgMonthly: round2(last12 / 12),
+    changePct: prior12 > 0 ? Math.round(((last12 - prior12) / prior12) * 100) : null,
+  };
+}
+
+// Short axis label: 1,250,000 -> "1.3M", 45,000 -> "45K".
+export function compactAmount(n) {
+  const v = Math.abs(Number(n) || 0);
+  const sign = Number(n) < 0 ? "-" : "";
+  if (v >= 1e6) return `${sign}${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (v >= 1e3) return `${sign}${(v / 1e3).toFixed(v >= 1e4 ? 0 : 1).replace(/\.0$/, "")}K`;
+  return `${sign}${Math.round(v)}`;
+}
+
+// Quick Actions: plain navigation to existing pages the user may open. None of
+// these pages accepts a party from the URL, so no tile claims to preselect one.
+const QUICK = {
+  AR: [
+    { key: "invoices", label: "Invoice List", path: "/transactions/invoice", perm: ["TRANSACTIONS.INVOICE", "VIEW"], tone: "green" },
+    { key: "quotations", label: "Quotation List", path: "/transactions/quotation", perm: ["TRANSACTIONS.QUOTATION", "VIEW"], tone: "blue" },
+    { key: "aging", label: "AR Aging", path: null, perm: ["REPORTS.AR", "VIEW"], tone: "violet" },
+    { key: "statement", label: "Statement of Account", path: "/reports/ar-statement-of-accounts", perm: ["REPORTS.AR", "VIEW"], tone: "orange" },
+  ],
+  AP: [
+    { key: "apv", label: "APV List", path: "/transactions/apv", perm: ["TRANSACTIONS.APV", "VIEW"], tone: "green" },
+    { key: "po", label: "Purchase Orders", path: "/transactions/purchase-order", perm: ["TRANSACTIONS.PURCHASE_ORDER", "VIEW"], tone: "blue" },
+    { key: "aging", label: "AP Aging", path: null, perm: ["REPORTS.AP", "VIEW"], tone: "violet" },
+    { key: "statement", label: "Statement of Account", path: "/reports/ap-statement-of-accounts", perm: ["REPORTS.AP", "VIEW"], tone: "orange" },
+  ],
+};
+
+export function quickActionsFor(ledger, can) {
+  const list = QUICK[ledger] || [];
+  return list.filter((a) => (typeof can === "function" ? can(a.perm[0], a.perm[1]) : false));
+}
+
+// "2026-11-27 18:10:14" -> { date: "Nov 27, 2026", time: "18:10" }; blank -> dashes.
+export function displayDate(value) {
+  const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!m) return { date: "-", time: "" };
+  return { date: `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`, time: m[4] ? `${m[4]}:${m[5]}` : "" };
+}
+
+// A round axis top at or above n (1, 2, 2.5, 5 x 10^k).
+export function niceCeiling(n) {
+  const v = Number(n) || 0;
+  if (v <= 0) return 0;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const f of [1, 2, 2.5, 5, 10]) if (f * p >= v) return f * p;
+  return 10 * p;
+}
