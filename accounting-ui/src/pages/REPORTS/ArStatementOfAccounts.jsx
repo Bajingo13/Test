@@ -6,6 +6,7 @@ import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx"
 import useReportPeriod from "./useReportPeriod.js";
 import { periodCsvRows, periodFileSlug } from "./reportPeriod.mjs";
 import "./LedgerReport.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 // AR Statement of Accounts - fourth of the 9 "Coming Soon" reports
 // identified in the technical documentation audit (reportsMenuConfig.js's
@@ -13,7 +14,8 @@ import "./LedgerReport.css";
 //
 // A single-customer statement (customer picker follows the exact pattern
 // SubsidiaryLedger.jsx already established: GET /api/genlib, filtered
-// client-side to party_type === "CUSTOMER" && status === "ACTIVE"), over a
+// client-side to active AR-eligible parties - every type except SUPPLIER,
+// ALAS hotfix, utils/partyFilter.mjs), over a
 // date range, backed by GET /api/reports/ar-statement-of-accounts. Columns:
 // Date, Reference No., Type, Due Date (Invoice rows only), Particulars,
 // Debit (Charge), Credit (Payment), Running Balance - plus a Beginning
@@ -62,7 +64,7 @@ export default function ArStatementOfAccounts() {
   }
 
   const customers = useMemo(
-    () => parties.filter((p) => p.type === "CUSTOMER" && p.status === "ACTIVE"),
+    () => activePartiesForLedger(parties, "AR"),
     [parties]
   );
 

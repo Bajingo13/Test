@@ -6,6 +6,7 @@ import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx"
 import useReportPeriod from "./useReportPeriod.js";
 import { AS_OF, periodCsvRows, periodFileSlug } from "./reportPeriod.mjs";
 import "./LedgerReport.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 // AP List of Overdue Accounts - eighth of the 9 "Coming Soon" reports
 // identified in the technical documentation audit (reportsMenuConfig.js's
@@ -61,7 +62,7 @@ export default function ApOverdueAccounts() {
   }
 
   const suppliers = useMemo(
-    () => parties.filter((p) => p.type === "SUPPLIER" && p.status === "ACTIVE"),
+    () => activePartiesForLedger(parties, "AP"),
     [parties]
   );
 

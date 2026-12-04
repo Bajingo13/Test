@@ -18,6 +18,7 @@ const { logAudit } = require("../lib/audit");
 const { isValidDateOnly, toDateOnly } = require("../lib/dateOnly");
 const UserAccessService = require("./userAccessService");
 const { resolveSelectedCompany } = require("./trialBalanceCheckerService");
+const PartyEligibility = require("./partyEligibility");
 const { VAT_TREATMENTS } = require("./vatCalculationService");
 const PermissionService = require("./permissionService");
 const { createApvRecord } = require("./apvCreateService");
@@ -213,7 +214,8 @@ async function validatePayload(db, { companyId, body, user, currentSupplierId = 
     }
   }
 
-  // Supplier: a general_libraries row of THIS company, of type SUPPLIER.
+  // Supplier: a general_libraries row of THIS company eligible on the AP side
+  // (any type except CUSTOMER - services/partyEligibility.js, ALAS hotfix).
   // Unknown and another company's supplier get the same message.
   const [suppliers] = await db.execute(
     "SELECT id, name, tin, party_type, status FROM general_libraries WHERE id = ? AND company_id = ?",
@@ -221,7 +223,7 @@ async function validatePayload(db, { companyId, body, user, currentSupplierId = 
   );
   const supplier = suppliers[0];
   if (!supplier) throw httpError("Supplier not found for the selected company.", 400);
-  if (String(supplier.party_type || "").toUpperCase() !== "SUPPLIER") throw httpError("The selected party is not a supplier.", 400);
+  if (!PartyEligibility.isPartyTypeAllowed("AP", supplier.party_type)) throw httpError("The selected party is a customer and cannot be used on a request for payment.", 400);
   if (String(supplier.status || "").toUpperCase() !== "ACTIVE" && !(currentSupplierId !== null && Number(currentSupplierId) === Number(supplier.id))) {
     throw httpError("The selected supplier is not active.", 400);
   }
@@ -1150,7 +1152,7 @@ async function getLookups({ user, query = {} }) {
   const companyId = await resolveSelectedCompany(user, query.companyId);
   const [suppliers] = await pool.execute(
     `SELECT id, code, name, tin FROM general_libraries
-     WHERE company_id = ? AND UPPER(party_type) = 'SUPPLIER' AND UPPER(status) = 'ACTIVE'
+     WHERE company_id = ? AND ${PartyEligibility.partyTypeSql("AP")} AND UPPER(status) = 'ACTIVE'
      ORDER BY name, id`,
     [companyId]
   );

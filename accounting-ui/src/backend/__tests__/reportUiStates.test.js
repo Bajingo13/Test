@@ -96,7 +96,8 @@ describe("Trial Balance Status is informational; Branch is the real Multi-Branch
 describe("TC-REPORT-015 AP Statement of Accounts page", () => {
   const page = read("ApStatementOfAccounts.jsx");
   test("supplier picker, AP endpoint, in-page validation / error, export + print", () => {
-    expect(page).toMatch(/p\.type === "SUPPLIER" && p\.status === "ACTIVE"/);
+    // ALAS hotfix: the AP picker lists every active AP-eligible party (any type except CUSTOMER)
+    expect(page).toMatch(/activePartiesForLedger\(parties, "AP"\)/);
     expect(page).toContain("/api/reports/ap-statement-of-accounts");
     expect(page).toContain('setError("Please select a supplier.");');
     expect(page).toContain('<div className="lgr-error" role="alert">');

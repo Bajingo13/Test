@@ -6,11 +6,13 @@ import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx"
 import useReportPeriod from "./useReportPeriod.js";
 import { periodCsvRows, periodFileSlug } from "./reportPeriod.mjs";
 import "./LedgerReport.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 // AP Statement of Accounts (TC-REPORT-015) - the supplier-side mirror of
 // ArStatementOfAccounts.jsx (same layout, filters, export / print), backed by
 // GET /api/reports/ap-statement-of-accounts. Supplier picker: GET /api/genlib
-// filtered client-side to party_type === "SUPPLIER" && status === "ACTIVE".
+// filtered client-side to active AP-eligible parties (every type except
+// CUSTOMER - ALAS hotfix, utils/partyFilter.mjs).
 // Debit = payments and supplier debit memos (reduce AP); Credit = APVs (at
 // their AP control amount), AP beginning balances and supplier credit memos
 // (increase AP); Running Balance = amount payable. All amounts are computed
@@ -56,7 +58,7 @@ export default function ApStatementOfAccounts() {
   }
 
   const suppliers = useMemo(
-    () => parties.filter((p) => p.type === "SUPPLIER" && p.status === "ACTIVE"),
+    () => activePartiesForLedger(parties, "AP"),
     [parties]
   );
 

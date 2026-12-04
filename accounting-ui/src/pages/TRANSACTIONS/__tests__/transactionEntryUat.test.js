@@ -84,20 +84,30 @@ describe("B - Payment Details keeps focus while typing", () => {
 describe("C - party filtering is driven by the module's partyType", () => {
   const all = [
     { id: 1, type: "CUSTOMER" }, { id: 2, type: "SUPPLIER" }, { id: 3, type: "EMPLOYEE" }, { id: 4, type: "AFFILIATE" }, { id: 5, type: "supplier" },
+    { id: 6, type: "BRANCH" }, { id: 7, type: "OTHER" }, { id: 8, type: "" },
   ];
   const ids = (list) => list.map((p) => p.id);
-  test("SUPPLIER -> suppliers only, even when the label says 'Payee' (Check Voucher)", () => {
-    expect(ids(party.filterPartiesForModule(all, { partyType: "SUPPLIER", partyLabel: "Payee" }))).toEqual([2, 5]);
+  // ALAS hotfix: AP = every type except CUSTOMER, AR = every type except
+  // SUPPLIER (BRANCH / OTHER / EMPLOYEE / AFFILIATE on both sides); memos
+  // (BOTH) stay customers + suppliers; a party without a type is never listed.
+  test("SUPPLIER (AP side) -> every type except customers, even when the label says 'Payee' (Check Voucher)", () => {
+    expect(ids(party.filterPartiesForModule(all, { partyType: "SUPPLIER", partyLabel: "Payee" }))).toEqual([2, 3, 4, 5, 6, 7]);
   });
-  test("CUSTOMER -> customers only; BOTH -> customers + suppliers", () => {
-    expect(ids(party.filterPartiesForModule(all, { partyType: "CUSTOMER", partyLabel: "Customer" }))).toEqual([1]);
+  test("CUSTOMER (AR side) -> every type except suppliers; BOTH -> customers + suppliers", () => {
+    expect(ids(party.filterPartiesForModule(all, { partyType: "CUSTOMER", partyLabel: "Customer" }))).toEqual([1, 3, 4, 6, 7]);
     expect(ids(party.filterPartiesForModule(all, { partyType: "BOTH", partyLabel: "Customer / Supplier" }))).toEqual([1, 2, 5]);
   });
   test("no partyType: label fallback; a neutral label (JV 'Prepared For', PCV 'Payee') allows every type", () => {
-    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Supplier" }))).toEqual([2, 5]);
-    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Prepared For" }))).toEqual([1, 2, 3, 4, 5]);
-    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Payee" }))).toEqual([1, 2, 3, 4, 5]);
+    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Supplier" }))).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Prepared For" }))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(ids(party.filterPartiesForModule(all, { partyLabel: "Payee" }))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(party.filterPartiesForModule(null, {})).toEqual([]);
+  });
+  test("report / beginning-balance pickers: eligible AND active (activePartiesForLedger)", () => {
+    const withStatus = all.map((p) => ({ ...p, status: p.id === 7 ? "INACTIVE" : "ACTIVE" }));
+    expect(ids(party.activePartiesForLedger(withStatus, "AR"))).toEqual([1, 3, 4, 6]);
+    expect(ids(party.activePartiesForLedger(withStatus, "AP"))).toEqual([2, 3, 4, 5, 6]);
+    expect(party.partyAllowedForLedger("BRANCH", "XX")).toBe(false);
   });
   test("loadParties uses the shared filter with the partyType prop (header list + line Gen Ref share partyOptions)", () => {
     const src = read("TransactionFormLayout.jsx");

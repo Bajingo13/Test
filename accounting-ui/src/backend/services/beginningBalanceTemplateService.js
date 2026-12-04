@@ -20,6 +20,7 @@ const EXAMPLE_INSTRUCTIONS = {
 };
 // Multi-Branch Phase C-3: a template is for one resolved branch.
 const BBBranch = require("./beginningBalanceBranchService");
+const PartyEligibility = require("./partyEligibility");
 
 // Company-scoped (Checkpoint: Companies Contact/BIR Fields) - previously
 // read the single global company_profile row (LIMIT 1, no companyId at
@@ -268,7 +269,8 @@ const PARTY_COLUMNS = [
 async function buildPartyTemplate(module, format, companyId, scope = null) {
   const isAR = module === "ar";
   const partyLabel = isAR ? "Customer" : "Supplier";
-  const partyType = isAR ? "CUSTOMER" : "SUPPLIER";
+  // ALAS hotfix: every party eligible for the ledger (services/partyEligibility.js)
+  const ledger = isAR ? "AR" : "AP";
   const coaFlag = isAR ? "AR CODE" : "AP CODE";
   const docPrefix = isAR ? "AR" : "AP";
 
@@ -276,8 +278,8 @@ async function buildPartyTemplate(module, format, companyId, scope = null) {
 
   const partyBranchSql = !scope ? "" : scope.branch ? " AND (branch_id IS NULL OR branch_id = ?)" : " AND branch_id IS NULL";
   const [parties] = await pool.execute(
-    `SELECT code, name FROM general_libraries WHERE party_type = ? AND company_id = ?${partyBranchSql} ORDER BY code ASC`,
-    [partyType, companyId, ...(scope?.branch ? [scope.branch.id] : [])]
+    `SELECT code, name FROM general_libraries WHERE ${PartyEligibility.partyTypeSql(ledger)} AND company_id = ?${partyBranchSql} ORDER BY code ASC`,
+    [companyId, ...(scope?.branch ? [scope.branch.id] : [])]
   );
 
   const coa = scopedCoaSql(scope);

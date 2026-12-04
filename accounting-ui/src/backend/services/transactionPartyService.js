@@ -1,4 +1,5 @@
 const { HttpError } = require("../lib/httpError");
+const PartyEligibility = require("./partyEligibility");
 
 // P1 (TEST CASE 1: TC1-022 / TC1-090b, accountant report "all the customers
 // are showing in CV and APV"): server-side enforcement of WHICH General
@@ -13,20 +14,22 @@ const { HttpError } = require("../lib/httpError");
 // required."), so a Draft without a valid party is not an existing workflow -
 // the server now gives the same deterministic answer instead of storing one.
 //
-//   AR  Invoice, Official Receipt, Quotation -> CUSTOMER
-//   AP  APV, Check Voucher, Purchase Order   -> SUPPLIER
+//   AR  Invoice, Official Receipt, Quotation -> any type except SUPPLIER
+//   AP  APV, Check Voucher, Purchase Order   -> any type except CUSTOMER
+//       (ALAS hotfix: BRANCH / OTHER / EMPLOYEE / AFFILIATE parties are valid
+//       on both sides - services/partyEligibility.js)
 //   Debit / Credit Memo                      -> CUSTOMER or SUPPLIER (the
 //       memo's party_type is taken from the library row, never the client,
 //       because it decides whether the memo lands in AR or AP)
 // Journal Voucher ("Prepared For") and Petty Cash ("Payee") accept any party
 // or none and are not routed through here.
 const RULES = {
-  INV: { types: ["CUSTOMER"], label: "Customer", doc: "invoice" },
-  OR: { types: ["CUSTOMER"], label: "Customer", doc: "official receipt" },
-  QUOTATION: { types: ["CUSTOMER"], label: "Customer", doc: "quotation" },
-  APV: { types: ["SUPPLIER"], label: "Supplier", doc: "APV" },
-  CV: { types: ["SUPPLIER"], label: "Payee (supplier)", doc: "check voucher" },
-  PO: { types: ["SUPPLIER"], label: "Supplier", doc: "purchase order" },
+  INV: { ledger: "AR", label: "Customer", doc: "invoice" },
+  OR: { ledger: "AR", label: "Customer", doc: "official receipt" },
+  QUOTATION: { ledger: "AR", label: "Customer", doc: "quotation" },
+  APV: { ledger: "AP", label: "Supplier", doc: "APV" },
+  CV: { ledger: "AP", label: "Payee (supplier)", doc: "check voucher" },
+  PO: { ledger: "AP", label: "Supplier", doc: "purchase order" },
   DM: { types: ["CUSTOMER", "SUPPLIER"], label: "Customer / Supplier", doc: "debit memo" },
   CM: { types: ["CUSTOMER", "SUPPLIER"], label: "Customer / Supplier", doc: "credit memo" },
 };
@@ -64,10 +67,12 @@ async function resolveTransactionParty(conn, { module, companyId, partyId, exist
   const party = rows[0];
   if (!party) throw new HttpError(400, `${rule.label} not found for the selected company.`, "PARTY_NOT_FOUND");
   const type = String(party.party_type || "").toUpperCase();
-  if (!rule.types.includes(type)) {
+  const allowed = rule.ledger ? PartyEligibility.isPartyTypeAllowed(rule.ledger, type) : rule.types.includes(type);
+  const wanted = rule.ledger ? PartyEligibility.describeLedger(rule.ledger) : rule.types.join(" or ");
+  if (!allowed) {
     throw new HttpError(
       400,
-      `${party.name || "The selected party"} is set up as ${type || "no party type"} in General Libraries; this ${rule.doc} requires ${rule.types.join(" or ")}.`,
+      `${party.name || "The selected party"} is set up as ${type || "no party type"} in General Libraries; this ${rule.doc} requires ${wanted}.`,
       "PARTY_TYPE_NOT_ALLOWED"
     );
   }
@@ -81,7 +86,7 @@ async function resolveTransactionParty(conn, { module, companyId, partyId, exist
     if (!unchanged) {
       throw new HttpError(
         400,
-        `${party.name || "The selected party"} is inactive in General Libraries; choose an active ${rule.types.join(" or ").toLowerCase()} for this ${rule.doc}.`,
+        `${party.name || "The selected party"} is inactive in General Libraries; choose an active ${rule.ledger ? "party" : rule.types.join(" or ").toLowerCase()} for this ${rule.doc}.`,
         "PARTY_INACTIVE"
       );
     }

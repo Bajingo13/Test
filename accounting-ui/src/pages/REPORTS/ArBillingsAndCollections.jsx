@@ -6,6 +6,7 @@ import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx"
 import useReportPeriod from "./useReportPeriod.js";
 import { periodCsvRows, periodFileSlug } from "./reportPeriod.mjs";
 import "./LedgerReport.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 // AR Billings & Collections - fifth of the 9 "Coming Soon" reports
 // identified in the technical documentation audit (reportsMenuConfig.js's
@@ -55,7 +56,7 @@ export default function ArBillingsAndCollections() {
   }
 
   const customers = useMemo(
-    () => parties.filter((p) => p.type === "CUSTOMER" && p.status === "ACTIVE"),
+    () => activePartiesForLedger(parties, "AR"),
     [parties]
   );
 

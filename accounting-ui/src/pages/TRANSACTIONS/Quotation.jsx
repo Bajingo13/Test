@@ -3,6 +3,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import "./TransactionFormLayout.css";
 import "./Quotation.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 // Multi-Branch Phase C-2B (same rules as TransactionFormLayout; server-validated).
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch } from "../../context/ActiveBranchContext";
@@ -161,7 +162,7 @@ export default function Quotation() {
 
       setCustomers(
         Array.isArray(data)
-          ? data.filter((p) => p.type === "CUSTOMER" && p.status === "ACTIVE")
+          ? activePartiesForLedger(data, "AR")
           : []
       );
     } catch (err) {

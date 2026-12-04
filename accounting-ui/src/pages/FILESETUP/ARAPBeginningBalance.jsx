@@ -8,6 +8,7 @@ import { branchFieldMode, defaultTransactionBranch, visibleInBranch } from "../T
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import "./ARAPBeginningBalance.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
@@ -115,11 +116,8 @@ export default function ARAPBeginningBalance({ balanceType }) {
         return;
       }
 
-      const filtered = data.filter((party) =>
-        isAR ? party.type === "CUSTOMER" : party.type === "SUPPLIER"
-      );
-
-      setParties(filtered.filter((party) => party.status === "ACTIVE"));
+      // ALAS hotfix: AR - every type except SUPPLIER, AP - every type except CUSTOMER
+      setParties(activePartiesForLedger(data, isAR ? "AR" : "AP"));
     } catch (err) {
       console.error("LOAD PARTIES ERROR:", err);
     }

@@ -11,6 +11,7 @@ const BeginningBalanceCurrencyService = require("./beginningBalanceCurrencyServi
 const AccountingPeriodService = require("./accountingPeriodService");
 // Multi-Branch Phase C-3: an import belongs to ONE resolved branch.
 const BBBranch = require("./beginningBalanceBranchService");
+const PartyEligibility = require("./partyEligibility");
 
 const TEMPLATE_VERSION = "1.0";
 
@@ -192,16 +193,18 @@ async function buildGLContext(companyId, branchId) {
   return { accountsByCode, ...currencyContext };
 }
 
-// AR/AP context: parties from general_libraries (by party_type), accounts
+// AR/AP context: parties from general_libraries eligible for the ledger
+// (AR: any type except SUPPLIER, AP: any type except CUSTOMER -
+// services/partyEligibility.js, ALAS hotfix), accounts
 // restricted to those carrying the AR CODE / AP CODE validation flag -
 // the same flags already used elsewhere in this app (coa_validations),
 // more precise than the manual entry page's "title contains receivable/
 // payable" heuristic, which is left untouched for the manual page itself.
-async function buildPartyContext(partyType, coaValidationFlag, companyId, branchId) {
+async function buildPartyContext(ledger, coaValidationFlag, companyId, branchId) {
   const partyScope = branchPartySql(branchId);
   const [parties] = await pool.execute(
-    `SELECT id, code, name FROM general_libraries WHERE party_type = ? AND company_id = ?${partyScope.sql}`,
-    [partyType, companyId, ...partyScope.params]
+    `SELECT id, code, name FROM general_libraries WHERE ${PartyEligibility.partyTypeSql(ledger)} AND company_id = ?${partyScope.sql}`,
+    [companyId, ...partyScope.params]
   );
   const partiesByCode = new Map();
   for (const p of parties) {
@@ -291,7 +294,7 @@ const MODULE_CONFIG = {
     fieldAliases: PARTY_FIELD_ALIASES,
     requiredColumns: ["partyCode", "accountCode", "balanceDate", "dueDate", "originalAmount"],
     validate: ValidationService.validateARRow,
-    buildContext: (companyId, branchId) => buildPartyContext("CUSTOMER", "AR CODE", companyId, branchId),
+    buildContext: (companyId, branchId) => buildPartyContext("AR", "AR CODE", companyId, branchId),
     duplicateKeyFn: (r) => (r.documentNumber ? r.documentNumber.toLowerCase() : null),
     duplicateLabel: "Document Number",
     duplicateExistingMessage: "An AR beginning balance with this Document Number already exists in the system.",
@@ -304,7 +307,7 @@ const MODULE_CONFIG = {
     fieldAliases: PARTY_FIELD_ALIASES,
     requiredColumns: ["partyCode", "accountCode", "balanceDate", "dueDate", "originalAmount"],
     validate: ValidationService.validateAPRow,
-    buildContext: (companyId, branchId) => buildPartyContext("SUPPLIER", "AP CODE", companyId, branchId),
+    buildContext: (companyId, branchId) => buildPartyContext("AP", "AP CODE", companyId, branchId),
     duplicateKeyFn: (r) => (r.documentNumber ? r.documentNumber.toLowerCase() : null),
     duplicateLabel: "Document Number",
     duplicateExistingMessage: "An AP beginning balance with this Document Number already exists in the system.",

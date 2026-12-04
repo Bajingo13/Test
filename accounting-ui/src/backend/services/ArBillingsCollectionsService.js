@@ -1,4 +1,5 @@
 const pool = require("../db");
+const PartyEligibility = require("./partyEligibility");
 const { getArStatementOfAccounts } = require("./ArStatementService");
 
 // AR Billings & Collections - a period, multi-customer SUMMARY, distinct
@@ -55,14 +56,14 @@ function bucketRows(rows) {
 async function getCustomersInScope({ companyId, partyId }) {
   if (partyId) {
     const [rows] = await pool.execute(
-      "SELECT id, code, name FROM general_libraries WHERE id = ? AND company_id = ? AND party_type = 'CUSTOMER'",
+      `SELECT id, code, name FROM general_libraries WHERE id = ? AND company_id = ? AND ${PartyEligibility.partyTypeSql("AR")}`,
       [partyId, companyId]
     );
     return rows;
   }
 
   const [rows] = await pool.execute(
-    "SELECT id, code, name FROM general_libraries WHERE company_id = ? AND party_type = 'CUSTOMER' AND status = 'ACTIVE' ORDER BY code",
+    `SELECT id, code, name FROM general_libraries WHERE company_id = ? AND ${PartyEligibility.partyTypeSql("AR")} AND status = 'ACTIVE' ORDER BY code`,
     [companyId]
   );
   return rows;

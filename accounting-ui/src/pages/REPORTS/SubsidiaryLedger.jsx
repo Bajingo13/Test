@@ -4,6 +4,7 @@ import useReportPeriod from "./useReportPeriod.js";
 import { periodCsvRows, reportCsvFilename } from "./reportPeriod.mjs";
 import "./AccountAnalysis.css";
 import { downloadCsv } from "./reportCsv";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 
@@ -46,10 +47,10 @@ export default function SubsidiaryLedger() {
     }
   }
 
-  const partyType = ledgerType === "AR" ? "CUSTOMER" : "SUPPLIER";
+  // ALAS hotfix: AR lists every type except SUPPLIER, AP every type except CUSTOMER
   const filteredParties = useMemo(
-    () => parties.filter((p) => p.type === partyType && p.status === "ACTIVE"),
-    [parties, partyType]
+    () => activePartiesForLedger(parties, ledgerType === "AR" ? "AR" : "AP"),
+    [parties, ledgerType]
   );
 
   const selectedParty = filteredParties.find((p) => String(p.id) === String(partyId));

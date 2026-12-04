@@ -6,6 +6,7 @@ import ReportPeriodFilter, { ReportPeriodLabel } from "./ReportPeriodFilter.jsx"
 import useReportPeriod from "./useReportPeriod.js";
 import { periodCsvRows, periodFileSlug } from "./reportPeriod.mjs";
 import "./LedgerReport.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 // AP List of Payables and Payments - seventh of the 9 "Coming Soon"
 // reports identified in the technical documentation audit
@@ -16,7 +17,7 @@ import "./LedgerReport.css";
 // Billings & Collections. Supplier filter is optional (an "All Suppliers"
 // default, following the same GET /api/genlib picker pattern
 // ArBillingsAndCollections.jsx already established, filtered to
-// party_type === "SUPPLIER"), backed by
+// active AP-eligible parties: every type except CUSTOMER), backed by
 // GET /api/reports/ap-payables-and-payments. Columns: Supplier, Beginning
 // Payable, Payables, Debit Memos, Payments, Credit Memos, Ending Payable -
 // all computed server-side; no financial math happens in this file.
@@ -56,7 +57,7 @@ export default function ApListOfPayablesAndPayments() {
   }
 
   const suppliers = useMemo(
-    () => parties.filter((p) => p.type === "SUPPLIER" && p.status === "ACTIVE"),
+    () => activePartiesForLedger(parties, "AP"),
     [parties]
   );
 

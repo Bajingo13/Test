@@ -1,4 +1,5 @@
 const pool = require("../db");
+const PartyEligibility = require("./partyEligibility");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
 
@@ -59,14 +60,14 @@ const apReversalExclusionSql = () => `
 async function getSuppliersInScope({ companyId, partyId }) {
   if (partyId) {
     const [rows] = await pool.execute(
-      "SELECT id, code, name FROM general_libraries WHERE id = ? AND company_id = ? AND party_type = 'SUPPLIER'",
+      `SELECT id, code, name FROM general_libraries WHERE id = ? AND company_id = ? AND ${PartyEligibility.partyTypeSql("AP")}`,
       [partyId, companyId]
     );
     return rows;
   }
 
   const [rows] = await pool.execute(
-    "SELECT id, code, name FROM general_libraries WHERE company_id = ? AND party_type = 'SUPPLIER' AND status = 'ACTIVE' ORDER BY code",
+    `SELECT id, code, name FROM general_libraries WHERE company_id = ? AND ${PartyEligibility.partyTypeSql("AP")} AND status = 'ACTIVE' ORDER BY code`,
     [companyId]
   );
   return rows;

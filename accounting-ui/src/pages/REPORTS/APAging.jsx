@@ -4,6 +4,7 @@ import { downloadCsvText, reportRowsToCsv } from "./reportCsv.mjs";
 import useReportPeriod from "./useReportPeriod.js";
 import { AS_OF, periodCsvRows, reportCsvFilename } from "./reportPeriod.mjs";
 import "./TrialBalance.css";
+import { activePartiesForLedger } from "../../utils/partyFilter.mjs";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 
@@ -56,7 +57,7 @@ export default function APAging() {
         if (curRes.ok) setCurrencies(await curRes.json());
         if (genlibRes.ok) {
           const data = await genlibRes.json();
-          setParties(data.filter((p) => p.type === "SUPPLIER" && p.status === "ACTIVE"));
+          setParties(activePartiesForLedger(data, "AP"));
         }
       } catch (err) {
         console.error("LOAD AGING FILTERS ERROR:", err);
