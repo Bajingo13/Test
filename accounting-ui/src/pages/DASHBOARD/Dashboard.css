@@ -4058,3 +4058,676 @@
     box-sizing: border-box;
   }
 }
+
+/* =====================================================================
+   Test Case 1 Dashboard visual correction - the owner's reference
+   (TEST CASE 1.docx p.15, 1536x1024).
+   1) Header row and type scale for every layout: 28px title + one subtitle
+      line, 42px actions (Customize Dashboard / Refresh / Add Widget, with
+      saved layout / auto-refresh / export in "More options"), 16px widget
+      titles, 28px KPI values, KPI accent stripes (Revenue This Month, Total
+      Cash Position as in the reference).
+   2) The reference template (.dx-ref-grid - system default layout only):
+      KPI row 130px; Revenue Trend / Breakdown / Expenses 554 / 383 / 313 at
+      230px; below, a left block (AR / AP 190px, Bank & Cash Movement /
+      Year to Year 278px) and an independent 348px right column (Bank
+      Accounts 240px above Recent Activities 228px). Taller content scrolls
+      inside its card (a named, focusable region). Saved / customized
+      layouts keep the 12-column flow.
+   ===================================================================== */
+.dashboard-page {
+  margin-top: -12px;
+}
+
+/* ---- header row ------------------------------------------------------ */
+.dashboard-page .dx-welcome {
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.dashboard-page .dx-welcome-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-width: 0;
+}
+
+.dashboard-page .dx-welcome h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+
+.dashboard-page .dx-welcome p.dx-subtitle {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.dashboard-page .dx-welcome .dx-context {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions {
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions > button.dx-btn,
+.dashboard-page .dx-welcome .dx-more-wrap > button.dx-btn {
+  min-height: 42px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dashboard-page .dx-welcome .dx-more-wrap > button.dx-btn-icon {
+  width: 42px;
+  padding: 0;
+  justify-content: center;
+}
+
+.dashboard-page .dx-more-wrap {
+  position: relative;
+}
+
+.dashboard-page .dx-more-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 250px;
+  padding: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16);
+}
+
+.dashboard-page .dx-more-panel[hidden] {
+  display: none;
+}
+
+.dashboard-page .dx-more-panel .dx-autorefresh {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.dashboard-page .dx-more-panel .dx-autorefresh select {
+  flex: 1 1 auto;
+}
+
+/* ---- type scale and KPI cards (every layout) ------------------------- */
+.dashboard-page .dashboard-widget .widget-title h3 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.dashboard-page .dx-kpi {
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.dashboard-page .dx-kpi-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 11px;
+}
+
+.dashboard-page .dx-kpi-title {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.dashboard-page .dx-kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+
+.dashboard-page .dx-kpi-foot {
+  margin-top: 2px;
+}
+
+.dashboard-page .dx-spark {
+  width: 104px;
+  height: 36px;
+}
+
+/* the reference's left accent stripes (first and last KPI cards) */
+.dashboard-page .dashboard-widget[data-widget-id="revenueMtd"],
+.dashboard-page .dashboard-widget[data-widget-id="cashPosition"] {
+  position: relative;
+  overflow: hidden;
+}
+
+.dashboard-page .dashboard-widget[data-widget-id="revenueMtd"]::before,
+.dashboard-page .dashboard-widget[data-widget-id="cashPosition"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: #34c08b;
+}
+
+.dashboard-page .dashboard-widget[data-widget-id="cashPosition"]::before {
+  background: #3fbfae;
+}
+
+/* drill-down: the whole KPI card opens the Income Statement (the button keeps
+   its accessible name; no extra visible line, as in the reference) */
+.dashboard-page .dashboard-widget.dx-kind-kpi {
+  position: relative;
+}
+
+.dashboard-page .dashboard-widget.dx-kind-kpi:not(.dx-customizing) .dx-kpi-link {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  cursor: pointer;
+}
+
+.dashboard-page .dashboard-widget.dx-kind-kpi:not(.dx-customizing) .dx-kpi-link:hover {
+  background: rgba(37, 99, 235, 0.03);
+}
+
+.dashboard-page .dashboard-widget.dx-kind-kpi:not(.dx-customizing) .dx-kpi-link:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* ---- the reference template ------------------------------------------ */
+.dashboard-page .dashboard-widget-grid.dx-ref-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dashboard-page .dx-ref-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.dashboard-page .dx-ref-analytics {
+  display: grid;
+  grid-template-columns: minmax(0, 554fr) minmax(0, 383fr) minmax(0, 313fr);
+  gap: 16px;
+}
+
+.dashboard-page .dx-ref-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  align-items: start;
+  gap: 15px;
+}
+
+.dashboard-page .dx-ref-left,
+.dashboard-page .dx-ref-right {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dashboard-page .dx-ref-pair {
+  display: grid;
+  gap: 15px;
+}
+
+.dashboard-page .dx-ref-aging {
+  grid-template-columns: minmax(0, 450fr) minmax(0, 454fr);
+}
+
+.dashboard-page .dx-ref-trends {
+  grid-template-columns: minmax(0, 477fr) minmax(0, 427fr);
+}
+
+.dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item:not(.hero) {
+  padding: 15px 18px 14px;
+}
+
+.dashboard-page .dx-ref-grid .dx-ref-item > .widget-toolbar {
+  flex: 0 0 auto;
+}
+
+.dashboard-page .dx-ref-grid .dx-ref-item > .widget-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.dashboard-page .dx-ref-grid .dx-ref-item > .widget-body[data-scrolls="true"]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.dashboard-page .dx-ref-kpis > .dx-ref-item { height: 130px; }
+.dashboard-page .dx-ref-kpis > .dx-ref-item:not(.hero) { padding: 20px 20px 16px 22px; }
+.dashboard-page .dx-ref-analytics > .dx-ref-item { height: 230px; }
+.dashboard-page .dx-ref-aging > .dx-ref-item { height: 190px; }
+.dashboard-page .dx-ref-trends > .dx-ref-item { height: 278px; }
+.dashboard-page .dx-ref-right > .dx-ref-bankAccounts { height: 240px; }
+.dashboard-page .dx-ref-right > .dx-ref-recentActivity { height: 228px; }
+
+/* charts scale down to the card (SVGs keep their proportions) */
+.dashboard-page .dx-ref-revenueTrend .dx-chart { max-height: 150px; }
+.dashboard-page .dx-ref-expenseSummary .dx-chart { max-height: 64px; }
+.dashboard-page .dx-ref-cashFlowChart .dx-chart { max-height: 118px; }
+.dashboard-page .dx-ref-yearComparison .dx-chart { max-height: 150px; }
+.dashboard-page .dx-ref-revenueBreakdown .dx-donut { max-width: 132px; }
+
+.dashboard-page .dx-banks-withheld {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dashboard-page .dx-withheld-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.dashboard-page .dx-banks-withheld .dx-muted {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dashboard-page .dx-withheld-total {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface-muted, rgba(148, 163, 184, 0.08));
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.dashboard-page .dx-withheld-total strong {
+  font-size: 18px;
+  color: var(--text-primary);
+}
+
+/* ---- tablet / phone: the template stacks, heights follow content ------- */
+@media (max-width: 1180px) {
+  .dashboard-page .dx-ref-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .dashboard-page .dx-ref-analytics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-page .dx-ref-analytics > .dx-ref-revenueTrend {
+    grid-column: 1 / -1;
+  }
+
+  .dashboard-page .dx-ref-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-page .dx-ref-right {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+    height: auto;
+    min-height: 0;
+  }
+
+  .dashboard-page .dx-ref-grid .dx-ref-item > .widget-body {
+    overflow: visible;
+  }
+
+  .dashboard-page .dx-ref-revenueTrend .dx-chart,
+  .dashboard-page .dx-ref-yearComparison .dx-chart,
+  .dashboard-page .dx-ref-cashFlowChart .dx-chart,
+  .dashboard-page .dx-ref-expenseSummary .dx-chart {
+    max-height: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .dashboard-page {
+    margin-top: 0;
+  }
+
+  .dashboard-page .dx-ref-kpis,
+  .dashboard-page .dx-ref-analytics,
+  .dashboard-page .dx-ref-pair,
+  .dashboard-page .dx-ref-right {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-page .dx-welcome h1 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+
+  .dashboard-page .dx-welcome .dashboard-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .dashboard-page .dx-more-panel {
+    right: auto;
+    left: 0;
+  }
+}
+
+/* visual correction, pass 2: header on one row; template cards ignore the
+   12-column span classes (they belong to the flow layout) */
+.dashboard-page .dx-welcome {
+  flex-wrap: nowrap;
+}
+
+.dashboard-page .dx-welcome .dx-welcome-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+/* company and branch are shown in the global header; beside the title they
+   stay for screen readers only (period + data status remain visible) */
+.dashboard-page .dx-welcome-title .dash-context-company,
+.dashboard-page .dx-welcome-title .dash-context-branch {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+  grid-column: auto;
+}
+
+@media (max-width: 900px) {
+  .dashboard-page .dx-welcome {
+    flex-wrap: wrap;
+  }
+
+  .dashboard-page .dx-welcome .dashboard-header-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* visual correction, pass 3 */
+/* header: title row + subtitle stack on the left; the actions sit at the
+   right from the title's top (they overlap the subtitle line, as in the
+   reference) - replaces the Phase A grid with display: contents */
+@media (min-width: 901px) {
+  .dashboard-page .dx-welcome {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .dashboard-page .dx-welcome .dx-welcome-text {
+    display: block;
+  }
+
+  .dashboard-page .dx-welcome .dashboard-header-actions {
+    margin-top: 4px;
+    justify-content: flex-end;
+  }
+}
+
+.dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+  position: relative;
+  min-height: 0;
+}
+
+/* KPI: icon + label / value / change, sparkline at the right (130px) */
+.dashboard-page .dx-ref-kpis .dx-kpi-body {
+  gap: 1px;
+}
+
+/* Revenue Trend / Year to Year: the series legend sits in the title row */
+.dashboard-page .dx-ref-revenueTrend .dx-legend,
+.dashboard-page .dx-ref-yearComparison .dx-legend {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  z-index: 2;
+  margin: 0;
+}
+
+/* Revenue Breakdown: donut beside its legend (the 3-column stack rule is for
+   the flow layout) */
+.dashboard-page .dx-ref-revenueBreakdown .dx-donut-panel:not(.dx-donut-small) {
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dashboard-page .dx-ref-revenueBreakdown .dx-donut-panel:not(.dx-donut-small) .dx-legend-list {
+  max-height: none;
+}
+
+/* AR / AP: one-line bucket labels so the card fits 190px */
+.dashboard-page .dx-ref-aging .dx-aging {
+  gap: 8px;
+}
+
+.dashboard-page .dx-ref-aging .dx-buckets small,
+.dashboard-page .dx-ref-aging .dx-bucket-button {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.dashboard-page .dx-ref-aging .dx-panel-foot {
+  margin-top: 0;
+}
+
+@media (max-width: 1180px) {
+  .dashboard-page .dx-ref-revenueTrend .dx-legend,
+  .dashboard-page .dx-ref-yearComparison .dx-legend {
+    position: static;
+  }
+}
+
+/* visual correction, pass 4 */
+.dashboard-page .dx-welcome .dashboard-header-actions {
+  gap: 10px;
+}
+
+.dashboard-page .dx-welcome .dashboard-header-actions > button.dx-btn {
+  padding: 0 16px;
+}
+
+.dashboard-page .dx-welcome .dx-context {
+  gap: 4px 10px;
+  font-size: 11px;
+}
+
+/* legends: back in the flow, raised into the title row (these two bodies
+   fit their cards, so they do not need to clip) */
+.dashboard-page .dx-ref-revenueTrend > .widget-body,
+.dashboard-page .dx-ref-yearComparison > .widget-body {
+  overflow: visible;
+}
+
+.dashboard-page .dx-ref-revenueTrend .dx-legend,
+.dashboard-page .dx-ref-yearComparison .dx-legend {
+  position: static;
+  justify-content: flex-end;
+  width: max-content;
+  margin: -36px 0 10px auto;
+}
+
+/* tighter card chrome inside the fixed-height template */
+.dashboard-page .dx-ref-grid .dx-ref-item .widget-toolbar {
+  margin-bottom: 6px;
+}
+
+.dashboard-page .dx-ref-aging .dx-aging {
+  gap: 6px;
+}
+
+.dashboard-page .dx-ref-aging .dx-big {
+  font-size: 26px;
+  line-height: 30px;
+}
+
+/* visual correction, pass 5 */
+/* the page height follows its content (the reference fits 1536x1024) */
+.dashboard-page {
+  min-height: 0;
+}
+
+.dashboard-page .dx-ref-revenueTrend .dx-legend,
+.dashboard-page .dx-ref-yearComparison .dx-legend {
+  position: relative;
+  z-index: 3;
+}
+
+/* AR / AP: a compact status pill and padding so the drill-down footer fits */
+.dashboard-page .dx-ref-aging > .dx-ref-item:not(.hero) {
+  padding-top: 13px;
+  padding-bottom: 10px;
+}
+
+.dashboard-page .dx-ref-aging .dx-pill {
+  padding: 6px 12px;
+  gap: 0;
+}
+
+.dashboard-page .dx-ref-aging .dx-aging-top {
+  gap: 10px;
+}
+
+/* visual correction, pass 6 */
+.dashboard-page {
+  padding-bottom: 0;
+  margin-bottom: -6px;
+}
+
+.dashboard-page .dx-ref-grid .dx-ref-revenueTrend.dx-ref-item > .widget-body,
+.dashboard-page .dx-ref-grid .dx-ref-yearComparison.dx-ref-item > .widget-body {
+  overflow: visible;
+}
+
+/* a body that really scrolls fades at the bottom edge (more content below);
+   it is a focusable, named region (see WidgetFrame) */
+.dashboard-page .dx-ref-grid .dx-ref-item > .widget-body[data-scrolls="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  padding-bottom: 10px;
+}
+
+.dashboard-page .dx-ref-aging .dx-ref-item .widget-toolbar {
+  margin-bottom: 2px;
+}
+
+.dashboard-page .dx-ref-aging .dx-aging {
+  gap: 4px;
+}
+
+/* KPI values scale with the card on narrower desktops (never clipped) */
+.dashboard-page .dx-ref-kpis > .dx-ref-item {
+  container-type: inline-size;
+}
+
+.dashboard-page .dx-ref-kpis .dx-kpi-value {
+  font-size: clamp(18px, 10.7cqi, 28px);
+  overflow-wrap: anywhere;
+}
+
+/* the reference's fixed card heights apply on wide desktops only; below,
+   the same arrangement with heights that follow the content */
+@media (max-width: 1399px) {
+  .dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+    height: auto;
+  }
+
+  .dashboard-page .dx-ref-grid .dx-ref-item > .widget-body {
+    overflow: visible;
+  }
+
+  .dashboard-page .dx-ref-revenueTrend .dx-chart,
+  .dashboard-page .dx-ref-yearComparison .dx-chart,
+  .dashboard-page .dx-ref-cashFlowChart .dx-chart,
+  .dashboard-page .dx-ref-expenseSummary .dx-chart {
+    max-height: none;
+  }
+
+  .dashboard-page .dx-ref-analytics,
+  .dashboard-page .dx-ref-pair {
+    align-items: stretch;
+  }
+}
+
+/* visual correction, pass 7: the fixed reference heights from 1500px wide
+   (the reference is 1536); narrower desktops keep the arrangement with
+   content-height cards and wrapping labels */
+@media (max-width: 1499px) {
+  .dashboard-page .dx-ref-grid .dashboard-widget.dx-ref-item {
+    height: auto;
+  }
+
+  .dashboard-page .dx-ref-grid .dx-ref-item > .widget-body {
+    overflow: visible;
+  }
+
+  .dashboard-page .dx-ref-revenueTrend .dx-chart,
+  .dashboard-page .dx-ref-yearComparison .dx-chart,
+  .dashboard-page .dx-ref-cashFlowChart .dx-chart,
+  .dashboard-page .dx-ref-expenseSummary .dx-chart {
+    max-height: none;
+  }
+
+  .dashboard-page .dx-ref-aging .dx-buckets small,
+  .dashboard-page .dx-ref-aging .dx-bucket-button {
+    white-space: normal;
+  }
+}
+
+.dashboard-page .dx-ref-yearComparison .dx-chart,
+.dashboard-page .dx-ref-revenueTrend .dx-chart {
+  overflow: visible;
+}

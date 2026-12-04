@@ -251,7 +251,9 @@ export function CashPositionCard({ st, currency, retry, summary, icon }) {
 // ---------------------------------------------------------------------------
 // Monthly revenue trend (this year vs last year, by month)
 
-export function RevenueTrendPanel({ st, currency, retry }) {
+// frame (Test Case 1 Dashboard visual correction): the reference template's
+// wider, flatter chart shape; omitted -> the A-phase frame.
+export function RevenueTrendPanel({ st, currency, retry, frame }) {
   const nav = useChartNav();
   const [hidden, toggle] = useHiddenSeries();
   return (
@@ -265,7 +267,7 @@ export function RevenueTrendPanel({ st, currency, retry }) {
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
-        const W = 400, H = 150, L = 34, B = 18, T = 8;
+        const W = frame?.w || 400, H = frame?.h || 150, L = 34, B = 18, T = 8;
         const step = rows.length > 1 ? (W - L - 8) / (rows.length - 1) : 0;
         const x = (i) => (rows.length === 1 ? L + (W - L) / 2 : L + i * step);
         const y = (v) => T + (H - T - B) * (1 - Math.max(v, 0) / max);
@@ -607,8 +609,35 @@ export function AgingPanel({ st, currency, retry, navigate, access, summary, sec
 // ---------------------------------------------------------------------------
 // Bank accounts
 
+// FS-10 (open security item): bank_codes is shared master data, not yet
+// separated by company, so this list could name another company's bank
+// accounts. Until the backend isolates bank accounts per company, the widget
+// FAILS CLOSED in every layout: no bank names, account numbers or per-account
+// balances (the Daily Cash Position link, which lists the same accounts, is
+// not offered either). Only this company's own ledger total is shown.
+export const BANK_LIST_ISOLATED = false;
+
 export function BankAccountsPanel({ st, currency, retry, navigate, access, summary }) {
   const [query, setQuery] = useState("");
+  if (!BANK_LIST_ISOLATED) {
+    return (
+      <div className="dx-banks dx-banks-withheld" data-testid="dx-bank-withheld">
+        <p className="dx-withheld-title">Bank account list not shown</p>
+        <p className="dx-muted">
+          Bank accounts are not yet separated by company (security review pending), so bank names, account numbers and
+          per-account balances are withheld here.
+        </p>
+        <SectionGate state={st("cash")} onRetry={retry}>
+          {(c) => (
+            <p className="dx-withheld-total">
+              <span>Your company's bank and cash total (ledger, {formatDate(summary.meta.to)})</span>
+              <strong className={c.endingBalance < 0 ? "dash-negative" : undefined}>{formatMoney(c.endingBalance, currency)}</strong>
+            </p>
+          )}
+        </SectionGate>
+      </div>
+    );
+  }
   return (
     <SectionGate state={st("cash")} onRetry={retry}>
       {(c) => {
@@ -725,7 +754,7 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
 // ---------------------------------------------------------------------------
 // Year-to-year comparison (monthly revenue, this year vs last year)
 
-export function YearComparisonPanel({ st, currency, retry }) {
+export function YearComparisonPanel({ st, currency, retry, frame }) {
   const nav = useChartNav();
   const [hidden, toggle] = useHiddenSeries();
   return (
@@ -739,7 +768,7 @@ export function YearComparisonPanel({ st, currency, retry }) {
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
-        const W = 420, H = 130, L = 34, B = 16;
+        const W = frame?.w || 420, H = frame?.h || 130, L = 34, B = 16;
         const slot = (W - L) / Math.max(rows.length, 1);
         const bw = Math.min(10, slot / 3);
         const y = (v) => (H - B) * (1 - Math.max(v, 0) / max);

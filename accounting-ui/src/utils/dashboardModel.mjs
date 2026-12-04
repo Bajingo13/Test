@@ -848,3 +848,40 @@ export function agingReportLink({ kind, asOf, bucket, companyId }) {
   const qs = params.toString();
   return qs ? `${path}?${qs}` : path;
 }
+
+// ---- Test Case 1 Dashboard visual correction: the owner's reference -------
+// arrangement (TEST CASE 1.docx p.15, 1536x1024) as a RENDER template only.
+// It is used when the system default layout is on screen (no named layout,
+// not customizing, the system default's widgets and widths): four KPI cards;
+// Revenue Trend / Revenue Breakdown / Expenses Summary (554 / 383 / 313);
+// below, a left block (AR + AP, then Bank & Cash Movement + Year to Year) and
+// an independent 348px right column (Bank Accounts above Recent Activities).
+// Nothing is stored: saved and customized layouts keep the 12-column flow
+// exactly as before, and a user's saved default is never replaced.
+export const REFERENCE_TEMPLATE = {
+  kpis: ["revenueMtd", "revenueYtd", "netIncomeYtd", "cashPosition"],
+  analytics: ["revenueTrend", "revenueBreakdown", "expenseSummary"],
+  lowerTop: ["receivables", "payables"],
+  lowerBottom: ["cashFlowChart", "yearComparison"],
+  right: ["bankAccounts", "recentActivity"],
+};
+
+export function referenceTemplateActive({ layout, defaults, customizing, activeLayoutId }) {
+  if (customizing) return false;
+  if (activeLayoutId !== null && activeLayoutId !== undefined) return false;
+  return sameLayout(layout, defaults);
+}
+
+// The widgets of each template region, in order; null when a region widget is
+// missing (then the flow layout is used).
+export function referenceRegions(widgets) {
+  const byId = new Map((Array.isArray(widgets) ? widgets : []).map((w) => [w.widget?.id ?? w.id, w]));
+  const out = {};
+  for (const [region, ids] of Object.entries(REFERENCE_TEMPLATE)) {
+    out[region] = ids.map((id) => byId.get(id));
+    if (out[region].some((x) => !x)) return null;
+  }
+  const used = Object.values(REFERENCE_TEMPLATE).flat();
+  if (byId.size !== used.length) return null;
+  return out;
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import { createRequestGuard } from "../../utils/trialBalanceCompany.mjs";
@@ -64,6 +64,8 @@ import {
   sameLayout,
   widgetSizes,
   writeUserCompanyLayout,
+  referenceTemplateActive,
+  referenceRegions,
 } from "../../utils/dashboardModel.mjs";
 import {
   Activity,
@@ -76,6 +78,7 @@ import {
   HandCoins,
   Landmark,
   LayoutDashboard,
+  MoreHorizontal,
   Plus,
   Receipt,
   RefreshCw,
@@ -207,9 +210,27 @@ function currentUsername(serverUsername) {
 //   - a width handle (slider): drag it, or use the arrow keys, to step through
 //     the widget's validated sizes - hidden on phones, where it has no effect;
 //   - Remove.
-function WidgetFrame({ widget, span, index, count, children, onRemove, onMove, onResize, drag, customizing }) {
+function WidgetFrame({ widget, span, index, count, children, onRemove, onMove, onResize, drag, customizing, template = false }) {
   const Icon = widget.icon;
   const ref = useRef(null);
+  // Reference template (fixed heights): a body taller than its card scrolls
+  // inside the card and is then a named, focusable region (keyboard scroll).
+  const bodyRef = useRef(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const scrollable = /auto|scroll/.test(getComputedStyle(el).overflowY);
+    const next = template && scrollable && el.scrollHeight > el.clientHeight + 1;
+    if (next !== scrolls) setScrolls(next);
+  });
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!template || !el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => setScrolls(/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [template]);
   const sizes = widgetSizes(widget);
   const title = widget.title;
   const onGripKey = (e) => {
@@ -296,7 +317,7 @@ function WidgetFrame({ widget, span, index, count, children, onRemove, onMove, o
   return (
     <section
       ref={ref}
-      className={`dashboard-widget dx-span-${span} dx-kind-${kind}${kind === "hero" ? " hero" : ""}${customizing ? " dx-customizing" : ""}${drag.id === widget.id ? " dx-dragging" : ""}${dropClass}`}
+      className={`dashboard-widget dx-span-${span} dx-kind-${kind}${kind === "hero" ? " hero" : ""}${customizing ? " dx-customizing" : ""}${drag.id === widget.id ? " dx-dragging" : ""}${dropClass}${template ? ` dx-ref-item dx-ref-${widget.id}` : ""}`}
       aria-label={title}
       data-widget-id={widget.id}
       {...dropProps}
@@ -332,7 +353,13 @@ function WidgetFrame({ widget, span, index, count, children, onRemove, onMove, o
         </div>
       )}
 
-      <div className="widget-body">{children}</div>
+      <div
+        className="widget-body"
+        ref={bodyRef}
+        {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": `${title} (scrolls)`, "data-scrolls": "true" } : {})}
+      >
+        {children}
+      </div>
     </section>
   );
 }
@@ -469,6 +496,23 @@ export default function Dashboard() {
   const [layoutBusy, setLayoutBusy] = useState(false);
   const appliedKey = useRef("");
   const activeSaved = server.layouts.find((l) => l.id === activeLayoutId) || null;
+  // Test Case 1 Dashboard visual correction: the owner's reference arrangement
+  // (TEST CASE 1 p.15) is drawn only for the system default layout - never for
+  // a named / saved layout or while customizing (those keep the 12-column flow).
+  const refRegions = referenceTemplateActive({ layout: shownLayout, defaults: DEFAULT_LAYOUT, customizing, activeLayoutId }) ? referenceRegions(activeWidgets) : null;
+  // Saved layout / auto-refresh / export: in the "More options" popover so the
+  // header shows the reference's Customize Dashboard / Refresh / Add Widget.
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef(null);
+  const moreBtnRef = useRef(null);
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onDown = (e) => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") { setMoreOpen(false); moreBtnRef.current?.focus(); } };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [moreOpen]);
 
   useEffect(() => {
     setLayout(readUserCompanyLayout(browserStorage(), userId, companyId, WIDGET_LIBRARY, DEFAULT_LAYOUT));
@@ -936,13 +980,13 @@ export default function Dashboard() {
       case "cashPosition":
         return <CashPositionCard {...props} icon={icon} />;
       case "revenueTrend":
-        return <RevenueTrendPanel {...props} />;
+        return <RevenueTrendPanel {...props} frame={refRegions ? { w: 540, h: 150 } : undefined} />;
       case "revenueBreakdown":
         return <RevenueBreakdownPanel {...props} />;
       case "expenseSummary":
         return <ExpenseSummaryPanel {...props} />;
       case "yearComparison":
-        return <YearComparisonPanel {...props} />;
+        return <YearComparisonPanel {...props} frame={refRegions ? { w: 470, h: 130 } : undefined} />;
       case "aiAssistant":
         return <SummaryWidget {...props} />;
       case "revenue":
@@ -1071,6 +1115,32 @@ export default function Dashboard() {
   const headerUser = headerPortal("user", userControls);
   const inGlobalHeader = !!(headerStart && headerTools && headerUser);
 
+  // One widget card: the 12-column flow (saved / customized layouts, exactly
+  // as before) or a reference-template card (template = true).
+  const frame = ({ widget, span }, template) => {
+    const index = activeWidgets.findIndex((x) => x.widget.id === widget.id);
+    return (
+      <WidgetFrame
+        key={widget.id}
+        widget={widget}
+        span={span}
+        index={index}
+        count={activeWidgets.length}
+        customizing={customizing}
+        template={template}
+        drag={drag}
+        onRemove={() => {
+          updateDraft((d) => d.filter((x) => x.id !== widget.id));
+          setLayoutNote({ text: `${widget.title} removed - Save layout to keep the change.`, visible: false });
+        }}
+        onMove={(to) => moveWidget(widget.id, to)}
+        onResize={(sz) => resizeWidget(widget.id, sz)}
+      >
+        {renderWidget(widget.id)}
+      </WidgetFrame>
+    );
+  };
+
   return (
     <div className="dashboard-page">
       {/* Test Case 1 A2.1 / Phase A: company, branch, period, Settings and the
@@ -1095,15 +1165,10 @@ export default function Dashboard() {
 
       <section className="dx-welcome">
         <div className="dx-welcome-text">
+          <div className="dx-welcome-title">
           <h1>{currentUsername(signedInUsername) ? `Welcome back, ${currentUsername(signedInUsername)}` : "Welcome back"}</h1>
-          {/* Test Case 1 Phase A: the owner's two sentences; the final period of
-              the second opens the developer credits (approved hidden control). */}
-          <p className="dx-subtitle">
-            Here's what's happening with your business today.{" "}
-            <span className="dashboard-subtext">
-              Figures from your posted accounting records<CreditsPeriod onOpen={() => setShowCredits(true)} triggerRef={creditsTriggerRef} />
-            </span>
-          </p>
+          {/* the company / branch / period / data-status line sits beside the
+              title (the reference has two header lines) */}
           <div className="ai-status-row dx-context">
             <span className="dash-context-company">{company ? `Company: ${company.name}` : companyState.status === "loading" ? "Loading companies..." : "No company selected"}</span>
             {company && branch ? <span className="dash-context-branch">{`Branch: ${branch.label}`}</span> : null}
@@ -1121,43 +1186,72 @@ export default function Dashboard() {
               </span>
             ) : null}
           </div>
+          </div>
+          {/* Test Case 1 Phase A: the owner's two sentences; the final period of
+              the second opens the developer credits (approved hidden control). */}
+          <p className="dx-subtitle">
+            Here's what's happening with your business today.{" "}
+            <span className="dashboard-subtext">
+              Figures from your posted accounting records<CreditsPeriod onOpen={() => setShowCredits(true)} triggerRef={creditsTriggerRef} />
+            </span>
+          </p>
         </div>
         <div className="dashboard-header-actions">
-          {/* Test Case 1 A8: the account's saved layouts for this company */}
-          {serverReady ? (
-            <div className="dx-autorefresh dx-layout-picker">
-              <label htmlFor="dash-layout">
-                <LayoutDashboard size={15} aria-hidden="true" />
-                <span className="dash-sr-only">Saved layout</span>
-              </label>
-              <select id="dash-layout" data-testid="dash-layout-picker" value={pickerValue} onChange={(e) => pickLayout(e.target.value)} disabled={customizing || layoutBusy}>
-                {server.layouts.map((l) => (
-                  <option key={l.id} value={String(l.id)}>{l.isDefault ? `${l.name} (default)` : l.name}</option>
-                ))}
-                {pickerValue === "browser" ? <option value="browser" disabled>Not saved to your account</option> : null}
-                <option value="system">System default</option>
-              </select>
+          {/* Saved layout, automatic refresh and export: a "More options"
+              popover, so the header row matches the owner's reference
+              (Customize Dashboard / Refresh / Add Widget). */}
+          <div className="dx-more-wrap" ref={moreRef}>
+            <button
+              type="button"
+              ref={moreBtnRef}
+              className="dx-btn dx-btn-icon"
+              aria-label="More options: saved layout, automatic refresh, export"
+              title="More options"
+              aria-expanded={moreOpen}
+              aria-controls="dash-more-panel"
+              onClick={() => setMoreOpen((o) => !o)}
+              data-testid="dash-more"
+            >
+              <MoreHorizontal size={18} aria-hidden="true" />
+            </button>
+            <div className="dx-more-panel" id="dash-more-panel" role="group" aria-label="More dashboard options" hidden={!moreOpen}>
+              {/* Test Case 1 A8: the account's saved layouts for this company */}
+              {serverReady ? (
+                <div className="dx-autorefresh dx-layout-picker">
+                  <label htmlFor="dash-layout">
+                    <LayoutDashboard size={15} aria-hidden="true" />
+                    <span className="dash-sr-only">Saved layout</span>
+                  </label>
+                  <select id="dash-layout" data-testid="dash-layout-picker" value={pickerValue} onChange={(e) => pickLayout(e.target.value)} disabled={customizing || layoutBusy}>
+                    {server.layouts.map((l) => (
+                      <option key={l.id} value={String(l.id)}>{l.isDefault ? `${l.name} (default)` : l.name}</option>
+                    ))}
+                    {pickerValue === "browser" ? <option value="browser" disabled>Not saved to your account</option> : null}
+                    <option value="system">System default</option>
+                  </select>
+                </div>
+              ) : null}
+              <div className="dx-autorefresh">
+                <label htmlFor="dash-autorefresh">
+                  <Timer size={15} aria-hidden="true" />
+                  <span className="dash-sr-only">Automatic refresh</span>
+                </label>
+                <select id="dash-autorefresh" data-testid="dash-autorefresh" value={refreshChoice(refreshPref)} onChange={(e) => chooseRefresh(e.target.value)}>
+                  <option value="off">Auto-refresh off</option>
+                  {REFRESH_INTERVALS.map((m) => (
+                    <option key={m} value={m}>{`Every ${m} min`}</option>
+                  ))}
+                </select>
+              </div>
+              <DashboardExportMenu exporter={exporter} disabled={!exportReady} />
             </div>
-          ) : null}
+          </div>
           <button type="button" className="dx-btn" onClick={startCustomizing} aria-pressed={customizing} disabled={!companyId || customizing} data-testid="dash-customize">
             <SlidersHorizontal size={16} aria-hidden="true" /> {customizing ? "Customizing..." : "Customize Dashboard"}
           </button>
           <button type="button" className="dx-btn" onClick={loadSummary} disabled={!companyId || request.status === "loading"} data-testid="dash-refresh">
             <RefreshCw size={16} aria-hidden="true" className={request.status === "loading" ? "dx-spin" : undefined} /> {request.status === "loading" && summary ? "Refreshing..." : "Refresh"}
           </button>
-          <div className="dx-autorefresh">
-            <label htmlFor="dash-autorefresh">
-              <Timer size={15} aria-hidden="true" />
-              <span className="dash-sr-only">Automatic refresh</span>
-            </label>
-            <select id="dash-autorefresh" data-testid="dash-autorefresh" value={refreshChoice(refreshPref)} onChange={(e) => chooseRefresh(e.target.value)}>
-              <option value="off">Auto-refresh off</option>
-              {REFRESH_INTERVALS.map((m) => (
-                <option key={m} value={m}>{`Every ${m} min`}</option>
-              ))}
-            </select>
-          </div>
-          <DashboardExportMenu exporter={exporter} disabled={!exportReady} />
           <button
             type="button"
             className="dx-btn dx-btn-primary"
@@ -1343,30 +1437,28 @@ export default function Dashboard() {
         </section>
       )}
 
-      <main className="dashboard-widget-grid">
-        {activeWidgets.length === 0 ? (
-          <p className="dash-state dash-empty-grid">No widgets selected. Use Add Widget, or Reset to default.</p>
-        ) : null}
-        {activeWidgets.map(({ widget, span }, index) => (
-          <WidgetFrame
-            key={widget.id}
-            widget={widget}
-            span={span}
-            index={index}
-            count={activeWidgets.length}
-            customizing={customizing}
-            drag={drag}
-            onRemove={() => {
-              updateDraft((d) => d.filter((x) => x.id !== widget.id));
-              setLayoutNote({ text: `${widget.title} removed - Save layout to keep the change.`, visible: false });
-            }}
-            onMove={(to) => moveWidget(widget.id, to)}
-            onResize={(s) => resizeWidget(widget.id, s)}
-          >
-            {renderWidget(widget.id)}
-          </WidgetFrame>
-        ))}
-      </main>
+      {refRegions ? (
+        // Test Case 1 Dashboard visual correction: the owner's reference
+        // arrangement (system default layout only - see refRegions above).
+        <main className="dashboard-widget-grid dx-ref-grid" data-layout-template="reference" data-testid="dash-grid">
+          <div className="dx-ref-kpis">{refRegions.kpis.map((x) => frame(x, true))}</div>
+          <div className="dx-ref-analytics">{refRegions.analytics.map((x) => frame(x, true))}</div>
+          <div className="dx-ref-lower">
+            <div className="dx-ref-left">
+              <div className="dx-ref-pair dx-ref-aging">{refRegions.lowerTop.map((x) => frame(x, true))}</div>
+              <div className="dx-ref-pair dx-ref-trends">{refRegions.lowerBottom.map((x) => frame(x, true))}</div>
+            </div>
+            <div className="dx-ref-right">{refRegions.right.map((x) => frame(x, true))}</div>
+          </div>
+        </main>
+      ) : (
+        <main className="dashboard-widget-grid" data-layout-template="flow" data-testid="dash-grid">
+          {activeWidgets.length === 0 ? (
+            <p className="dash-state dash-empty-grid">No widgets selected. Use Add Widget, or Reset to default.</p>
+          ) : null}
+          {activeWidgets.map((x) => frame(x, false))}
+        </main>
+      )}
 
       {showCredits ? <DeveloperCreditsDialog onClose={closeCredits} returnFocusRef={creditsTriggerRef} /> : null}
     </div>
