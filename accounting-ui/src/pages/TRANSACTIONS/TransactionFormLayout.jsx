@@ -43,6 +43,12 @@ import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/Active
 import { defaultFormBranch } from "../../utils/activeBranch.mjs";
 import { activeBranches, defaultTransactionBranch, branchFieldMode, visibleInBranch, branchName, ownershipSuffix, applicationTrigger, applicationAmountError } from "./transactionBranch.mjs";
 import "./TransactionFormLayout.css";
+// Test Case 1 Phase C1: the Journal Voucher reference workspace (owner's
+// references image7 / image8) - JV only, opted into with variant="jv-reference".
+import JvListWorkspace from "./JvListWorkspace";
+import JvEntryWorkspace from "./JvEntryWorkspace";
+import useJvCompanyScope from "./useJvCompanyScope";
+import { EMPTY_JV_FILTERS, applyJvFilters, jvKpis } from "./jvWorkspace.mjs";
 
 const CURRENCY_MODULE_KEY = "FILESETUP.CURRENCY_SETUP";
 
@@ -97,6 +103,7 @@ export default function TransactionFormLayout({
   partyType = null,
   printModuleType = null,
   recurringModuleType = null,
+  variant = null,
 }) {
   const [searchParams] = useSearchParams();
   const { can } = usePermissions();
@@ -120,6 +127,11 @@ export default function TransactionFormLayout({
   }
 
   const CURRENCY_ELIGIBLE = moduleConfig?.currencyEligible ?? false;
+
+  // Test Case 1 Phase C1: only JV.jsx passes variant="jv-reference". For every
+  // other module jvRef is false, companyScope is null, withCompany() returns
+  // the URL unchanged and the original list / form render below is used.
+  const jvRef = variant === "jv-reference" && code === "JV";
 
   const [mode, setMode] = useState("list");
   const [searchQuery, setSearchQuery] = useState("");
@@ -154,12 +166,17 @@ export default function TransactionFormLayout({
   const [partyOptions, setPartyOptions] = useState([]);
   // Multi-Branch Phase C-2B. The server validates the branch, every account,
   // party and payment application on save; this only drives what is offered.
-  const { branches: userBranches } = useAuthorizedBranches();
+  const activeBranch = useActiveBranch();
+  // Phase C1: a user with several companies must name one on every JV request
+  // (the server refuses otherwise); see useJvCompanyScope.js.
+  const jvScope = useJvCompanyScope(jvRef, activeBranch.companyId);
+  const companyScope = jvRef ? jvScope.companyId || null : null;
+  const withCompany = (url) => (companyScope ? `${url}${url.includes("?") ? "&" : "?"}companyId=${encodeURIComponent(companyScope)}` : url);
+  const { branches: userBranches } = useAuthorizedBranches(companyScope || undefined, { skip: jvRef && !companyScope });
   // System-wide Active Branch: a NEW document starts in the active branch
   // (when it is one of the user's active branches); the user may still pick
   // another authorized branch, and the server re-validates it on save. A
   // branch switch while this form is being edited asks for confirmation.
-  const activeBranch = useActiveBranch();
   useActiveBranchDirtyGuard("transaction-form", mode === "form" && formMode === "edit");
   const [branchId, setBranchId] = useState("");
   const [applicationError, setApplicationError] = useState("");
@@ -332,7 +349,34 @@ export default function TransactionFormLayout({
   }, [error]);
   const [saving, setSaving] = useState(false);
 
+  // Phase C1: the JV workspace loads once its company is known (and again after
+  // a company switch); every other module loads on mount, as before.
+  const deepLinkOpenedRef = useRef(false);
+  // the company the JV rows in state belong to; on the render right after a
+  // company switch (before the reset below runs) the old rows are stale
+  const [jvRowsCompany, setJvRowsCompany] = useState(null);
   useEffect(() => {
+    if (!jvRef) loadInitialData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!jvRef || !companyScope) return;
+    setTransactions([]);
+    setJvRowsCompany(companyScope);
+    setListState({ status: "loading", message: "" });
+    setSelectedCurrencyId("");
+    setCurrencySnapshot(null);
+    loadInitialData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jvRef, companyScope]);
+  // The header's Active Branch control follows the JV page's company.
+  useEffect(() => {
+    if (!jvRef || !companyScope) return;
+    if (String(activeBranch.companyId || "") !== String(companyScope)) activeBranch.setCompanyId(companyScope);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jvRef, companyScope, activeBranch.companyId]);
+
+  function loadInitialData() {
     loadAccounts();
     loadParties();
     loadTransactions();
@@ -360,10 +404,11 @@ export default function TransactionFormLayout({
 }
 
     const deepLinkId = searchParams.get("id");
-    if (deepLinkId) {
+    if (deepLinkId && !deepLinkOpenedRef.current) {
+      deepLinkOpenedRef.current = true;
       handleView({ id: deepLinkId });
     }
-  }, []);
+  }
 
   // Seed the default VAT control account from the COA "Validation Rules"
   // (INPUT VAT / OUTPUT VAT assignment in coa_validations, exposed on every
@@ -432,7 +477,7 @@ export default function TransactionFormLayout({
 
   async function loadCurrencies() {
     try {
-      const res = await fetch(`${API_BASE}/api/currencies`, { headers: authHeaders() });
+      const res = await fetch(withCompany(`${API_BASE}/api/currencies`), { headers: authHeaders() });
       const data = await res.json();
       if (!res.ok) {
         handleAuthError(res.status);
@@ -588,7 +633,7 @@ export default function TransactionFormLayout({
 
   async function loadParties() {
     try {
-      const res = await fetch(`${API_BASE}/api/genlib`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/genlib`), {
         credentials: "include",
         headers: { ...authHeaders(), "X-Active-Branch": "ALL" },
       });
@@ -621,7 +666,7 @@ export default function TransactionFormLayout({
     setListState((prev) => (prev.status === "ready" ? prev : { status: "loading", message: "" }));
     try {
       const endpoint = moduleConfig.endpoint;
-      const res = await fetch(`${API_BASE}/api/${endpoint}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/${endpoint}`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -783,6 +828,9 @@ if (code === "OR") {
             date: item.transactionDate,
             party: item.preparedFor,
             amount: item.foreignTotal ?? (item.totalDebit || item.totalCredit),
+            totalDebit: Number(item.totalDebit) || 0,
+            totalCredit: Number(item.totalCredit) || 0,
+            description: item.description || "",
             status: item.status,
             currencySymbol: item.currencySymbol || null,
             currencyCode: item.currencyCode || null,
@@ -1455,9 +1503,15 @@ setError("");
   // actually filter - this is the same filtered list the table renders,
   // so Previous/Next (below) can share it and stay in sync with whatever
   // subset the user is currently looking at (spec sections 16/30-G).
+  // Phase C1: the JV workspace has its own filter set (applied with "Apply
+  // Filters"); Previous / Next follow the same filtered, sorted list.
+  const [jvFilters, setJvFilters] = useState(EMPTY_JV_FILTERS);
   const filteredTransactions = useMemo(
-    () => filterTransactions(transactions, { searchQuery, statusFilter, dateFrom, dateTo }),
-    [transactions, searchQuery, statusFilter, dateFrom, dateTo]
+    () =>
+      jvRef
+        ? applyJvFilters(transactions, jvFilters, { baseCurrencyCode: baseCurrency?.currencyCode || "" })
+        : filterTransactions(transactions, { searchQuery, statusFilter, dateFrom, dateTo }),
+    [jvRef, jvFilters, baseCurrency, transactions, searchQuery, statusFilter, dateFrom, dateTo]
   );
   const statusFilterOptions = useMemo(() => deriveStatusOptions(transactions), [transactions]);
 
@@ -1590,7 +1644,7 @@ setError("");
 
     try {
       const endpoint = moduleConfig.endpoint;
-      const res = await fetch(`${API_BASE}/api/${endpoint}/${transaction.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/${endpoint}/${transaction.id}`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -1603,7 +1657,14 @@ setError("");
         // system-generated JV). The server enforces both regardless.
         setSelectedTransaction((prev) =>
           prev && prev.id === transaction.id
-            ? { ...prev, reversal: data.reversal || null, sourceModule: data.sourceModule || null }
+            ? {
+                ...prev,
+                reversal: data.reversal || null,
+                sourceModule: data.sourceModule || null,
+                // Phase C1 (JV workspace): a voucher opened by id (deep link,
+                // related voucher) shows its own branch from the detail.
+                ...(jvRef && prev.branchId == null ? { branchId: data.branchId ?? null } : {}),
+              }
             : prev
         );
         setForm({
@@ -1814,7 +1875,7 @@ if (code === "OR" || code === "CV") {
 
     try {
       const endpoint = moduleConfig.endpoint;
-      const res = await fetch(`${API_BASE}/api/${endpoint}/${transaction.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/${endpoint}/${transaction.id}`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -1934,7 +1995,7 @@ if (code === "OR" || code === "CV") {
         method: "POST",
         credentials: "include",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ reason, companyId: selectedTransaction.companyId ?? form.companyId ?? undefined }),
+        body: JSON.stringify({ reason, companyId: selectedTransaction.companyId ?? form.companyId ?? companyScope ?? undefined }),
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -1998,7 +2059,7 @@ if (code === "OR" || code === "CV") {
     setDeleting(true);
     try {
       const endpoint = moduleConfig.endpoint;
-      const res = await fetch(`${API_BASE}/api/${endpoint}/${selectedTransaction.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/${endpoint}/${selectedTransaction.id}`), {
         method: "DELETE",
         credentials: "include",
         headers: authHeaders(),
@@ -2646,6 +2707,10 @@ if (code === "OR" || code === "CV") {
         } : undefined,
       };
 
+      // Phase C1: the JV routes read the company from currency.companyId (a
+      // payload with no currencyId still means the base currency).
+      if (companyScope) payload.currency = { ...(payload.currency || {}), companyId: Number(companyScope) };
+
       const endpoint = moduleConfig.endpoint;
       const isExisting = selectedTransaction?.id;
 
@@ -2744,10 +2809,74 @@ if (code === "OR") {
     );
   }
 
+  // The journal-lines grid: one element, rendered by whichever form layout is
+  // shown (the JV workspace adds a line number, "Description" and the
+  // currency on the amount headers; every other module passes none).
+  const jvDocCurrency = currencyOptions.find((c) => String(c.id) === String(selectedCurrencyId)) || baseCurrency || null;
+  const entriesGrid = (
+    <AccountingEntriesGrid
+      lines={lines}
+      accountOptions={branchAccountOptions}
+      partyOptions={branchPartyOptions}
+      onAmountFocus={handleAmountFocus}
+      onAmountBlur={handleAmountBlur}
+      updateLine={updateLine}
+      removeLine={handleRemoveTaxAwareLine}
+      isAPorARAccount={isAPorARAccount}
+      onEditTaxDetails={openEditVatEntryOrEwt}
+      onViewTaxDetails={openViewTaxDetails}
+      viewOnly={formMode === "view"}
+      numbered={jvRef}
+      particularsLabel={jvRef ? "Description" : undefined}
+      amountUnit={jvRef ? jvDocCurrency?.currencyCode || "" : undefined}
+      removeAsIcon={jvRef}
+    />
+  );
+
+  // Phase C1 - Journal Voucher workspace values (JV only).
+  const jvToday = new Date();
+  const jvTodayIso = `${jvToday.getFullYear()}-${String(jvToday.getMonth() + 1).padStart(2, "0")}-${String(jvToday.getDate()).padStart(2, "0")}`;
+  const jvKpiFigures = jvRef ? jvKpis(transactions, jvTodayIso) : null;
+  const jvMonthLabel = jvToday.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const jvBaseSymbol = baseCurrency?.currencySymbol || "₱";
+  const jvCanAudit = can("ADMIN.AUDIT_LOGS", "VIEW");
+  const jvCompanyName = jvRef && jvScope.companies.length > 1 ? jvScope.companies.find((c) => String(c.id) === String(companyScope))?.name || "" : "";
+  const jvListState = jvRef && jvScope.status === "error" ? { status: "error", message: jvScope.message } : listState;
+  const jvRowsStale = jvRef && String(jvRowsCompany || "") !== String(companyScope || "");
+
   return (
     <div className="transaction-page">
       <div className="transaction-wrapper">
-        {mode === "list" && (
+        {mode === "list" && jvRef && (
+          <JvListWorkspace
+            rows={jvRowsStale ? [] : transactions}
+            filteredRows={jvRowsStale ? [] : sortedTransactions}
+            listState={jvRowsStale && jvListState.status !== "error" ? { status: "loading", message: "" } : jvListState}
+            onRetry={() => (companyScope ? loadTransactions() : window.location.reload())}
+            kpis={jvKpiFigures}
+            monthLabel={jvMonthLabel}
+            filters={jvFilters}
+            onApplyFilters={setJvFilters}
+            branches={userBranches}
+            branchLabel={(id) => (id == null || id === "" ? "" : branchName(id, userBranches) || "")}
+            baseCurrencyCode={baseCurrency?.currencyCode || ""}
+            symbol={jvBaseSymbol}
+            sortBy={sortBy}
+            sortDirection={sortDirection}
+            onSort={handleSortClick}
+            canCreate={can(moduleConfig.moduleKey, "CREATE")}
+            canEdit={can(moduleConfig.moduleKey, "EDIT")}
+            canAudit={jvCanAudit}
+            onAdd={handleAddNew}
+            onView={(row) => handleView(row)}
+            onEdit={(row) => handleView(row, "edit")}
+            onOpenJv={(id) => handleView(transactions.find((t) => String(t.id) === String(id)) || { id })}
+            companyScope={jvScope}
+            onCompanyChange={jvScope.choose}
+          />
+        )}
+
+        {mode === "list" && !jvRef && (
           <>
             <div className="transaction-topbar">
               <div>
@@ -2926,6 +3055,102 @@ if (code === "OR") {
 
         {mode === "form" && (
           <>
+            {jvRef ? (
+              <JvEntryWorkspace
+                formMode={formMode}
+                isNew={!selectedTransaction?.id}
+                kpis={jvKpiFigures}
+                symbol={jvDocCurrency?.currencySymbol || jvBaseSymbol}
+                monthLabel={jvMonthLabel}
+                companyName={jvCompanyName}
+                companyId={companyScope}
+                canAudit={jvCanAudit}
+                refreshKey={saving ? "saving" : `${form.status}`}
+                form={form}
+                updateForm={updateForm}
+                branchField={{ mode: txBranchMode, options: activeBranches(userBranches), value: String(txBranchId || ""), label: branchName(txBranchId, userBranches), onChange: handleBranchChange }}
+                partyOptions={branchPartyOptions}
+                onPartyChange={handlePartyChange}
+                currency={{
+                  eligible: CURRENCY_ELIGIBLE,
+                  options: currencyOptions,
+                  selectedId: selectedCurrencyId,
+                  baseCurrency,
+                  snapshot: currencySnapshot,
+                  onChange: handleCurrencyChange,
+                  summary: (
+                    <CurrencySummary
+                      compact
+                      currencySnapshot={currencySnapshot}
+                      selectedCurrencyId={selectedCurrencyId}
+                      handleCurrencyChange={handleCurrencyChange}
+                      currencyOptions={currencyOptions}
+                      baseCurrency={baseCurrency}
+                      rateError={rateError}
+                      rateResolving={rateResolving}
+                      pendingRateAction={pendingRateAction}
+                      handleRefreshRateClick={handleRefreshRateClick}
+                      canCurrency={can}
+                      currencyModuleKey={CURRENCY_MODULE_KEY}
+                      showOverrideForm={showOverrideForm}
+                      setShowOverrideForm={setShowOverrideForm}
+                      refreshPreview={refreshPreview}
+                      setRefreshPreview={setRefreshPreview}
+                      confirmRefresh={confirmRefresh}
+                      overrideRateValue={overrideRateValue}
+                      setOverrideRateValue={setOverrideRateValue}
+                      overrideReason={overrideReason}
+                      setOverrideReason={setOverrideReason}
+                      submitOverride={submitOverride}
+                      viewOnly={false}
+                      totals={totals}
+                    />
+                  ),
+                }}
+                entriesGrid={entriesGrid}
+                onAddLine={addLine}
+                totals={totals}
+                balanceAssistMessage={balanceAssistMessage}
+                error={error}
+                errorBoxRef={errorBoxRef}
+                postingNotice={postingNotice}
+                reversedNotice={
+                  formMode === "view" && alreadyReversed
+                    ? `⦸ REVERSED BY ${selectedTransaction.reversal.reversedByVoucher}${selectedTransaction.reversal.reversalDate ? ` on ${selectedTransaction.reversal.reversalDate}` : ""} — the original stays Posted; the two net to zero.`
+                    : null
+                }
+                signedInUser={getCurrentUser()?.username || ""}
+                actions={{
+                  recordId: selectedTransaction?.id || null,
+                  saving,
+                  deleting,
+                  hasPrevious: hasPreviousTransaction,
+                  hasNext: hasNextTransaction,
+                  show: {
+                    edit: toolbarVisibility.showEdit,
+                    delete: toolbarVisibility.showDelete,
+                    void: toolbarVisibility.showVoid && canReverseThis,
+                    reverse: toolbarVisibility.showReverse && canReverseThis,
+                    print: !!printModuleType && toolbarVisibility.showPrint,
+                    recurring: !!recurringModuleType,
+                    post: canPostThis,
+                  },
+                  onBack: handleBackToList,
+                  onPrevious: handlePreviousTransaction,
+                  onNext: handleNextTransaction,
+                  onEdit: handleEditClick,
+                  onDelete: handleDeleteClick,
+                  onVoid: () => openCancelVoid("void"),
+                  onReverse: () => openCancelVoid("reverse"),
+                  onPrint: () => setShowPrintOptionsModal(true),
+                  onRecurring: () => setShowRecurringModal(true),
+                  onSaveDraft: () => handleSave("Draft"),
+                  onPost: handlePostTransactionClick,
+                }}
+              />
+            ) : null}
+            {!jvRef && (
+            <>
             <div className="transaction-topbar">
               <div>
                 <h1 className="transaction-title">
@@ -3308,19 +3533,7 @@ if (code === "OR") {
 
               <div className="transaction-table-container">
                 <table className="transaction-table">
-                  <AccountingEntriesGrid
-                    lines={lines}
-                    accountOptions={branchAccountOptions}
-                    partyOptions={branchPartyOptions}
-                    onAmountFocus={handleAmountFocus}
-                    onAmountBlur={handleAmountBlur}
-                    updateLine={updateLine}
-                    removeLine={handleRemoveTaxAwareLine}
-                    isAPorARAccount={isAPorARAccount}
-                    onEditTaxDetails={openEditVatEntryOrEwt}
-                    onViewTaxDetails={openViewTaxDetails}
-                    viewOnly={formMode === "view"}
-                  />
+                  {entriesGrid}
                   <EntryTotals totals={totals} viewOnly={formMode === "view"} />
                 </table>
               </div>
@@ -3333,6 +3546,8 @@ if (code === "OR") {
 
               {error ? <div className="transaction-error-box" role="alert" ref={errorBoxRef}>{error}</div> : null}
             </div>
+            </>
+            )}
 
             
 {/* ===================== APV Modal ===================== */}
@@ -3831,6 +4046,7 @@ if (code === "OR") {
             onClose={() => setShowPrintOptionsModal(false)}
             transactionType={printModuleType}
             transactionId={selectedTransaction?.id}
+            companyId={companyScope || undefined}
             currentUser={getCurrentUser()}
           />
         )}

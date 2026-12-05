@@ -1,6 +1,7 @@
 import React from "react";
 import { formatMoney } from "./transactionFormUtils";
 import { filterSelectableRegularAccounts } from "./taxAccountRules.mjs";
+import { Trash2 } from "lucide-react";
 import SearchableAccountSelect from "./SearchableAccountSelect";
 import "./TransactionFormLayout.css";
 
@@ -31,7 +32,16 @@ export default function AccountingEntriesGrid({
   // application selector (TransactionFormLayout decides which line / side).
   onAmountFocus,
   onAmountBlur,
+  // Test Case 1 Phase C1 (Journal Voucher workspace only - every other
+  // module passes none of these and renders exactly as before): a "#" line
+  // column, the Particulars column titled "Description", the amount columns
+  // titled with the voucher currency, and an icon Remove button.
+  numbered = false,
+  particularsLabel = "Particulars",
+  amountUnit = "",
+  removeAsIcon = false,
 }) {
+  const unit = amountUnit ? ` (${amountUnit})` : "";
   // Phase 7B (spec section 22): static rows, no Account/Gen Ref selects, no
   // Remove column - the posted/saved journal entries presented as a plain
   // document table.
@@ -40,22 +50,24 @@ export default function AccountingEntriesGrid({
       <>
         <thead>
           <tr>
+            {numbered ? <th className="transaction-line-no">#</th> : null}
             <th>Account</th>
-            <th>Particulars</th>
+            <th>{particularsLabel}</th>
             <th>Gen Ref</th>
             <th>Gen Name</th>
-            <th className="text-right">Debit</th>
-            <th className="text-right">Credit</th>
+            <th className="text-right">Debit{unit}</th>
+            <th className="text-right">Credit{unit}</th>
           </tr>
         </thead>
 
         <tbody>
-          {lines.map((line) => {
+          {lines.map((line, index) => {
             const account = accountOptions.find(
               (acc) => String(acc.id) === String(line.accountId)
             );
             return (
               <tr key={line.id}>
+                {numbered ? <td className="transaction-view-cell transaction-line-no">{index + 1}</td> : null}
                 <td className="transaction-view-cell">
                   {account ? `${account.code} - ${account.title}` : "—"}
                 </td>
@@ -92,18 +104,19 @@ export default function AccountingEntriesGrid({
     <>
       <thead>
         <tr>
+          {numbered ? <th className="transaction-line-no">#</th> : null}
           <th className="transaction-account-col">Account</th>
-          <th>Particulars</th>
+          <th>{particularsLabel}</th>
           <th>Gen Ref</th>
           <th>Gen Name</th>
-          <th className="text-right">Debit</th>
-          <th className="text-right">Credit</th>
-          <th className="text-center">Action</th>
+          <th className="text-right">Debit{unit}</th>
+          <th className="text-right">Credit{unit}</th>
+          <th className="text-center">{removeAsIcon ? "Actions" : "Action"}</th>
         </tr>
       </thead>
 
       <tbody>
-        {lines.map((line) => {
+        {lines.map((line, index) => {
           // A Regular Journal Entry row must never be able to select a COA
           // account carrying a protected tax validation (INPUT VAT /
           // OUTPUT VAT / EXPANDED TAX / FINAL TAX) - those enter the journal
@@ -117,6 +130,7 @@ export default function AccountingEntriesGrid({
           );
           return (
           <tr key={line.id}>
+            {numbered ? <td className="transaction-line-no">{index + 1}</td> : null}
             <td>
               <SearchableAccountSelect
                 value={line.accountId}
@@ -224,9 +238,11 @@ export default function AccountingEntriesGrid({
               <button
                 onClick={() => removeLine(line.id)}
                 disabled={lines.length <= 2}
-                className="transaction-remove-button"
+                className={`transaction-remove-button${removeAsIcon ? " transaction-remove-icon" : ""}`}
+                aria-label={removeAsIcon ? `Remove line ${index + 1}` : undefined}
+                title={removeAsIcon ? (lines.length <= 2 ? "At least two lines are required" : "Remove line") : undefined}
               >
-                Remove
+                {removeAsIcon ? <Trash2 aria-hidden="true" /> : "Remove"}
               </button>
             </td>
           </tr>

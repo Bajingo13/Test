@@ -242,8 +242,10 @@ describe("company-scoped branches (Phase B2)", () => {
   const hook = src("hooks", "useAuthorizedBranches.js");
   test("GenLib asks for the branches of its selected company; other callers are unchanged (no argument -> same request)", () => {
     expect(gl).toMatch(/const \{ branches \} = useAuthorizedBranches\(companyId\);/);
-    expect(hook).toMatch(/export default function useAuthorizedBranches\(companyId\)/);
+    // Phase C1 added an opt-in { skip } option (default false) - callers that
+    // pass nothing still send exactly the same request.
+    expect(hook).toMatch(/export default function useAuthorizedBranches\(companyId, \{ skip = false \} = \{\}\)/);
     expect(hook).toMatch(/const query = companyId \? `\?companyId=\$\{encodeURIComponent\(companyId\)\}` : "";/);
-    expect(hook).toMatch(/\}, \[companyId\]\);/);
+    expect(hook).toMatch(/\}, \[companyId, skip\]\);/);
   });
 });

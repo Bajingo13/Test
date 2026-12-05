@@ -9,10 +9,14 @@ const API_BASE = import.meta.env.VITE_API_URL || "";
 // Test Case 1 Phase B2: an optional companyId (a page with its own company
 // selector, e.g. General Libraries) asks for that company's branches - a
 // multi-company user otherwise gets none. Without it the request is unchanged.
-export default function useAuthorizedBranches(companyId) {
+// Test Case 1 Phase C1: an optional { skip } (opt-in, default false) holds the
+// request until the caller has resolved its company (the Journal Voucher page),
+// so a multi-company user never sends the company-less request that 400s.
+export default function useAuthorizedBranches(companyId, { skip = false } = {}) {
   const [state, setState] = useState({ branches: [], canConsolidate: false, loaded: false });
 
   useEffect(() => {
+    if (skip) return undefined;
     let alive = true;
     (async () => {
       try {
@@ -27,7 +31,7 @@ export default function useAuthorizedBranches(companyId) {
     return () => {
       alive = false;
     };
-  }, [companyId]);
+  }, [companyId, skip]);
 
   return state;
 }
