@@ -46,6 +46,9 @@ function readSaved(key) {
     return "";
   }
 }
+// Phase C2.2: the company this user last worked in (per user; a convenience -
+// the server re-validates it on every request).
+const companyKey = (userId) => `astrea_active_company.${userId}`;
 function writeSaved(key, value) {
   try {
     storage()?.setItem(key, value);
@@ -62,7 +65,18 @@ export function ActiveBranchProvider({ children }) {
   const userId = signedInUserId();
   const sessionKey = token ? `${userId}:${token.slice(-16)}` : "";
 
+  // The company a page asked for (Dashboard, transaction pages); "" = none.
   const [requestedCompanyId, setRequestedCompanyId] = useState("");
+  // Phase C2.2: the company the header works in when no page names one - so a
+  // multi-company user never sends the company-less branch request the server
+  // refuses (400). Resolved once per session: the company this user last worked
+  // in (saved, re-validated by the server), else GET /api/companies -> a
+  // multi-company user starts in the lowest company id (the server's own
+  // default); a single-company user keeps the company-less request, as before.
+  const [auto, setAuto] = useState({ key: "", companyId: "", status: "pending", fromSaved: false });
+  const [retryTick, setRetryTick] = useState(0);
+  const retryRef = useRef({ target: null, count: 0 });
+  const sessionRef = useRef(sessionKey);
   const [state, setState] = useState(() => {
     // Apply the last choice at once so the very first requests carry it (the
     // server re-validates it; the branch list below confirms or replaces it).
@@ -75,6 +89,48 @@ export function ActiveBranchProvider({ children }) {
 
   const options = useMemo(() => buildOptions(state), [state]);
 
+  // A different signed-in user never inherits the previous session's company.
+  useEffect(() => {
+    if (sessionRef.current !== sessionKey) {
+      sessionRef.current = sessionKey;
+      setRequestedCompanyId("");
+    }
+  }, [sessionKey]);
+
+  // Phase C2.2: resolve the header's own company (see `auto` above).
+  useEffect(() => {
+    if (!token || isPublic || !sessionKey) return undefined;
+    if (auto.key !== sessionKey) {
+      const saved = userId ? readSaved(companyKey(userId)) : "";
+      setAuto(/^[1-9]\d*$/.test(saved)
+        ? { key: sessionKey, companyId: saved, status: "ready", fromSaved: true }
+        : { key: sessionKey, companyId: "", status: "network", fromSaved: false });
+      return undefined;
+    }
+    if (auto.status !== "network") return undefined;
+    let alive = true;
+    (async () => {
+      let companyId = "";
+      try {
+        const res = await fetch(`${API_URL}/api/companies`, { credentials: "include", headers: authHeaders() });
+        const list = res.ok ? await res.json().catch(() => null) : null;
+        const ids = (Array.isArray(list) ? list : []).map((c) => Number(c.id)).filter((n) => n > 0).sort((a, b) => a - b);
+        if (ids.length > 1) companyId = String(ids[0]);
+      } catch {
+        /* unavailable: the request stays company-less (the previous behaviour) */
+      }
+      if (alive) setAuto((a) => (a.key === sessionKey ? { ...a, companyId, status: "ready", fromSaved: false } : a));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [token, isPublic, sessionKey, userId, auto.key, auto.status]);
+
+  const autoReady = auto.key === sessionKey && auto.status === "ready";
+  // The company the header works in: the page's, else its own (once resolved).
+  const target = requestedCompanyId || (autoReady ? auto.companyId : "");
+  const canLoad = !!requestedCompanyId || autoReady;
+
   // Load / revalidate the branch list (company + session + navigation).
   useEffect(() => {
     if (!token || isPublic) {
@@ -84,14 +140,40 @@ export function ActiveBranchProvider({ children }) {
       }
       return undefined;
     }
+    // Phase C2.2: wait until the company is known - never a company-less request
+    // for a user who has several companies.
+    if (!canLoad) return undefined;
     let alive = true;
+    let retryTimer = null;
+    if (retryRef.current.target !== target) retryRef.current = { target, count: 0 };
+    const failed = (status) => {
+      // a saved company the user can no longer use: forget it and resolve again
+      if (!requestedCompanyId && auto.fromSaved && (status === 400 || status === 403)) {
+        if (userId) writeSaved(companyKey(userId), "");
+        setAuto({ key: sessionKey, companyId: "", status: "network", fromSaved: false });
+        return;
+      }
+      // a server / network failure is retried once; the next navigation retries again
+      if ((!status || status >= 500) && retryRef.current.count < 1) {
+        retryRef.current.count += 1;
+        retryTimer = setTimeout(() => alive && setRetryTick((n) => n + 1), 1500);
+      }
+    };
     (async () => {
       try {
-        const qs = requestedCompanyId ? `?${new URLSearchParams({ companyId: requestedCompanyId })}` : "";
+        const qs = target ? `?${new URLSearchParams({ companyId: target })}` : "";
         const res = await fetch(`${API_URL}/api/branch-scope/branches${qs}`, { credentials: "include", headers: { ...authHeaders(), "X-Active-Branch": ALL } });
         const body = await res.json().catch(() => ({}));
-        if (!alive || !res.ok) return;
+        if (!alive) return;
+        if (!res.ok) {
+          failed(res.status);
+          return;
+        }
         const companyId = String(body.companyId || "");
+        // only the company asked for (a reply for another one is ignored)
+        if (target && companyId !== String(target)) return;
+        retryRef.current = { target, count: 0 };
+        if (userId && companyId) writeSaved(companyKey(userId), companyId);
         const next = { branches: Array.isArray(body.branches) ? body.branches : [], canConsolidate: !!body.canConsolidate, totalBranches: Number(body.totalBranches || 0) };
         const nextOptions = buildOptions(next);
         setState((s) => {
@@ -104,13 +186,20 @@ export function ActiveBranchProvider({ children }) {
         });
       } catch {
         /* keep the current selection; the server still applies the user's own scope */
+        if (alive) failed(0);
       }
     })();
     return () => {
       alive = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
     // location.pathname: revalidate on every navigation
-  }, [token, sessionKey, userId, requestedCompanyId, isPublic, location.pathname]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, sessionKey, userId, target, canLoad, isPublic, location.pathname, retryTick]);
+
+  // Phase C2.2: while another company's branches are still in state (a switch
+  // in progress, or its load failed) nothing of the previous company is offered.
+  const stale = !!target && !!state.companyId && String(state.companyId) !== String(target);
 
   const apply = useCallback(
     (value) => {
@@ -149,13 +238,15 @@ export function ActiveBranchProvider({ children }) {
 
   const ctx = useMemo(
     () => ({
-      ready: state.status === "ready",
-      companyId: state.companyId,
+      // ready only for the company the header now works in
+      ready: state.status === "ready" && !stale,
+      // Phase C2.2: the company the header works in (known before its branches load)
+      companyId: target || state.companyId,
       setCompanyId: (id) => setRequestedCompanyId(id ? String(id) : ""),
-      branches: state.branches,
-      canConsolidate: state.canConsolidate,
-      totalBranches: state.totalBranches,
-      options,
+      branches: stale ? [] : state.branches,
+      canConsolidate: stale ? false : state.canConsolidate,
+      totalBranches: stale ? 0 : state.totalBranches,
+      options: stale ? [] : options,
       value: state.value,
       isAll: isAll(state.value),
       activeBranchId: activeBranchId(state.value),
@@ -171,7 +262,7 @@ export function ActiveBranchProvider({ children }) {
       // choice must not remount the page a second time.)
       renderKey: String(state.value || ""),
     }),
-    [state, options, requestChange, pending, apply, registerDirty]
+    [state, options, requestChange, pending, apply, registerDirty, stale, target]
   );
 
   return <ActiveBranchContext.Provider value={ctx}>{children}</ActiveBranchContext.Provider>;
