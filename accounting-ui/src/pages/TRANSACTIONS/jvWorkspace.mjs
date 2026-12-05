@@ -6,6 +6,7 @@
 // -> Last edited -> Posted by another authorized user. There is no
 // "Submitted", "Reviewed", "Approved" or "Pending Approval" state, so none
 // is shown.
+import { chooseTransactionCompany } from "./transactionCompany.mjs";
 
 export const JV_PAGE_SIZES = [10, 25, 50];
 export const EMPTY_JV_FILTERS = Object.freeze({ q: "", status: "", branchId: "", preparedFor: "", currency: "", from: "", to: "", min: "", max: "", unbalanced: "" });
@@ -131,13 +132,9 @@ export function pageWindow(page, pages, max = 5) {
 
 // The company the JV page works in: the shared Active Branch company when the
 // user may use it, else the one remembered here, else the first allowed.
-export function chooseJvCompany({ companies = [], active = "", remembered = "" } = {}) {
-  const list = Array.isArray(companies) ? companies : [];
-  if (!list.length) return "";
-  const has = (id) => id !== "" && id != null && list.some((c) => String(c.id) === String(id));
-  if (has(active)) return String(active);
-  if (has(remembered)) return String(remembered);
-  return String(list[0].id);
+// Phase C2.1: the same rule now serves every transaction page.
+export function chooseJvCompany(args) {
+  return chooseTransactionCompany(args);
 }
 
 const ACTION_LABEL = {

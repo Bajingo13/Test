@@ -12,8 +12,11 @@ const API_BASE = import.meta.env.VITE_API_URL || "";
 // Test Case 1 Phase C1: an optional { skip } (opt-in, default false) holds the
 // request until the caller has resolved its company (the Journal Voucher page),
 // so a multi-company user never sends the company-less request that 400s.
+// Phase C2.1: the state also says which company its branches belong to
+// (forCompanyId, additive) so a page that switches company can ignore the
+// previous company's branches until the new list arrives.
 export default function useAuthorizedBranches(companyId, { skip = false } = {}) {
-  const [state, setState] = useState({ branches: [], canConsolidate: false, loaded: false });
+  const [state, setState] = useState({ branches: [], canConsolidate: false, loaded: false, forCompanyId: null });
 
   useEffect(() => {
     if (skip) return undefined;
@@ -23,9 +26,10 @@ export default function useAuthorizedBranches(companyId, { skip = false } = {}) 
         const query = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
         const res = await fetch(`${API_BASE}/api/branch-scope/branches${query}`, { credentials: "include", headers: authHeaders() });
         const body = await res.json().catch(() => ({}));
-        if (alive) setState({ branches: res.ok && Array.isArray(body.branches) ? body.branches : [], canConsolidate: !!body.canConsolidate, loaded: true });
+        if (alive) setState({ branches: res.ok && Array.isArray(body.branches) ? body.branches : [], canConsolidate: !!body.canConsolidate, loaded: true, forCompanyId: companyId ?? null });
       } catch {
-        if (alive) setState((s) => ({ ...s, loaded: true }));
+        // a failed request never relabels another company's branches as this company's
+        if (alive) setState((s) => ({ ...s, branches: String(s.forCompanyId ?? "") === String(companyId ?? "") ? s.branches : [], loaded: true, forCompanyId: companyId ?? null }));
       }
     })();
     return () => {

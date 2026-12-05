@@ -34,6 +34,9 @@ export default function TransactionVoucherHeader({
   // Multi-Branch Phase C-2B: { mode: "none" | "auto" | "choose" | "locked",
   // options, value, label, onChange } from TransactionFormLayout.
   branchField = null,
+  // Phase C2.1: the company the page works in - a party added from here is
+  // created in that company (undefined: unchanged, the server resolves it).
+  companyId,
 }) {
   // Phase 7B: a genuine document-like read-only presentation (label/value),
   // not the same inputs with `disabled` - see the Phase 7B spec's "target
@@ -155,6 +158,7 @@ export default function TransactionVoucherHeader({
             partyType={partyType}
             onClose={() => setShowPartyModal(false)}
             onCreated={handlePartyCreated}
+            companyId={companyId}
           />
         )}
 

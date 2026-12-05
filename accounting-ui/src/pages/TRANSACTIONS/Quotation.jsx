@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import "./TransactionFormLayout.css";
@@ -8,6 +8,10 @@ import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch } from "../../context/ActiveBranchContext";
 import { defaultFormBranch } from "../../utils/activeBranch.mjs";
 import { activeBranches, defaultTransactionBranch, branchFieldMode, visibleInBranch, branchName } from "./transactionBranch.mjs";
+// Phase C2.1: the company the page works in (multi-company users pick it).
+import useTransactionCompanyScope from "./useTransactionCompanyScope";
+import TransactionCompanyPicker, { TransactionCompanyNote } from "./TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany } from "./transactionCompany.mjs";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
@@ -83,7 +87,19 @@ export default function Quotation() {
   const [customers, setCustomers] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [selected, setSelected] = useState(null);
-  const { branches: userBranches } = useAuthorizedBranches();
+  // Phase C2.1: every quotation request names the company (the routes refuse a
+  // multi-company user without one); the server re-checks access on every call.
+  const scope = useTransactionCompanyScope(true);
+  const companyId = scope.companyId || null;
+  const withCompany = (url) => withCompanyParam(url, companyId);
+  const currentCompanyRef = useRef(null);
+  const isCurrentCompany = (c) => currentCompanyRef.current === c;
+  const [quotationsCompany, setQuotationsCompany] = useState(null);
+  // "loading" | "ready" | "error" - an API failure is never shown as "No quotations yet"
+  const [listState, setListState] = useState({ status: "loading", message: "" });
+  const [loadError, setLoadError] = useState("");
+  const branchState = useAuthorizedBranches(companyId || undefined, { skip: !companyId });
+  const userBranches = isStaleForCompany(branchState.forCompanyId, companyId) ? [] : branchState.branches;
   // System-wide Active Branch: a new quotation defaults to the active branch.
   const activeBranch = useActiveBranch();
   const [branchId, setBranchId] = useState("");
@@ -101,10 +117,28 @@ export default function Quotation() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!companyId) return;
+    const switched = currentCompanyRef.current !== null && currentCompanyRef.current !== companyId;
+    currentCompanyRef.current = companyId;
+    setQuotations([]);
+    setQuotationsCompany(companyId);
+    setCustomers([]);
+    setListState({ status: "loading", message: "" });
+    setLoadError("");
+    if (switched) {
+      // nothing of the previous company stays selected or editable
+      setSelected(null);
+      setBranchId("");
+      setMode("list");
+    }
     loadQuotations();
     loadCustomers();
     loadAccounts();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+  const rowsStale = isStaleForCompany(quotationsCompany, companyId);
+  const shownQuotations = rowsStale ? [] : quotations;
+  const shownListState = scope.status === "error" ? { status: "error", message: scope.message } : rowsStale ? { status: "loading", message: "" } : listState;
 
   async function loadAccounts() {
     try {
@@ -127,35 +161,45 @@ export default function Quotation() {
   }
 
   async function loadQuotations() {
+    if (!companyId) return;
+    const forCompany = companyId;
     try {
-      const res = await fetch(`${API_BASE}/api/quotations`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/quotations`), {
         credentials: "include",
         headers: authHeaders(),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!isCurrentCompany(forCompany)) return; // a reply for a previous company is dropped
 
-      if (!res.ok) {
-        handleAuthError(res.status);
+      if (!res.ok || !Array.isArray(data)) {
+        if (!handleAuthError(res.status)) {
+          setListState({ status: "error", message: (data && data.message) || `Unable to load quotations (HTTP ${res.status}).` });
+        }
         return;
       }
 
-      setQuotations(Array.isArray(data) ? data : []);
+      setQuotations(data);
+      setListState({ status: "ready", message: "" });
     } catch (err) {
       console.error("LOAD QUOTATIONS ERROR:", err);
+      if (isCurrentCompany(forCompany)) setListState({ status: "error", message: "Unable to connect to the server." });
     }
   }
 
   async function loadCustomers() {
+    if (!companyId) return;
+    const forCompany = companyId;
     try {
-      const res = await fetch(`${API_BASE}/api/genlib`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/genlib`), {
         credentials: "include",
         // the pickers filter per quotation branch (visibleInBranch)
         headers: { ...authHeaders(), "X-Active-Branch": "ALL" },
       });
       const data = await res.json();
+      if (!isCurrentCompany(forCompany)) return; // a reply for a previous company is dropped
 
       if (!res.ok) {
-        handleAuthError(res.status);
+        if (!handleAuthError(res.status)) setLoadError(data?.message || "Failed to load customers from General Libraries.");
         return;
       }
 
@@ -180,7 +224,7 @@ export default function Quotation() {
 
   async function handleView(quotation) {
     try {
-      const res = await fetch(`${API_BASE}/api/quotations/${quotation.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/quotations/${quotation.id}`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -317,7 +361,7 @@ export default function Quotation() {
           method: isExisting ? "PUT" : "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
           credentials: "include",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(companyId ? { ...payload, companyId } : payload),
         }
       );
 
@@ -361,7 +405,8 @@ export default function Quotation() {
         {
           method: "POST",
           credentials: "include",
-          headers: authHeaders(),
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify(companyId ? { companyId } : {}),
         }
       );
 
@@ -385,7 +430,7 @@ export default function Quotation() {
     if (!window.confirm(`Delete Quotation ${quotation.quotationNo}?`)) return;
 
     try {
-      const res = await fetch(`${API_BASE}/api/quotations/${quotation.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/quotations/${quotation.id}`), {
         method: "DELETE",
         credentials: "include",
         headers: authHeaders(),
@@ -670,6 +715,14 @@ export default function Quotation() {
   return (
     <div className="transaction-page">
       <div className="transaction-wrapper">
+        {loadError ? (
+          <div className="transaction-load-error" role="alert" data-testid="tx-load-error">
+            <span>{loadError}</span>
+            <button type="button" className="transaction-secondary-button" onClick={() => { setLoadError(""); loadCustomers(); }}>
+              Retry
+            </button>
+          </div>
+        ) : null}
         {mode === "list" && (
           <>
             <div className="transaction-topbar">
@@ -680,9 +733,19 @@ export default function Quotation() {
                 </p>
               </div>
 
-              <button className="transaction-primary-button" onClick={handleAddNew}>
-                + Add Quotation
-              </button>
+              {scope.companies.length > 1 ? (
+                // Phase C2.1: multi-company users only - single-company markup is unchanged
+                <div className="transaction-company-bar">
+                  <TransactionCompanyPicker scope={scope} />
+                  <button className="transaction-primary-button" onClick={handleAddNew}>
+                    + Add Quotation
+                  </button>
+                </div>
+              ) : (
+                <button className="transaction-primary-button" onClick={handleAddNew}>
+                  + Add Quotation
+                </button>
+              )}
             </div>
 
             <div className="transaction-card">
@@ -702,14 +765,29 @@ export default function Quotation() {
                   </thead>
 
                   <tbody>
-                    {quotations.length === 0 ? (
+                    {shownListState.status === "loading" && shownQuotations.length === 0 ? (
+                      <tr>
+                        <td colSpan={userBranches.length ? 8 : 7} className="transaction-empty" role="status">
+                          Loading quotations...
+                        </td>
+                      </tr>
+                    ) : shownListState.status === "error" ? (
+                      <tr>
+                        <td colSpan={userBranches.length ? 8 : 7} className="transaction-empty transaction-list-error" role="alert">
+                          {shownListState.message}{" "}
+                          <button type="button" className="transaction-secondary-button" onClick={() => (companyId ? loadQuotations() : scope.reload())}>
+                            Retry
+                          </button>
+                        </td>
+                      </tr>
+                    ) : shownQuotations.length === 0 ? (
                       <tr>
                         <td colSpan={userBranches.length ? 8 : 7} className="transaction-empty">
                           No quotations yet. Click Add Quotation to create one.
                         </td>
                       </tr>
                     ) : (
-                      quotations.map((q) => (
+                      shownQuotations.map((q) => (
                         <tr key={q.id}>
                           <td>{q.quotationNo}</td>
                           <td>{q.quotationDate}</td>
@@ -766,6 +844,7 @@ export default function Quotation() {
                     ? `Status: ${displayStatus(selected)}`
                     : "Quotation number is assigned when you save."}
                 </p>
+                <TransactionCompanyNote scope={scope} />
               </div>
 
               <div className="transaction-form-top-actions">

@@ -64,7 +64,12 @@ const AMOUNT_MODES = [
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
-export default function RecurringTemplateModal({ open, onClose, transactionType, transactionId, currentUser }) {
+// Phase C2.1: companyId (optional) is the company of the source transaction -
+// the bootstrap, the currencies and the new template all name it, so a
+// multi-company user (or a Super Admin) never gets another company's data.
+// Without it the requests are unchanged.
+export default function RecurringTemplateModal({ open, onClose, transactionType, transactionId, currentUser, companyId }) {
+  const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -137,12 +142,12 @@ export default function RecurringTemplateModal({ open, onClose, transactionType,
     (async () => {
       try {
         const [bootstrapRes, currenciesRes] = await Promise.all([
-          fetch(`${API_URL}/api/recurring-transactions/from-transaction/${transactionType}/${transactionId}`, {
+          fetch(`${API_URL}/api/recurring-transactions/from-transaction/${transactionType}/${transactionId}${companyQuery}`, {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json", ...authHeaders() },
           }),
-          fetch(`${API_URL}/api/currencies`, { headers: authHeaders() }),
+          fetch(`${API_URL}/api/currencies${companyQuery}`, { headers: authHeaders() }),
         ]);
         const data = await handleResponse(bootstrapRes);
         setBootstrap(data);
@@ -166,7 +171,7 @@ export default function RecurringTemplateModal({ open, onClose, transactionType,
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, transactionType, transactionId]);
+  }, [open, transactionType, transactionId, companyId]);
 
   if (!open) return null;
 
@@ -284,6 +289,7 @@ export default function RecurringTemplateModal({ open, onClose, transactionType,
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
+          ...(companyId ? { companyId } : {}),
           moduleType: transactionType,
           // Multi-Branch Phase C-3: the template inherits the source
           // transaction's branch (validated by the server).

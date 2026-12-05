@@ -21,7 +21,11 @@ function formatMoney(v) {
   return v == null ? "-" : Number(v).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export default function RecurringHistoryModal({ template, onClose, onChanged }) {
+// Phase C2.1: companyId (optional) - the company the Recurring page works in;
+// every request names it. Without it the requests are unchanged.
+export default function RecurringHistoryModal({ template, onClose, onChanged, companyId }) {
+  const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
+  const withCompanyBody = (body) => (companyId ? { ...body, companyId } : body);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -33,7 +37,7 @@ export default function RecurringHistoryModal({ template, onClose, onChanged }) 
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/recurring-transactions/${template.id}/history`, {
+      const res = await fetch(`${API_URL}/api/recurring-transactions/${template.id}/history${companyQuery}`, {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -49,7 +53,7 @@ export default function RecurringHistoryModal({ template, onClose, onChanged }) 
 
   useEffect(() => {
     loadHistory();
-  }, [template.id]);
+  }, [template.id, companyId]);
 
   async function retry(row, approvedRate) {
     setBusyRow(row.id);
@@ -59,7 +63,7 @@ export default function RecurringHistoryModal({ template, onClose, onChanged }) 
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify(body),
+        body: JSON.stringify(withCompanyBody(body)),
       });
       const data = await res.json();
       if (!res.ok) {

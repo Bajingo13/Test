@@ -11,7 +11,10 @@ function authHeaders() {
 
 const MODULE_LABELS = { invoice: "Invoice", apv: "APV", jv: "JV", po: "PO", or: "OR", cv: "CV" };
 
-export default function RecurringGenerateNowModal({ template, onClose, onGenerated }) {
+// Phase C2.1: companyId (optional) - the company the Recurring page works in;
+// every request names it. Without it the requests are unchanged.
+export default function RecurringGenerateNowModal({ template, onClose, onGenerated, companyId }) {
+  const withCompanyBody = (body) => (companyId ? { ...body, companyId } : body);
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
@@ -23,7 +26,7 @@ export default function RecurringGenerateNowModal({ template, onClose, onGenerat
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`${API_URL}/api/recurring-transactions/${template.id}/preview?count=1`, {
+        const res = await fetch(`${API_URL}/api/recurring-transactions/${template.id}/preview?count=1${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ""}`, {
           credentials: "include",
           headers: authHeaders(),
         });
@@ -36,7 +39,7 @@ export default function RecurringGenerateNowModal({ template, onClose, onGenerat
         setLoading(false);
       }
     })();
-  }, [template.id]);
+  }, [template.id, companyId]);
 
   async function handleGenerate() {
     setBusy(true);
@@ -50,7 +53,7 @@ export default function RecurringGenerateNowModal({ template, onClose, onGenerat
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify(body),
+        body: JSON.stringify(withCompanyBody(body)),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to generate.");

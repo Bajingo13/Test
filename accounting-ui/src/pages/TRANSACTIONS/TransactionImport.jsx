@@ -4,6 +4,10 @@ import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch } from "../../context/ActiveBranchContext";
 import { authHeaders } from "../../utils/authSession";
 import "./TransactionImport.css";
+// Phase C2.1: the company the import goes into (multi-company users pick it).
+import useTransactionCompanyScope from "./useTransactionCompanyScope";
+import TransactionCompanyPicker from "./TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany } from "./transactionCompany.mjs";
 
 // Phase 5B.1: one import page for every importable document type.
 export const IMPORT_TYPES = {
@@ -38,7 +42,15 @@ export default function TransactionImport({ type = "jv" }) {
   const T = IMPORT_TYPES[type] || IMPORT_TYPES.jv;
   const API = `${API_BASE}/api/transaction-import/${T.slug}`;
   const { can, loading: permsLoading } = usePermissions();
-  const { branches, loaded: branchesLoaded } = useAuthorizedBranches();
+  // Phase C2.1: batches, preview, commit and error reports all name the
+  // company (the routes refuse a multi-company user without one); the server
+  // re-validates the company, the branch and every row at preview and commit.
+  const scope = useTransactionCompanyScope(true);
+  const companyId = scope.companyId || null;
+  const branchState = useAuthorizedBranches(companyId || undefined, { skip: !companyId });
+  const branchesForCompany = !isStaleForCompany(branchState.forCompanyId, companyId);
+  const branches = branchesForCompany ? branchState.branches : [];
+  const branchesLoaded = branchState.loaded && branchesForCompany && !!companyId;
   const { activeBranchId } = useActiveBranch();
   const [branchId, setBranchId] = useState("");
   const [file, setFile] = useState(null);
@@ -55,24 +67,40 @@ export default function TransactionImport({ type = "jv" }) {
   const allowed = can("TRANSACTIONS.IMPORT", "CREATE") && can(T.moduleKey, "CREATE");
   const activeBranches = (branches || []).filter((b) => String(b.status || "ACTIVE").toUpperCase() === "ACTIVE");
 
+  // a company switch starts over: nothing previewed for the previous company can be confirmed
+  const companyRef = useRef(null);
+  useEffect(() => {
+    if (!companyId) return;
+    if (companyRef.current !== null && companyRef.current !== companyId) {
+      setBranchId("");
+      setPreview(null);
+      setResult(null);
+      setError("");
+      setHistory([]);
+    }
+    companyRef.current = companyId;
+  }, [companyId]);
+
   useEffect(() => {
     if (!branchesLoaded || branchId) return;
     if (activeBranchId && activeBranches.some((b) => Number(b.id) === Number(activeBranchId))) setBranchId(String(activeBranchId));
     else if (activeBranches.length === 1) setBranchId(String(activeBranches[0].id));
-  }, [branchesLoaded, activeBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [branchesLoaded, activeBranchId, companyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadHistory() {
     try {
-      const res = await fetch(`${API}/batches`, { credentials: "include", headers: authHeaders() });
+      if (!companyId) return;
+      const forCompany = companyId;
+      const res = await fetch(withCompanyParam(`${API}/batches`, forCompany), { credentials: "include", headers: authHeaders() });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setHistory(data.batches || []);
+      if (res.ok && companyRef.current === forCompany) setHistory(data.batches || []);
     } catch {
       /* history is a convenience only */
     }
   }
   useEffect(() => {
-    if (allowed) loadHistory();
-  }, [allowed]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (allowed && companyId) loadHistory();
+  }, [allowed, companyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (result || (preview && !preview.canCommit)) resultRef.current?.focus();
@@ -116,7 +144,7 @@ export default function TransactionImport({ type = "jv" }) {
   async function downloadErrors(batchId) {
     setError("");
     try {
-      const res = await fetch(`${API}/batches/${batchId}/errors.csv`, { credentials: "include", headers: authHeaders() });
+      const res = await fetch(withCompanyParam(`${API}/batches/${batchId}/errors.csv`, companyId), { credentials: "include", headers: authHeaders() });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.message || "The error report could not be downloaded.");
@@ -143,6 +171,7 @@ export default function TransactionImport({ type = "jv" }) {
       const form = new FormData();
       form.append("file", file);
       if (branchId) form.append("branchId", branchId);
+      if (companyId) form.append("companyId", companyId);
       const res = await fetch(`${API}/preview`, { method: "POST", credentials: "include", headers: authHeaders(), body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return setError(data.message || "The file could not be previewed.");
@@ -163,7 +192,7 @@ export default function TransactionImport({ type = "jv" }) {
     try {
       const res = await fetch(`${API}/commit`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ batchId: preview.batchId }),
+        body: JSON.stringify({ batchId: preview.batchId, ...(companyId ? { companyId } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -215,6 +244,8 @@ export default function TransactionImport({ type = "jv" }) {
 
       <section className="jvi-card" aria-labelledby="jvi-step1">
         <h2 id="jvi-step1" className="jvi-h2">1. Choose the file</h2>
+        <TransactionCompanyPicker scope={scope} disabled={busy} />
+        {scope.status === "error" && <div className="jvi-banner jvi-banner--error" role="alert">{scope.message}</div>}
         {activeBranches.length > 0 && (
           <label className="jvi-field">
             <span>Branch</span>
@@ -238,7 +269,7 @@ export default function TransactionImport({ type = "jv" }) {
           </label>
         </div>
         <div className="jvi-actions">
-          <button type="button" className="jvi-btn jvi-btn--primary" onClick={runPreview} disabled={!file || busy || (activeBranches.length > 1 && !branchId)}>
+          <button type="button" className="jvi-btn jvi-btn--primary" onClick={runPreview} disabled={!file || busy || !companyId || (activeBranches.length > 1 && !branchId)}>
             {busy && !preview ? "Checking…" : "Preview"}
           </button>
         </div>

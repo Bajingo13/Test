@@ -45,7 +45,11 @@ function emptyForm(type) {
 //
 // partyType: "CUSTOMER" | "SUPPLIER" | "BOTH" (Debit/Credit Memo, which is
 // legitimately used for both, shows a toggle defaulting to Customer).
-export default function PartyQuickAddModal({ open, partyType, onClose, onCreated }) {
+// Phase C2.1: companyId (optional) is the company the transaction page works
+// in; the code lookup and the new record use it. Without it the requests are
+// unchanged (the server resolves the caller's only company).
+export default function PartyQuickAddModal({ open, partyType, onClose, onCreated, companyId }) {
+  const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
   const initialType = partyType === "BOTH" ? "CUSTOMER" : partyType;
   const [form, setForm] = useState(() => emptyForm(initialType || "CUSTOMER"));
   const [errors, setErrors] = useState({});
@@ -76,7 +80,7 @@ export default function PartyQuickAddModal({ open, partyType, onClose, onCreated
     // so a quick-add and a GenLib.jsx add can never collide.
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/genlib`, {
+        const res = await fetch(`${API_BASE}/api/genlib${companyQuery}`, {
           credentials: "include",
           headers: authHeaders(),
         });
@@ -96,7 +100,7 @@ export default function PartyQuickAddModal({ open, partyType, onClose, onCreated
       clearTimeout(focusTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, partyType]);
+  }, [open, partyType, companyId]);
 
   // Phase 4: the single guarded exit point for every close path (backdrop,
   // X, Cancel, Escape) - a dirty form always confirms before discarding,
@@ -149,7 +153,7 @@ export default function PartyQuickAddModal({ open, partyType, onClose, onCreated
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         credentials: "include",
-        body: JSON.stringify(form),
+        body: JSON.stringify(companyId ? { ...form, companyId } : form),
       });
 
       const data = await res.json();

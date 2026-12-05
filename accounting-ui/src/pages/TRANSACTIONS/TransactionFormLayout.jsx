@@ -47,7 +47,10 @@ import "./TransactionFormLayout.css";
 // references image7 / image8) - JV only, opted into with variant="jv-reference".
 import JvListWorkspace from "./JvListWorkspace";
 import JvEntryWorkspace from "./JvEntryWorkspace";
-import useJvCompanyScope from "./useJvCompanyScope";
+import { JV_COMPANY_STORAGE } from "./useJvCompanyScope";
+import useTransactionCompanyScope, { TX_COMPANY_STORAGE } from "./useTransactionCompanyScope";
+import TransactionCompanyPicker, { TransactionCompanyNote } from "./TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany, companyLabel } from "./transactionCompany.mjs";
 import { EMPTY_JV_FILTERS, applyJvFilters, jvKpis } from "./jvWorkspace.mjs";
 
 const CURRENCY_MODULE_KEY = "FILESETUP.CURRENCY_SETUP";
@@ -106,7 +109,7 @@ export default function TransactionFormLayout({
   variant = null,
 }) {
   const [searchParams] = useSearchParams();
-  const { can } = usePermissions();
+  const { can, loading: permissionsLoading } = usePermissions();
 
   // Checkpoint 6: a single explicit module-routing config replaces what
   // used to be three duplicated endpoint ternaries, each defaulting an
@@ -128,9 +131,10 @@ export default function TransactionFormLayout({
 
   const CURRENCY_ELIGIBLE = moduleConfig?.currencyEligible ?? false;
 
-  // Test Case 1 Phase C1: only JV.jsx passes variant="jv-reference". For every
-  // other module jvRef is false, companyScope is null, withCompany() returns
-  // the URL unchanged and the original list / form render below is used.
+  // Test Case 1 Phase C1: only JV.jsx passes variant="jv-reference" (the JV
+  // List / Entry workspaces); every other module renders the original list /
+  // form below. Phase C2.1: company scoping (companyScope / withCompany) now
+  // applies to every module, not only the JV.
   const jvRef = variant === "jv-reference" && code === "JV";
 
   const [mode, setMode] = useState("list");
@@ -167,12 +171,19 @@ export default function TransactionFormLayout({
   // Multi-Branch Phase C-2B. The server validates the branch, every account,
   // party and payment application on save; this only drives what is offered.
   const activeBranch = useActiveBranch();
-  // Phase C1: a user with several companies must name one on every JV request
-  // (the server refuses otherwise); see useJvCompanyScope.js.
-  const jvScope = useJvCompanyScope(jvRef, activeBranch.companyId);
-  const companyScope = jvRef ? jvScope.companyId || null : null;
-  const withCompany = (url) => (companyScope ? `${url}${url.includes("?") ? "&" : "?"}companyId=${encodeURIComponent(companyScope)}` : url);
-  const { branches: userBranches } = useAuthorizedBranches(companyScope || undefined, { skip: jvRef && !companyScope });
+  // Phase C1 (JV) / C2.1 (every module): a user with several companies must
+  // name one on every request (the server refuses otherwise, and a Super Admin
+  // silently gets the lowest company id); see useTransactionCompanyScope.js.
+  // The page loads once its company is known and again after a switch.
+  const txScope = useTransactionCompanyScope(!moduleConfigError, { storageKey: jvRef ? JV_COMPANY_STORAGE : TX_COMPANY_STORAGE });
+  const companyScope = txScope.companyId || null;
+  const withCompany = (url) => withCompanyParam(url, companyScope);
+  const branchState = useAuthorizedBranches(companyScope || undefined, { skip: !companyScope });
+  // the previous company's branches are never offered while the new list loads
+  const userBranches = useMemo(
+    () => (isStaleForCompany(branchState.forCompanyId, companyScope) ? [] : branchState.branches),
+    [branchState.forCompanyId, branchState.branches, companyScope]
+  );
   // System-wide Active Branch: a NEW document starts in the active branch
   // (when it is one of the user's active branches); the user may still pick
   // another authorized branch, and the server re-validates it on save. A
@@ -349,32 +360,45 @@ export default function TransactionFormLayout({
   }, [error]);
   const [saving, setSaving] = useState(false);
 
-  // Phase C1: the JV workspace loads once its company is known (and again after
-  // a company switch); every other module loads on mount, as before.
+  // Phase C1 / C2.1: the page loads once its company is known, and again after
+  // a company switch (the header's Active Branch company follows it - see
+  // useTransactionCompanyScope.js).
   const deepLinkOpenedRef = useRef(false);
-  // the company the JV rows in state belong to; on the render right after a
+  // the company the rows in state belong to; on the render right after a
   // company switch (before the reset below runs) the old rows are stale
-  const [jvRowsCompany, setJvRowsCompany] = useState(null);
+  const [rowsCompany, setRowsCompany] = useState(null);
+  const loadedCompanyRef = useRef(null);
+  const isCurrentCompany = (c) => String(loadedCompanyRef.current ?? "") === String(c ?? "");
+  // Phase C2.1: a page-loading failure (Chart of Accounts / General Libraries)
+  // is shown inline with a retry - it used to open a blocking alert().
+  const [loadErrors, setLoadErrors] = useState({});
+  const setLoadError = (key, message) => setLoadErrors((prev) => {
+    if ((prev[key] || "") === (message || "")) return prev;
+    const next = { ...prev };
+    if (message) next[key] = message;
+    else delete next[key];
+    return next;
+  });
   useEffect(() => {
-    if (!jvRef) loadInitialData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    if (!jvRef || !companyScope) return;
+    if (!companyScope) return;
+    const switched = loadedCompanyRef.current !== null && loadedCompanyRef.current !== companyScope;
+    loadedCompanyRef.current = companyScope;
     setTransactions([]);
-    setJvRowsCompany(companyScope);
+    setRowsCompany(companyScope);
     setListState({ status: "loading", message: "" });
     setSelectedCurrencyId("");
     setCurrencySnapshot(null);
+    setLoadErrors({});
+    if (switched) {
+      // nothing of the previous company stays selected or editable
+      setSelectedTransaction(null);
+      setBranchId("");
+      setPartyOptions([]);
+      setMode("list");
+    }
     loadInitialData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jvRef, companyScope]);
-  // The header's Active Branch control follows the JV page's company.
-  useEffect(() => {
-    if (!jvRef || !companyScope) return;
-    if (String(activeBranch.companyId || "") !== String(companyScope)) activeBranch.setCompanyId(companyScope);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jvRef, companyScope, activeBranch.companyId]);
+  }, [companyScope]);
 
   function loadInitialData() {
     loadAccounts();
@@ -476,9 +500,11 @@ export default function TransactionFormLayout({
   }
 
   async function loadCurrencies() {
+    const forCompany = companyScope;
     try {
       const res = await fetch(withCompany(`${API_BASE}/api/currencies`), { headers: authHeaders() });
       const data = await res.json();
+      if (!isCurrentCompany(forCompany)) return; // Phase C2.1: a reply for a previous company is dropped
       if (!res.ok) {
         handleAuthError(res.status);
         return;
@@ -621,17 +647,20 @@ export default function TransactionFormLayout({
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert(data.message || "Failed to load Chart of Accounts");
+        setLoadError("coa", data?.message || "Failed to load Chart of Accounts");
         return;
       }
 
+      setLoadError("coa", "");
       setAccountOptions(data);
     } catch (err) {
       console.error("LOAD COA ERROR:", err);
+      setLoadError("coa", "Unable to load the Chart of Accounts - check your connection.");
     }
   }
 
   async function loadParties() {
+    const forCompany = companyScope;
     try {
       const res = await fetch(withCompany(`${API_BASE}/api/genlib`), {
         credentials: "include",
@@ -639,12 +668,14 @@ export default function TransactionFormLayout({
       });
 
       const data = await res.json();
+      if (!isCurrentCompany(forCompany)) return partyOptions; // Phase C2.1: a reply for a previous company is dropped
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        alert(data.message || "Failed to load General Libraries");
+        setLoadError("genlib", data?.message || "Failed to load General Libraries");
         return;
       }
+      setLoadError("genlib", "");
 
       // The module's explicit partyType prop (SUPPLIER / CUSTOMER / BOTH)
       // decides which parties may be picked; the field label is only a
@@ -657,12 +688,14 @@ export default function TransactionFormLayout({
       return active;
     } catch (err) {
       console.error("LOAD GENLIB ERROR:", err);
+      setLoadError("genlib", "Unable to load General Libraries - check your connection.");
       return partyOptions;
     }
   }
 
   async function loadTransactions() {
     if (moduleConfigError) return;
+    const forCompany = companyScope;
     setListState((prev) => (prev.status === "ready" ? prev : { status: "loading", message: "" }));
     try {
       const endpoint = moduleConfig.endpoint;
@@ -672,6 +705,7 @@ export default function TransactionFormLayout({
       });
 
       const data = await res.json().catch(() => null);
+      if (!isCurrentCompany(forCompany)) return; // Phase C2.1: a reply for a previous company is dropped
 
       if (!res.ok || !Array.isArray(data)) {
         if (!handleAuthError(res.status)) {
@@ -926,7 +960,7 @@ if (code === "OR") {
     if (txBranchId) query.append("branchId", txBranchId);
 
     const res = await fetch(
-      `${API_BASE}/api/apv/unpaid?${query.toString()}`,
+      withCompany(`${API_BASE}/api/apv/unpaid?${query.toString()}`),
       {
         credentials: "include",
         headers: authHeaders(),
@@ -962,7 +996,7 @@ if (code === "OR") {
     if (txBranchId) query.append("branchId", txBranchId);
 
     const res = await fetch(
-      `${API_BASE}/api/invoices/unpaid?${query.toString()}`,
+      withCompany(`${API_BASE}/api/invoices/unpaid?${query.toString()}`),
       {
         credentials: "include",
         headers: authHeaders(),
@@ -986,7 +1020,7 @@ if (code === "OR") {
 
   async function loadOpenPos() {
     try {
-      const res = await fetch(`${API_BASE}/api/purchase-orders/open`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/purchase-orders/open`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -1008,7 +1042,7 @@ if (code === "OR") {
 
   async function selectPo(po) {
     try {
-      const res = await fetch(`${API_BASE}/api/purchase-orders/${po.id}`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/purchase-orders/${po.id}`), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -1776,7 +1810,7 @@ if (code === "OR") {
 if (code === "APV" && data.sourcePoId) {
   setSourcePoId(data.sourcePoId);
 
-  fetch(`${API_BASE}/api/purchase-orders/${data.sourcePoId}`, {
+  fetch(withCompany(`${API_BASE}/api/purchase-orders/${data.sourcePoId}`), {
     credentials: "include",
     headers: authHeaders(),
   })
@@ -2839,19 +2873,37 @@ if (code === "OR") {
   const jvKpiFigures = jvRef ? jvKpis(transactions, jvTodayIso) : null;
   const jvMonthLabel = jvToday.toLocaleDateString("en-US", { month: "long", year: "numeric" });
   const jvBaseSymbol = baseCurrency?.currencySymbol || "₱";
-  const jvCanAudit = can("ADMIN.AUDIT_LOGS", "VIEW");
-  const jvCompanyName = jvRef && jvScope.companies.length > 1 ? jvScope.companies.find((c) => String(c.id) === String(companyScope))?.name || "" : "";
-  const jvListState = jvRef && jvScope.status === "error" ? { status: "error", message: jvScope.message } : listState;
-  const jvRowsStale = jvRef && String(jvRowsCompany || "") !== String(companyScope || "");
+  // can() fails open while permissions load; the audit trail is only requested once they are known
+  // (a record opened from a direct link could otherwise ask for it before - the server refused with 403).
+  const jvCanAudit = !permissionsLoading && can("ADMIN.AUDIT_LOGS", "VIEW");
+  const jvCompanyName = jvRef ? companyLabel(txScope.companies, companyScope) : "";
+  // Phase C2.1 (all modules): a company that cannot be resolved is a list error;
+  // rows of a previously selected company are never shown (stale until reset).
+  const scopedListState = txScope.status === "error" ? { status: "error", message: txScope.message } : listState;
+  const rowsStale = isStaleForCompany(rowsCompany, companyScope);
+  const shownListState = rowsStale && scopedListState.status !== "error" ? { status: "loading", message: "" } : scopedListState;
+  const shownRows = rowsStale ? [] : transactions;
+  const shownSortedRows = rowsStale ? [] : sortedTransactions;
+  const retryList = () => (companyScope ? loadTransactions() : txScope.reload());
+  const loadErrorMessages = Object.values(loadErrors);
+  const loadErrorBanner = loadErrorMessages.length ? (
+    <div className="transaction-load-error" role="alert" data-testid="tx-load-error">
+      <span>{loadErrorMessages.join(" ")}</span>
+      <button type="button" className="transaction-secondary-button" onClick={() => { if (loadErrors.coa) loadAccounts(); if (loadErrors.genlib) loadParties(); }}>
+        Retry
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div className="transaction-page">
       <div className="transaction-wrapper">
+        {loadErrorBanner}
         {mode === "list" && jvRef && (
           <JvListWorkspace
-            rows={jvRowsStale ? [] : transactions}
-            filteredRows={jvRowsStale ? [] : sortedTransactions}
-            listState={jvRowsStale && jvListState.status !== "error" ? { status: "loading", message: "" } : jvListState}
+            rows={shownRows}
+            filteredRows={shownSortedRows}
+            listState={shownListState}
             onRetry={() => (companyScope ? loadTransactions() : window.location.reload())}
             kpis={jvKpiFigures}
             monthLabel={jvMonthLabel}
@@ -2871,8 +2923,8 @@ if (code === "OR") {
             onView={(row) => handleView(row)}
             onEdit={(row) => handleView(row, "edit")}
             onOpenJv={(id) => handleView(transactions.find((t) => String(t.id) === String(id)) || { id })}
-            companyScope={jvScope}
-            onCompanyChange={jvScope.choose}
+            companyScope={txScope}
+            onCompanyChange={txScope.choose}
           />
         )}
 
@@ -2886,9 +2938,19 @@ if (code === "OR") {
                 </p>
               </div>
 
-              <button className="transaction-primary-button" onClick={handleAddNew}>
-                + Add {code}
-              </button>
+              {txScope.companies.length > 1 ? (
+                // Phase C2.1: multi-company users only - single-company markup is unchanged
+                <div className="transaction-company-bar">
+                  <TransactionCompanyPicker scope={txScope} />
+                  <button className="transaction-primary-button" onClick={handleAddNew}>
+                    + Add {code}
+                  </button>
+                </div>
+              ) : (
+                <button className="transaction-primary-button" onClick={handleAddNew}>
+                  + Add {code}
+                </button>
+              )}
             </div>
 
             <div className="transaction-card">
@@ -2971,35 +3033,35 @@ if (code === "OR") {
                   </thead>
 
                   <tbody>
-                    {listState.status === "loading" && transactions.length === 0 ? (
+                    {shownListState.status === "loading" && shownRows.length === 0 ? (
                       <tr>
                         <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty" role="status">
                           Loading transactions...
                         </td>
                       </tr>
-                    ) : listState.status === "error" ? (
+                    ) : shownListState.status === "error" ? (
                       <tr>
                         <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty transaction-list-error" role="alert">
-                          {listState.message}{" "}
-                          <button type="button" className="transaction-secondary-button" onClick={() => loadTransactions()}>
+                          {shownListState.message}{" "}
+                          <button type="button" className="transaction-secondary-button" onClick={retryList}>
                             Retry
                           </button>
                         </td>
                       </tr>
-                    ) : transactions.length === 0 ? (
+                    ) : shownRows.length === 0 ? (
                       <tr>
                         <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty">
                           No transactions yet. Click Add {code} to create one.
                         </td>
                       </tr>
-                    ) : sortedTransactions.length === 0 ? (
+                    ) : shownSortedRows.length === 0 ? (
                       <tr>
                         <td colSpan={userBranches.length ? 7 : 6} className="transaction-empty">
                           No transactions found.
                         </td>
                       </tr>
                     ) : (
-                      sortedTransactions.map((transaction) => (
+                      shownSortedRows.map((transaction) => (
                         <tr key={transaction.id}>
                           <td>
                             {transaction.referenceNo}
@@ -3161,6 +3223,7 @@ if (code === "OR") {
                     : `View ${code}`}
                 </h1>
                 <p className="transaction-subtitle">{title}</p>
+                <TransactionCompanyNote scope={txScope} />
               </div>
 
               <div className="transaction-form-top-actions no-print">
@@ -3276,6 +3339,7 @@ if (code === "OR") {
               <div className="transaction-top-section">
                 <TransactionVoucherHeader
                   viewOnly={formMode === "view"}
+                  companyId={companyScope || undefined}
                   code={code}
                   title={title}
                   partyLabel={partyLabel}
@@ -3337,6 +3401,7 @@ if (code === "OR") {
             ) : (
               <TransactionVoucherHeader
                 viewOnly={formMode === "view"}
+                companyId={companyScope || undefined}
                 code={code}
                 title={title}
                 partyLabel={partyLabel}
@@ -4060,7 +4125,7 @@ if (code === "OR") {
             voucherNo={selectedTransaction.voucherNo || form.referenceNo}
             customerName={form.party}
             defaultTo={partyOptions.find((p) => p.id === form.partyId)?.email || ""}
-            companyId={selectedTransaction.companyId ?? form.companyId ?? undefined}
+            companyId={selectedTransaction.companyId ?? form.companyId ?? companyScope ?? undefined}
           />
         )}
 
@@ -4070,6 +4135,7 @@ if (code === "OR") {
             onClose={() => setShowRecurringModal(false)}
             transactionType={recurringModuleType}
             transactionId={selectedTransaction.id}
+            companyId={companyScope || undefined}
             currentUser={getCurrentUser()}
           />
         )}

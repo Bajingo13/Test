@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Repeat, Play, Pause, History as HistoryIcon, Pencil, RotateCcw } from "lucide-react";
 import "./RecurringTransactions.css";
 import "../../components/RecurringTemplateModal.css";
 import RecurringGenerateNowModal from "../../components/RecurringGenerateNowModal";
 import RecurringHistoryModal from "../../components/RecurringHistoryModal";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
+import useTransactionCompanyScope from "./useTransactionCompanyScope";
+import TransactionCompanyPicker from "./TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany } from "./transactionCompany.mjs";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 
@@ -31,9 +34,16 @@ function statusBadge(t) {
 export default function RecurringTransactions() {
   // Multi-Branch Phase C-3: the list is branch-filtered by the server; the
   // Branch column shows each template's branch when the company has branches.
-  const { branches: userBranches } = useAuthorizedBranches();
+  // Phase C2.1: every request names the company the page works in (a user with
+  // several companies picks it; the server re-checks access on every call).
+  const scope = useTransactionCompanyScope(true);
+  const companyId = scope.companyId || null;
+  const branchState = useAuthorizedBranches(companyId || undefined, { skip: !companyId });
+  const userBranches = isStaleForCompany(branchState.forCompanyId, companyId) ? [] : branchState.branches;
   const showBranch = userBranches.length > 0;
   const [templates, setTemplates] = useState([]);
+  const [templatesCompany, setTemplatesCompany] = useState(null);
+  const currentCompanyRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -44,34 +54,50 @@ export default function RecurringTransactions() {
   const [editTarget, setEditTarget] = useState(null); // { id, templateName, descriptionTemplate }
 
   async function loadList() {
+    if (!companyId) return;
+    const forCompany = companyId;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/recurring-transactions`, { credentials: "include", headers: authHeaders() });
+      const res = await fetch(withCompanyParam(`${API_URL}/api/recurring-transactions`, forCompany), { credentials: "include", headers: authHeaders() });
       const data = await res.json();
+      if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
       if (!res.ok) throw new Error(data.message || "Failed to load recurring templates.");
       setTemplates(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message);
+      if (currentCompanyRef.current === forCompany) setError(err.message);
     } finally {
-      setLoading(false);
+      if (currentCompanyRef.current === forCompany) setLoading(false);
     }
   }
 
   useEffect(() => {
+    if (!companyId) return;
+    currentCompanyRef.current = companyId;
+    setTemplates([]);
+    setTemplatesCompany(companyId);
+    setGenerateTarget(null);
+    setHistoryTarget(null);
+    setCatchUpDecision(null);
+    setEditTarget(null);
     loadList();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+  const rowsStale = isStaleForCompany(templatesCompany, companyId);
+  const shownTemplates = rowsStale ? [] : templates;
+  const shownLoading = loading || rowsStale;
+  const shownError = scope.status === "error" ? scope.message : error;
 
   const summary = useMemo(() => {
     const counts = { active: 0, paused: 0, needsReview: 0, failed: 0 };
-    for (const t of templates) {
+    for (const t of shownTemplates) {
       if (t.latestOccurrenceStatus === "RATE_REVIEW_REQUIRED") counts.needsReview++;
       else if (t.latestOccurrenceStatus === "FAILED") counts.failed++;
       else if (t.is_paused) counts.paused++;
       else if (t.is_active) counts.active++;
     }
     return counts;
-  }, [templates]);
+  }, [shownTemplates]);
 
   async function callAction(id, path, options = {}) {
     setBusyId(id);
@@ -80,7 +106,7 @@ export default function RecurringTransactions() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify(options.body || {}),
+        body: JSON.stringify({ ...(options.body || {}), ...(companyId ? { companyId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) return { ok: false, status: res.status, data };
@@ -126,7 +152,7 @@ export default function RecurringTransactions() {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ templateName: editTarget.templateName, descriptionTemplate: editTarget.descriptionTemplate }),
+        body: JSON.stringify({ templateName: editTarget.templateName, descriptionTemplate: editTarget.descriptionTemplate, ...(companyId ? { companyId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to save.");
@@ -144,6 +170,7 @@ export default function RecurringTransactions() {
       <div className="rtx-header">
         <h1><Repeat size={20} /> Recurring Transactions</h1>
         <p className="rtx-subtitle">Manage scheduled recurring templates. Generated transactions always start as Draft.</p>
+        <TransactionCompanyPicker scope={scope} />
       </div>
 
       <div className="rtx-summary-cards">
@@ -153,7 +180,7 @@ export default function RecurringTransactions() {
         <div className="rtx-card rtx-card-failed"><span className="rtx-card-value">{summary.failed}</span><span className="rtx-card-label">Failed</span></div>
       </div>
 
-      {error && <div className="rtx-error-banner">{error}</div>}
+      {shownError && <div className="rtx-error-banner">{shownError}</div>}
 
       <div className="rtx-table-wrapper">
         <table className="rtx-table">
@@ -173,13 +200,13 @@ export default function RecurringTransactions() {
             </tr>
           </thead>
           <tbody>
-            {loading && (
+            {shownLoading && !shownError && (
               <tr><td colSpan={showBranch ? 11 : 10} className="rtx-empty">Loading...</td></tr>
             )}
-            {!loading && templates.length === 0 && (
+            {!shownLoading && !shownError && shownTemplates.length === 0 && (
               <tr><td colSpan={showBranch ? 11 : 10} className="rtx-empty">No recurring templates yet. Open a saved Invoice and click "Make Recurring" to create one.</td></tr>
             )}
-            {!loading && templates.map((t) => {
+            {!shownLoading && shownTemplates.map((t) => {
               const badge = statusBadge(t);
               return (
                 <tr key={t.id}>
@@ -214,13 +241,14 @@ export default function RecurringTransactions() {
       {generateTarget && (
         <RecurringGenerateNowModal
           template={generateTarget}
+          companyId={companyId}
           onClose={() => setGenerateTarget(null)}
           onGenerated={() => { setGenerateTarget(null); loadList(); }}
         />
       )}
 
       {historyTarget && (
-        <RecurringHistoryModal template={historyTarget} onClose={() => setHistoryTarget(null)} onChanged={loadList} />
+        <RecurringHistoryModal template={historyTarget} companyId={companyId} onClose={() => setHistoryTarget(null)} onChanged={loadList} />
       )}
 
       {catchUpDecision && (

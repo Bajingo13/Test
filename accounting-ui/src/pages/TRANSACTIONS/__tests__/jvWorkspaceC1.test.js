@@ -125,11 +125,17 @@ describe("opt-in variant guards (source)", () => {
     expect(users).toEqual(["JV.jsx"]);
     expect(tfl).toMatch(/const jvRef = variant === "jv-reference" && code === "JV";/);
   });
-  test("company scoping is JV-only: withCompany is a no-op without the JV company, and non-JV modules keep the mount load", () => {
-    expect(tfl).toMatch(/const companyScope = jvRef \? jvScope\.companyId \|\| null : null;/);
-    expect(tfl).toMatch(/if \(!jvRef\) loadInitialData\(\);/);
-    expect(tfl).toMatch(/useAuthorizedBranches\(companyScope \|\| undefined, \{ skip: jvRef && !companyScope \}\)/);
+  // Phase C2.1 (owner-authorised) generalised the C1 company scoping from the JV
+  // to every TransactionFormLayout module; the JV keeps its own remembered
+  // company (C1 storage key) and its C1 workspaces. Behaviour is covered by
+  // transactionCompanyScopeC2.test.js and the C2 browser probe.
+  test("company scoping (C1 JV, generalised in C2.1): one scope for every module, JV keeps its C1 storage key", () => {
+    expect(tfl).toMatch(/useTransactionCompanyScope\(!moduleConfigError, \{ storageKey: jvRef \? JV_COMPANY_STORAGE : TX_COMPANY_STORAGE \}\)/);
+    expect(tfl).toMatch(/const companyScope = txScope\.companyId \|\| null;/);
+    expect(tfl).not.toMatch(/if \(!jvRef\) loadInitialData\(\);/);
+    expect(tfl).toMatch(/useAuthorizedBranches\(companyScope \|\| undefined, \{ skip: !companyScope \}\)/);
     expect(tfl).toMatch(/if \(companyScope\) payload\.currency = /);
+    expect(fs.readFileSync(path.join(dir, "useJvCompanyScope.js"), "utf8")).toMatch(/JV_COMPANY_STORAGE = "astrea_jv_company"/);
   });
   test("the original list / form stay for every other module; exactly one AccountingEntriesGrid", () => {
     expect(tfl).toMatch(/\{mode === "list" && !jvRef && \(/);

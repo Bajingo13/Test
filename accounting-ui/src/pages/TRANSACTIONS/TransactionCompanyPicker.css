@@ -1,0 +1,45 @@
+/* Phase C2.1 - company selector / note (multi-company users only). Scoped classes only. */
+.transaction-company-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+}
+
+.transaction-company-picker .transaction-company-picker-label {
+  white-space: nowrap;
+}
+
+.transaction-company-picker .transaction-input {
+  min-width: 200px;
+  margin: 0;
+}
+
+.transaction-company-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary, #475569);
+}
+
+.transaction-company-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.transaction-load-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 14px;
+}
