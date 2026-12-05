@@ -27,7 +27,7 @@ function authHeaders() {
 // built by the same two generic functions (documentPdfBuilder.js /
 // documentListPdfBuilder.js) - nothing here is Invoice-specific.
 export default function TransactionPrintOptionsModal({ open, onClose, transactionType, transactionId, companyId, currentUser }) {
-  const { can, loading: permsLoading } = usePermissions();
+  const { can } = usePermissions();
 
   const config = PRINT_OPTIONS_BY_MODULE[transactionType];
 
@@ -273,7 +273,8 @@ export default function TransactionPrintOptionsModal({ open, onClose, transactio
           <div className="tpom-columns">
             <div className="tpom-options-col">
               {config.options.map((option) => {
-                const allowed = permsLoading || can(config.moduleKey, option.requiredPermissionAction);
+                // Phase C2.2a: an option is offered only once permissions are known (no fail-open while loading)
+                const allowed = can(config.moduleKey, option.requiredPermissionAction);
                 const Icon = option.icon;
                 const selected = option.id === selectedId;
                 return (

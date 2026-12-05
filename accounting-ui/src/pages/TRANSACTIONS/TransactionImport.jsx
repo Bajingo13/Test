@@ -41,7 +41,7 @@ function money(v) {
 export default function TransactionImport({ type = "jv" }) {
   const T = IMPORT_TYPES[type] || IMPORT_TYPES.jv;
   const API = `${API_BASE}/api/transaction-import/${T.slug}`;
-  const { can, loading: permsLoading } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
   // Phase C2.1: batches, preview, commit and error reports all name the
   // company (the routes refuse a multi-company user without one); the server
   // re-validates the company, the branch and every row at preview and commit.
@@ -215,6 +215,18 @@ export default function TransactionImport({ type = "jv" }) {
   }
 
   if (permsLoading) return <div className="jvi-page"><p className="jvi-muted">Loading…</p></div>;
+  // Phase C2.2a: permissions that could not be read are an error (with retry), not a denial
+  if (permStatus === "error") {
+    return (
+      <div className="jvi-page">
+        <h1 className="jvi-title">{T.title}</h1>
+        <div className="jvi-banner jvi-banner--error" role="alert">
+          {permError || "Unable to check your permissions."}{" "}
+          <button type="button" className="jvi-link" onClick={refetchPermissions}>Retry</button>
+        </div>
+      </div>
+    );
+  }
   if (!allowed) {
     return (
       <div className="jvi-page">
