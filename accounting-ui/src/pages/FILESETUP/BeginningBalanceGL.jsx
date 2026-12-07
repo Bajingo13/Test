@@ -5,6 +5,10 @@ import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch } from "../../context/ActiveBranchContext";
 import { defaultFormBranch } from "../../utils/activeBranch.mjs";
 import { branchFieldMode, defaultTransactionBranch } from "../TRANSACTIONS/transactionBranch.mjs";
+// Phase C2.3: app-wide base button/label/input styles (formerly inside
+// BeginningBalanceGL.css). Must stay imported immediately before this page's
+// stylesheet - that is the cascade position they have always had.
+import "../../styles/baseControls.css";
 import "./BeginningBalanceGL.css";
 // Phase C2.2c: the company the balances belong to (multi-company users pick it).
 import useTransactionCompanyScope from "../TRANSACTIONS/useTransactionCompanyScope";

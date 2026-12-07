@@ -1,0 +1,58 @@
+/*
+ * App-wide base styles for plain <button>, <label> and <input> elements.
+ *
+ * Phase C2.3: these rules used to sit, unscoped, inside
+ * pages/FILESETUP/BeginningBalanceGL.css. Every page stylesheet is bundled
+ * app-wide, so they have styled buttons, labels and inputs on every screen
+ * (sidebar, header, Dashboard, transaction forms, reports, File Set-Up).
+ * The approved screens are built on top of them, so they are kept exactly
+ * as they were - moved here so the Beginning Balance page no longer owns
+ * app-wide styling.
+ *
+ * Cascade position matters: this file is imported by BeginningBalanceGL.jsx
+ * immediately before BeginningBalanceGL.css, which is where these rules
+ * always loaded. Loading them earlier changes equal-specificity ties
+ * (input focus borders, Dashboard/login buttons). Do not move the import or
+ * edit these rules without a full visual regression (redesign is C2.4).
+ */
+
+button {
+  border: 1px solid var(--border-color-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--dark-btn-bg);
+  color: var(--dark-btn-text);
+  border-color: var(--dark-btn-bg);
+}
+
+button.danger {
+  color: var(--danger-on-surface, var(--danger));
+}
+
+label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-secondary);
+  margin-bottom: 7px;
+}
+
+input {
+  height: 42px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 10px;
+  padding: 0 12px;
+  font-size: 14px;
+  outline: none;
+}
+
+input:focus {
+  border-color: var(--dark-btn-bg);
+}

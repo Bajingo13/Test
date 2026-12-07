@@ -30,11 +30,16 @@
   color: var(--text-primary);
 }
 
+/* Phase C2.3: the unscoped textarea rules that were in this file styled every
+   textarea in the app; they now live, unchanged, in styles/baseTextarea.css
+   (imported by COA.jsx just before this file). The shared .group-form rules
+   are limited with :where() (no added specificity) to the pages that use
+   them: COA and the Group Codes-style pages (Company Profile, Fixed Asset
+   Setup, Prepaid Account Setup - root .group-page). */
 .field input:focus,
 .field select:focus,
-.group-form input:focus,
-.group-form select:focus,
-textarea:focus {
+:where(.coa-page, .group-page) .group-form input:focus,
+:where(.coa-page, .group-page) .group-form select:focus {
   border-color: var(--accent-indigo);
 }
 
@@ -92,9 +97,8 @@ textarea:focus {
 
 .field input,
 .field select,
-.group-form input,
-.group-form select,
-textarea {
+:where(.coa-page, .group-page) .group-form input,
+:where(.coa-page, .group-page) .group-form select {
   padding: 12px 14px;
   border: 1px solid var(--border-color-strong);
   border-radius: 12px;
@@ -105,9 +109,8 @@ textarea {
 
 .field input:disabled,
 .field select:disabled,
-.group-form input:disabled,
-.group-form select:disabled,
-textarea:disabled {
+:where(.coa-page, .group-page) .group-form input:disabled,
+:where(.coa-page, .group-page) .group-form select:disabled {
   background: var(--bg-disabled);
   color: var(--text-secondary);
 }
@@ -165,12 +168,6 @@ textarea:disabled {
   opacity: 0.7;
 }
 
-textarea {
-  width: 100%;
-  resize: vertical;
-  min-height: 110px;
-}
-
 .group-section {
   border: 1px solid var(--border-color);
   border-radius: 18px;
@@ -183,7 +180,7 @@ textarea {
   font-size: 13px;
 }
 
-.group-form {
+:where(.coa-page, .group-page) .group-form {
   display: grid;
   grid-template-columns: 160px 1fr auto;
   gap: 12px;
@@ -301,7 +298,7 @@ textarea {
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .group-form {
+  :where(.coa-page, .group-page) .group-form {
     grid-template-columns: 1fr;
   }
 }

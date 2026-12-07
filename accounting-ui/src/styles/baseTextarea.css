@@ -1,0 +1,39 @@
+/*
+ * App-wide base styles for plain <textarea> elements.
+ *
+ * Phase C2.3: these rules used to sit, unscoped, inside
+ * pages/FILESETUP/COA.css, and have styled every textarea in the app (for
+ * example the 110px memo box on every transaction form, Quotation notes, the
+ * RFP form, Particulars Template). They are kept exactly as they were - moved
+ * here so the Chart of Accounts stylesheet no longer owns app-wide styling.
+ *
+ * Cascade position matters: this file is imported by COA.jsx immediately
+ * before COA.css, which is where these rules always loaded. Loading them later
+ * changes equal-specificity ties (focus/disabled textareas in General
+ * Libraries and File Set-Up forms). Do not move the import or edit these rules
+ * without a full visual regression (redesign is C2.4).
+ */
+
+textarea:focus {
+  border-color: var(--accent-indigo);
+}
+
+textarea {
+  padding: 12px 14px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 12px;
+  font-size: 14px;
+  outline: none;
+  background: var(--bg-surface);
+}
+
+textarea:disabled {
+  background: var(--bg-disabled);
+  color: var(--text-secondary);
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 110px;
+}

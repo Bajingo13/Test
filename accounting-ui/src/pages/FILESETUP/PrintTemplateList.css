@@ -106,6 +106,13 @@
 .ptl-btn-sm {
   padding: 6px 10px;
   font-size: 12px;
+  /* Phase C2.3: the app-wide base button rule (styles/baseControls.css, height
+     42px) fixed these buttons at 42px, so a label that wraps on narrow screens
+     ("Duplicate to Customize" at 768px and below) spilled out of the button.
+     Grow to fit the text; never shorter than before, so wide layouts are
+     unchanged. */
+  height: auto;
+  min-height: 42px;
 }
 
 /* ---- Modal ---- */

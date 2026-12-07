@@ -33,6 +33,9 @@ import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
 import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText } from "./coaWorkspace.mjs";
+// Phase C2.3: app-wide base textarea styles (formerly inside COA.css). Must
+// stay imported immediately before COA.css - their original cascade position.
+import "../../styles/baseTextarea.css";
 import "./COA.css";
 import "../../components/RecurringTemplateModal.css";
 

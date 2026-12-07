@@ -42,26 +42,10 @@
   flex-wrap: wrap;
 }
 
-button {
-  border: 1px solid var(--border-color-strong);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  height: 42px;
-  padding: 0 16px;
-  border-radius: 10px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-button.primary {
-  background: var(--dark-btn-bg);
-  color: var(--dark-btn-text);
-  border-color: var(--dark-btn-bg);
-}
-
-button.danger {
-  color: var(--danger-on-surface, var(--danger));
-}
+/* Phase C2.3: the unscoped button / button.primary / button.danger / label /
+   input / input:focus rules that were here styled every screen in the app.
+   They now live, unchanged, in styles/baseControls.css (imported by
+   BeginningBalanceGL.jsx just before this file, so the cascade is identical). */
 
 .glbb-info-grid,
 .glbb-form-grid {
@@ -75,26 +59,6 @@ button.danger {
 .glbb-form-grid div {
   display: flex;
   flex-direction: column;
-}
-
-label {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--text-secondary);
-  margin-bottom: 7px;
-}
-
-input {
-  height: 42px;
-  border: 1px solid var(--border-color-strong);
-  border-radius: 10px;
-  padding: 0 12px;
-  font-size: 14px;
-  outline: none;
-}
-
-input:focus {
-  border-color: var(--dark-btn-bg);
 }
 
 .glbb-section-title {

@@ -196,7 +196,11 @@
   border-color: var(--dark-btn-bg);
 }
 
-button.danger {
+/* Phase C2.3: was an unscoped `button.danger` rule that reached every page.
+   :where() (no added specificity) limits it to the screens that actually
+   render plain "danger" buttons: AR/AP and GL beginning balances, and the
+   Bank Reconciliation workspace. */
+:where(.arap-page, .glbb-page, .brc-page) button.danger {
   color: var(--danger-on-surface, var(--danger));
   margin-left: 6px;
 }

@@ -218,7 +218,12 @@ describe("TC-FS-COA-UI-001 - Chart of Accounts", () => {
     });
     test("the original generic rules (shared with other screens) are untouched", () => {
       expect(coaCss).toMatch(/^\.btn \{/m);
-      expect(coaCss).toMatch(/^textarea \{\s*width: 100%;/m);
+      // Phase C2.3: the app-wide textarea rule moved, unchanged, out of COA.css into
+      // styles/baseTextarea.css, imported by COA.jsx right before COA.css (same cascade position).
+      const baseTextarea = fs.readFileSync(path.join(__dirname, "../../styles/baseTextarea.css"), "utf8");
+      expect(baseTextarea).toMatch(/^textarea \{\s*width: 100%;\s*resize: vertical;\s*min-height: 110px;\s*\}/m);
+      expect(coa).toMatch(/import "\.\.\/\.\.\/styles\/baseTextarea\.css";\s*import "\.\/COA\.css";/);
+      expect(coaCss).not.toMatch(/^textarea\b/m);
     });
   });
 });

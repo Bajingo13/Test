@@ -398,7 +398,9 @@
   margin: 18px 0 12px;
 }
 
-button.danger {
+/* Phase C2.3: was an unscoped `button.danger` rule that reached every page;
+   :where() (no added specificity) keeps it on the Bank Reconciliation screens. */
+:where(.brc-page) button.danger {
   color: var(--danger-on-surface, var(--danger));
 }
 
