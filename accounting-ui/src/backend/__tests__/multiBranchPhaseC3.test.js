@@ -38,7 +38,8 @@ describe("Beginning Balance screens", () => {
 
   test("import modal posts the branch on preview and commit and shows the pinned branch", () => {
     expect(modal).toContain('if (branchId) formData.append("branchId", String(branchId));');
-    expect(modal).toContain("body: JSON.stringify({ batchId: previewResult.batchId, ...(branchId ? { branchId: Number(branchId) } : {}) }),");
+    // Phase C2.2d: the commit body also carries the company; the branch is still posted.
+    expect(modal).toContain("body: JSON.stringify({ batchId: previewResult.batchId, ...(branchId ? { branchId: Number(branchId) } : {}), ...(companyId ? { companyId: Number(companyId) } : {}) }),");
     expect(modal).toContain("Importing into branch:");
   });
 });

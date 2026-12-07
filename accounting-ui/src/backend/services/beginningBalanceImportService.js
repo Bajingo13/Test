@@ -631,6 +631,15 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
   if (!batch || batch.module !== `${module.toUpperCase()}_BEGINNING_BALANCE`) {
     throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
   }
+  // Phase C2.2d: ownership first (before its status / template version can be
+  // disclosed). The owner comes from EVERY stored row's __scope; a batch whose
+  // owner cannot be determined, or that belongs to another company, answers
+  // like a missing one (fail closed - it used to be accepted when the first
+  // row carried no scope).
+  const owner = await batchOwnership(pool, batchId);
+  if (!owner || owner.companyId !== Number(companyId)) {
+    throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
+  }
   // Fast path only - the authoritative check is repeated under the company
   // lock and a row lock on the batch inside the commit transaction (FS-01).
   if (batch.status === "COMMITTED") {
@@ -651,10 +660,8 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
   // Phase C-3: the batch is filed only in the company + branch it was
   // previewed for. Another company's batch answers like a missing one; the
   // branch is re-resolved for THIS user (authority / ACTIVE re-checked).
-  const storedScope = storedRows[0]?.raw_data?.__scope || null;
-  if (storedScope && Number(storedScope.companyId) !== Number(companyId)) {
-    throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
-  }
+  // Phase C2.2d: the verified owner (every row agrees) - checked above.
+  const storedScope = owner;
   const scopeRequested = requestedBranchId !== undefined && requestedBranchId !== null && requestedBranchId !== ""
     ? requestedBranchId
     : storedScope?.branchId ?? undefined;
@@ -892,31 +899,92 @@ async function commitImport({ module, batchId, user, companyId: requestedCompany
   };
 }
 
-async function getImportHistory(module) {
-  const [rows] = await pool.execute(
-    `SELECT id, module, template_version, file_name, status, total_rows, valid_rows,
-            invalid_rows, warning_rows, total_debit, total_credit, duplicate_mode,
-            created_by_username, created_at, committed_at
-     FROM import_batches
-     WHERE module = ?
-     ORDER BY created_at DESC
-     LIMIT 100`,
-    [module.toUpperCase() + "_BEGINNING_BALANCE"]
+// Phase C2.2d: who owns an import batch. import_batches has no company column
+// (no migration in this phase); since Phase C-3 every stored row carries the
+// company + branch it was previewed for in raw_data.__scope. A batch's owner is
+// known only when it has rows and EVERY row names the same company + branch -
+// otherwise (no rows, a legacy row without a scope, rows that disagree) it is
+// null and the batch is treated as inaccessible (fail closed).
+async function batchOwnership(db, batchId) {
+  const [rows] = await db.query("SELECT JSON_EXTRACT(raw_data, '$.__scope') AS scope FROM import_batch_rows WHERE batch_id = ?", [batchId]);
+  if (!rows.length) return null;
+  let owner = null;
+  for (const { scope } of rows) {
+    let s = scope;
+    if (typeof s === "string") {
+      try { s = JSON.parse(s); } catch { return null; }
+    }
+    if (!s || s.companyId === undefined || s.companyId === null) return null;
+    const key = { companyId: Number(s.companyId), branchId: s.branchId === undefined || s.branchId === null ? null : Number(s.branchId) };
+    if (!Number.isFinite(key.companyId)) return null;
+    if (!owner) owner = key;
+    else if (owner.companyId !== key.companyId || owner.branchId !== key.branchId) return null;
+  }
+  return owner;
+}
+
+const batchNotFound = () => Object.assign(new Error("Import batch not found"), { statusCode: 404 });
+
+// Phase C2.2d: the batch exists for this module, belongs to `companyId`, and its
+// branch is one the user may see (the same rule as the beginning-balance lists).
+// Anything else answers like a missing batch, so another company's (or branch's)
+// batch ids, file names and errors are never disclosed.
+async function assertBatchAccessible({ module, batchId, user, companyId }) {
+  const [batchRows] = await pool.execute(
+    "SELECT id FROM import_batches WHERE id = ? AND module = ?",
+    [batchId, module.toUpperCase() + "_BEGINNING_BALANCE"]
   );
-  return rows;
+  if (batchRows.length === 0) throw batchNotFound();
+  const owner = await batchOwnership(pool, batchId);
+  if (!owner || owner.companyId !== Number(companyId)) throw batchNotFound();
+  if (!(await BBBranch.canSeeHeader(user, companyId, owner.branchId))) throw batchNotFound();
+  return owner;
+}
+
+// Phase C2.2d: only the batches of the resolved company (a multi-company user
+// must name it; access is re-checked) in branches the user may see. Batches
+// whose ownership cannot be determined are never listed. (It used to return
+// the last 100 batches of every company.)
+async function getImportHistory(module, { user, companyId: requestedCompanyId } = {}) {
+  if (!user) throw Object.assign(new Error("Authentication required"), { statusCode: 401 });
+  const companyId = await CurrencyService.resolveCompanyIdForWrite(user, requestedCompanyId);
+  const [rows] = await pool.query(
+    `SELECT b.id, b.module, b.template_version, b.file_name, b.status, b.total_rows, b.valid_rows,
+            b.invalid_rows, b.warning_rows, b.total_debit, b.total_credit, b.duplicate_mode,
+            b.created_by_username, b.created_at, b.committed_at
+     FROM import_batches b
+     WHERE b.module = ?
+       AND EXISTS (
+         SELECT 1 FROM import_batch_rows r
+         WHERE r.batch_id = b.id
+           AND CAST(JSON_UNQUOTE(JSON_EXTRACT(r.raw_data, '$.__scope.companyId')) AS UNSIGNED) = ?
+       )
+     ORDER BY b.created_at DESC, b.id DESC
+     LIMIT 300`,
+    [module.toUpperCase() + "_BEGINNING_BALANCE", Number(companyId)]
+  );
+  const visibleByBranch = new Map();
+  const out = [];
+  for (const row of rows) {
+    if (out.length >= 100) break;
+    const owner = await batchOwnership(pool, row.id);
+    if (!owner || owner.companyId !== Number(companyId)) continue;
+    const key = owner.branchId === null ? "none" : String(owner.branchId);
+    if (!visibleByBranch.has(key)) visibleByBranch.set(key, await BBBranch.canSeeHeader(user, companyId, owner.branchId));
+    if (visibleByBranch.get(key)) out.push(row);
+  }
+  return out;
 }
 
 // Every stored row that carries at least one error or warning, flattened to
 // one line per message - this is both what the "View Validation Errors"
 // panel renders and what the downloadable error file contains.
-async function getBatchErrorRows(module, batchId) {
-  const [batchRows] = await pool.execute(
-    "SELECT id FROM import_batches WHERE id = ? AND module = ?",
-    [batchId, module.toUpperCase() + "_BEGINNING_BALANCE"]
-  );
-  if (batchRows.length === 0) {
-    throw Object.assign(new Error("Import batch not found"), { statusCode: 404 });
-  }
+// Phase C2.2d: only for a batch of the resolved company in a branch the user
+// may see (it used to answer for any batch id).
+async function getBatchErrorRows(module, batchId, { user, companyId: requestedCompanyId } = {}) {
+  if (!user) throw Object.assign(new Error("Authentication required"), { statusCode: 401 });
+  const companyId = await CurrencyService.resolveCompanyIdForWrite(user, requestedCompanyId);
+  await assertBatchAccessible({ module, batchId, user, companyId });
 
   const [rows] = await pool.execute(
     "SELECT row_num, status, errors FROM import_batch_rows WHERE batch_id = ? AND status IN ('INVALID', 'DUPLICATE', 'WARNING') ORDER BY row_num ASC",

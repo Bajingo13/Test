@@ -62,6 +62,9 @@ exports.previewImport = async (req, res) => {
       duplicateMode,
       user: req.user,
       branchId: req.body.branchId, // Phase C-3 - resolved and validated server-side
+      // Phase C2.2d: the company the page works in (multi-company users must name
+      // one); validated against the user by resolveCompanyIdForWrite in the service.
+      companyId: req.body.companyId,
     });
 
     res.json({ success: true, ...result });
@@ -83,7 +86,9 @@ exports.commitImport = async (req, res) => {
       return res.status(400).json({ message: "batchId is required" });
     }
 
-    const result = await ImportService.commitImport({ module, batchId, user: req.user, branchId: req.body.branchId });
+    // Phase C2.2d: the company is forwarded (validated in the service); a batch of
+    // another company - or one whose owner cannot be determined - answers 404.
+    const result = await ImportService.commitImport({ module, batchId, user: req.user, branchId: req.body.branchId, companyId: req.body.companyId });
     res.json(result);
   } catch (err) {
     console.error("BEGINNING BALANCE COMMIT ERROR:", err);
@@ -96,11 +101,12 @@ exports.getImportHistory = async (req, res) => {
   if (!module) return;
 
   try {
-    const history = await ImportService.getImportHistory(module);
+    // Phase C2.2d: only the resolved company's batches in branches the user may see.
+    const history = await ImportService.getImportHistory(module, { user: req.user, companyId: req.query.companyId });
     res.json({ success: true, history });
   } catch (err) {
     console.error("BEGINNING BALANCE IMPORT HISTORY ERROR:", err);
-    res.status(err.statusCode || 500).json({ message: err.message || "Failed to load import history" });
+    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to load import history" });
   }
 };
 
@@ -110,7 +116,8 @@ exports.getBatchErrors = async (req, res) => {
 
   try {
     const { batchId } = req.params;
-    const errorRows = await ImportService.getBatchErrorRows(module, batchId);
+    // Phase C2.2d: only a batch of the resolved company / a visible branch (else 404).
+    const errorRows = await ImportService.getBatchErrorRows(module, batchId, { user: req.user, companyId: req.query.companyId });
 
     if (req.query.format === "csv") {
       const csv = ImportService.buildErrorCsv(errorRows);
@@ -122,6 +129,6 @@ exports.getBatchErrors = async (req, res) => {
     }
   } catch (err) {
     console.error("BEGINNING BALANCE BATCH ERRORS ERROR:", err);
-    res.status(err.statusCode || 500).json({ message: err.message || "Failed to load batch errors" });
+    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to load batch errors" });
   }
 };

@@ -56,9 +56,10 @@ function formatMoney(value) {
 // by `module` ("gl" | "ar" | "ap"), reused by every Beginning Balance page.
 // Multi-Branch Phase C-3: branchId = the branch chosen on the page; the
 // server resolves / validates it and pins the batch to it at preview.
-// Phase C2.2c: companyId (optional) - the company the page works in; the template
-// download names it. (Preview / commit cannot carry it yet: the import controller
-// does not forward a company - reported as BLOCKED.)
+// Phase C2.2c / C2.2d: companyId (optional) - the company the page works in. The
+// template, preview, commit, history and error file all name it (the server
+// validates it and only serves that company's batches); a company change drops
+// any preview / history shown for the previous one.
 export default function BeginningBalanceImportModal({ open, module, onClose, onImported, branchId = "", companyId }) {
   const [step, setStep] = useState("upload");
   const [file, setFile] = useState(null);
@@ -80,6 +81,9 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
   const closeButtonRef = useRef(null);
 
   const moduleLabel = MODULE_LABELS[module] || module?.toUpperCase();
+  const companyQuery = companyId ? `companyId=${encodeURIComponent(companyId)}` : "";
+  const companyRef = useRef(companyId);
+  companyRef.current = companyId;
   const previewColumns = PREVIEW_COLUMNS[module] || PREVIEW_COLUMNS.gl;
 
   useEffect(() => {
@@ -96,6 +100,17 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
       setTimeout(() => closeButtonRef.current?.focus(), 50);
     }
   }, [open]);
+
+  // Phase C2.2d: nothing previewed or listed for another company is kept
+  useEffect(() => {
+    setStep("upload");
+    setPreviewResult(null);
+    setPreviewError("");
+    setCommitError("");
+    setCommitResult(null);
+    setHistory([]);
+    setHistoryError("");
+  }, [companyId]);
 
   useEffect(() => {
     if (!open) return;
@@ -142,6 +157,7 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
       formData.append("file", file);
       formData.append("duplicateMode", duplicateMode);
       if (branchId) formData.append("branchId", String(branchId));
+      if (companyId) formData.append("companyId", String(companyId));
 
       const res = await fetch(`${API_BASE}/api/beginning-balances/${module}/import/preview`, {
         method: "POST",
@@ -179,7 +195,7 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ batchId: previewResult.batchId, ...(branchId ? { branchId: Number(branchId) } : {}) }),
+        body: JSON.stringify({ batchId: previewResult.batchId, ...(branchId ? { branchId: Number(branchId) } : {}), ...(companyId ? { companyId: Number(companyId) } : {}) }),
       });
 
       const data = await res.json();
@@ -207,12 +223,14 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
     setHistoryError("");
 
     try {
-      const res = await fetch(`${API_BASE}/api/beginning-balances/${module}/import-history`, {
+      const forCompany = companyId;
+      const res = await fetch(`${API_BASE}/api/beginning-balances/${module}/import-history${companyQuery ? `?${companyQuery}` : ""}`, {
         credentials: "include",
         headers: authHeaders(),
       });
       const data = await res.json();
 
+      if (forCompany !== companyRef.current) return; // a reply for a previous company is dropped
       if (!res.ok) {
         setHistoryError(data.message || "Failed to load import history");
         return;
@@ -230,7 +248,7 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
   async function downloadBatchErrors(batchId) {
     try {
       const res = await fetch(
-        `${API_BASE}/api/beginning-balances/${module}/import/${batchId}/errors?format=csv`,
+        `${API_BASE}/api/beginning-balances/${module}/import/${batchId}/errors?format=csv${companyQuery ? `&${companyQuery}` : ""}`,
         { credentials: "include", headers: authHeaders() }
       );
       if (!res.ok) {
