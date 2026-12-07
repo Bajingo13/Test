@@ -26,7 +26,9 @@ describe("Branch Management page reflects the permissions", () => {
     expect(page).not.toMatch(/\/api\/branches\b/);
   });
   test("each control needs its own permission", () => {
-    expect(page).toContain('const canView = permsLoading || can(MODULE_KEY, "VIEW");');
+    // Phase C2.2b: VIEW is true only once permissions are known
+    expect(page).toContain('const canView = can(MODULE_KEY, "VIEW");');
+    expect(page).not.toContain("permsLoading || can(");
     expect(page).toMatch(/\{canCreate \? \(\s*<button className="fs-btn primary" onClick=\{openAdd\}/);
     expect(page).toMatch(/\{canEdit \? <button className="fs-btn" onClick=\{\(\) => openEdit\(b\)\}/);
     expect(page).toMatch(/canActivate \? <button className="fs-btn" onClick=\{\(\) => setStatus\(b, "ACTIVE"\)\}/);

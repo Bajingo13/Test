@@ -32,7 +32,9 @@ describe("Group Codes", () => {
   test("a 403 on load leaves the in-page permission message, with no native alert", () => {
     const src = readSrc("pages/FILESETUP/GroupCodes.jsx");
     expect(src).toMatch(/if \(res\.status === 403\) return; \/\/ the page shows its no-permission message\n\s*alert\(data\.message \|\| "Failed to load group codes\."\);/);
-    expect(src).toMatch(/const canView = permsLoading \|\| can\(MODULE_KEY, "VIEW"\);/);
+    // Phase C2.2b: VIEW is true only once permissions are known (no request / content before)
+    expect(src).toMatch(/const canView = can\(MODULE_KEY, "VIEW"\);/);
+    expect(src).not.toContain("permsLoading || can(");
   });
   test("the sidebar hides mapped paths the user lacks (unmapped paths stay visible)", () => {
     expect(readSrc("components/sidebar/pathPermissionMap.js")).toMatch(/export function pathAllowed\(path, can\) \{\s*const mapping = PATH_PERMISSIONS\[path\];\s*if \(!mapping\) return true;[^\n]*\n\s*return can\(mapping\[0\], mapping\[1\]\);/);

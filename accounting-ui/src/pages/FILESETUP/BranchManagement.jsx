@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import "./FileSetupPages.css";
 import "./BranchManagement.css";
 
@@ -23,8 +24,8 @@ function fieldFor(code = "") {
 }
 
 export default function BranchManagement() {
-  const { can, loading: permsLoading } = usePermissions();
-  const canView = permsLoading || can(MODULE_KEY, "VIEW");
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  const canView = can(MODULE_KEY, "VIEW"); // Phase C2.2b: true only once permissions are known
   const canCreate = can(MODULE_KEY, "CREATE");
   const canEdit = can(MODULE_KEY, "EDIT");
   const canActivate = can(MODULE_KEY, "ACTIVATE");
@@ -185,6 +186,11 @@ export default function BranchManagement() {
     }
   }
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="fs" pageClass="br-page" status={permStatus} title="Branches" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="fs-page br-page">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import CurrencyRateHistoryModal from "../../components/CurrencyRateHistoryModal";
 import { formatCurrency } from "../../utils/currencyFormat";
 import "./FileSetupPages.css";
@@ -66,7 +67,9 @@ const EMPTY_FORM = {
 };
 
 export default function CurrencySetup() {
-  const { can, loading: permsLoading } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  // Phase C2.2b: the list is requested only once VIEW is known (canView is declared further down)
+  const viewAllowed = can(MODULE_KEY, "VIEW");
 
   const [currencies, setCurrencies] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -104,8 +107,9 @@ export default function CurrencySetup() {
   const [fxSaving, setFxSaving] = useState(false);
 
   useEffect(() => {
-    loadCurrencies();
-  }, []);
+    if (viewAllowed) loadCurrencies();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewAllowed]);
 
   useEffect(() => {
     if (!banner) return;
@@ -359,7 +363,7 @@ export default function CurrencySetup() {
     }
   }
 
-  const canView = permsLoading || can(MODULE_KEY, "VIEW");
+  const canView = viewAllowed;
   const canCreate = can(MODULE_KEY, "CREATE");
   const canEdit = can(MODULE_KEY, "EDIT");
   const canActivate = can(MODULE_KEY, "ACTIVATE");
@@ -370,6 +374,11 @@ export default function CurrencySetup() {
   const canViewProviderStatus = can(MODULE_KEY, "VIEW_PROVIDER_STATUS");
   const canConfigureFxAccounts = can(MODULE_KEY, "CONFIGURE_FX_ACCOUNTS");
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="fs" status={permStatus} title="Currency Setup" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="fs-page">

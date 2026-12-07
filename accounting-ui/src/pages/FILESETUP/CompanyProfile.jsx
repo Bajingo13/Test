@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import CompanyBranchesPanel from "./CompanyBranchesPanel";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import "./GroupCodes.css";
@@ -8,8 +9,8 @@ import "./GroupCodes.css";
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
 export default function CompanyProfile() {
-  const { can, loading: permsLoading } = usePermissions();
-  const canView = permsLoading || can("FILESETUP.COMPANY_SETUP", "VIEW");
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  const canView = can("FILESETUP.COMPANY_SETUP", "VIEW"); // Phase C2.2b: true only once permissions are known
   const canConfigure = can("FILESETUP.COMPANY_SETUP", "CONFIGURE");
   const [form, setForm] = useState({
     payorName: "",
@@ -34,8 +35,9 @@ export default function CompanyProfile() {
   const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
 
   useEffect(() => {
-    loadProfile();
-  }, []);
+    if (canView) loadProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView]);
 
   async function loadProfile() {
     try {
@@ -114,6 +116,11 @@ export default function CompanyProfile() {
     }
   }
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="group" status={permStatus} title="the Company Profile" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="group-page">

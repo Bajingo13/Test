@@ -55,7 +55,9 @@ describe("Prepaid / Fixed Assets / Company Profile", () => {
     test(`${file}: no-permission message, CREATE / EDIT / DELETE gating, no native alert on 403`, () => {
       const src = read(file);
       expect(src).toContain(HOOK);
-      expect(src).toContain(`const canView = permsLoading || can("${key}", "VIEW");`);
+      // Phase C2.2b: VIEW is true only once permissions are known (no request / content before)
+      expect(src).toContain(`const canView = can("${key}", "VIEW");`);
+      expect(src).not.toContain("permsLoading || can(");
       expect(src).toContain(`<div className="group-card" role="alert">You do not have permission to view ${what}.</div>`);
       expect(src).toMatch(/if \(res\.status === 403\) return; \/\/ the page shows its no-permission message\n\s*alert\(/);
       expect(src).toMatch(/\{canCreate \? \(\s*<button type="button" onClick=\{handleNew\}>/);

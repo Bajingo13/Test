@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import {
   buildDocumentPdf,
   DEFAULT_SECTION_ORDER,
@@ -314,7 +315,7 @@ function formatDateTime(value) {
 
 export default function PrintTemplateList({ moduleType }) {
   const meta = MODULE_META[moduleType];
-  const { can, loading: permsLoading } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
 
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -348,7 +349,7 @@ export default function PrintTemplateList({ moduleType }) {
   const [previewError, setPreviewError] = useState("");
   const previewUrlRef = useRef(null);
 
-  const canView = permsLoading || can(MODULE_KEY, "VIEW");
+  const canView = can(MODULE_KEY, "VIEW"); // Phase C2.2b: true only once permissions are known
   const canCreate = can(MODULE_KEY, "CREATE");
   const canEdit = can(MODULE_KEY, "EDIT");
   const canActivate = can(MODULE_KEY, "ACTIVATE");
@@ -356,9 +357,9 @@ export default function PrintTemplateList({ moduleType }) {
   const canSetDefault = can(MODULE_KEY, "SET_DEFAULT");
 
   useEffect(() => {
-    loadTemplates();
+    if (canView) loadTemplates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moduleType]);
+  }, [moduleType, canView]);
 
   useEffect(() => {
     if (!banner) return;
@@ -876,6 +877,11 @@ export default function PrintTemplateList({ moduleType }) {
     }
   }
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="fs" status={permStatus} title={meta.title} error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="fs-page">

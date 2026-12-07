@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import RecordViewModal from "../../components/RecordViewModal";
 import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import "./GroupCodes.css";
@@ -39,7 +40,7 @@ function toForm(item) {
 }
 
 export default function ReportSections() {
-  const { can, loading: permsLoading } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
 
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -53,13 +54,13 @@ export default function ReportSections() {
 
   // Backend authority is authorizePermission("FILESETUP.REPORT_SECTIONS",
   // ...); the toolbar only REFLECTS it, same pattern as Group Code.
-  const canView = permsLoading || can(MODULE_KEY, "VIEW");
+  const canView = can(MODULE_KEY, "VIEW"); // Phase C2.2b: true only once permissions are known
   const canConfigure = can(MODULE_KEY, "CONFIGURE");
 
   useEffect(() => {
-    loadReportSections();
+    if (canView) loadReportSections();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canView]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -308,6 +309,11 @@ export default function ReportSections() {
       ? "Viewing Report Section"
       : "No Report Section selected";
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="group" status={permStatus} title="Report Sections" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="group-page">

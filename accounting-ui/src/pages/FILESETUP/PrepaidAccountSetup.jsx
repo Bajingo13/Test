@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import "./GroupCodes.css";
 
@@ -22,8 +23,8 @@ const EMPTY_FORM = {
 };
 
 export default function PrepaidAccountSetup() {
-  const { can, loading: permsLoading } = usePermissions();
-  const canView = permsLoading || can("FILESETUP.PREPAID_ACCOUNTS", "VIEW");
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  const canView = can("FILESETUP.PREPAID_ACCOUNTS", "VIEW"); // Phase C2.2b: true only once permissions are known
   const canCreate = can("FILESETUP.PREPAID_ACCOUNTS", "CREATE");
   const canEditPerm = can("FILESETUP.PREPAID_ACCOUNTS", "EDIT");
   const canDeletePerm = can("FILESETUP.PREPAID_ACCOUNTS", "DELETE");
@@ -35,8 +36,9 @@ export default function PrepaidAccountSetup() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    loadPrepaidAccounts();
-  }, []);
+    if (canView) loadPrepaidAccounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -165,6 +167,11 @@ export default function PrepaidAccountSetup() {
     }
   }
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="group" status={permStatus} title="Prepaid Accounts" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="group-page">

@@ -91,6 +91,10 @@ export default function COA() {
   const canCreate = can("FILESETUP.COA", "CREATE");
   const canEditPerm = can("FILESETUP.COA", "EDIT");
   const canDeletePerm = can("FILESETUP.COA", "DELETE");
+  // Phase C2.2b: the account editor's Group Code picker reads GET /api/group-codes
+  // (FILESETUP.GROUP_CODES VIEW) - requested only once the permissions are known
+  // and grant it; without it the picker simply stays empty, as before.
+  const canViewGroupCodes = can("FILESETUP.GROUP_CODES", "VIEW");
   // Multi-Branch Phase C-2A: Shared vs branch-only accounts (server-enforced).
   const { branches } = useAuthorizedBranches();
   const [accounts, setAccounts] = useState([]);
@@ -141,8 +145,12 @@ export default function COA() {
 
   useEffect(() => {
     loadAccounts();
-    loadGroupCodes();
   }, []);
+
+  useEffect(() => {
+    if (canViewGroupCodes) loadGroupCodes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewGroupCodes]);
 
   useEffect(() => {
     setAccounts((prev) => sortRecords(prev, sortKey));

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import ReportSectionQuickAddModal from "../../components/ReportSectionQuickAddModal";
 import RecordViewModal from "../../components/RecordViewModal";
@@ -39,7 +40,7 @@ function toForm(item) {
 }
 
 export default function GroupCodes() {
-  const { can, loading: permsLoading } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
 
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -76,14 +77,19 @@ export default function GroupCodes() {
   // Backend authority is authorizePermission("FILESETUP.GROUP_CODES", ...);
   // the toolbar only REFLECTS it. VIEW gates the screen, CONFIGURE gates
   // every write. No new permissions are introduced.
-  const canView = permsLoading || can(MODULE_KEY, "VIEW");
+  const canView = can(MODULE_KEY, "VIEW"); // Phase C2.2b: true only once permissions are known
+  // the Report Section picker reads GET /api/report-sections (its own VIEW permission)
+  const canViewSections = can("FILESETUP.REPORT_SECTIONS", "VIEW");
   const canConfigure = can(MODULE_KEY, "CONFIGURE");
 
   useEffect(() => {
-    loadGroupCodes();
-    loadReportSections();
+    if (canView) loadGroupCodes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canView]);
+  useEffect(() => {
+    if (canView && canViewSections) loadReportSections();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, canViewSections]);
 
   async function loadReportSections() {
     try {
@@ -508,6 +514,11 @@ export default function GroupCodes() {
       ? "Viewing Group Code"
       : "No Group Code selected";
 
+  // Phase C2.2b: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="group" status={permStatus} title="Group Codes" error={permError} onRetry={refetchPermissions} />;
+  }
   if (!canView) {
     return (
       <div className="group-page">
