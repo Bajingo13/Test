@@ -136,7 +136,8 @@ describe("Shared / branch-only COA and General Library records", () => {
     expect(src).toMatch(new RegExp(`id="${fieldId}"\\n\\s+value=\\{ownershipValue\\(form\\)\\}\\n\\s+disabled=\\{!isEditing\\}`));
     for (const action of ["CREATE", "EDIT", "DELETE"]) expect(src).toContain(`can("${perm}", "${action}")`);
     // Phase B2: General Libraries asks for the branches of its selected company.
-    expect(src).toMatch(/useAuthorizedBranches\((companyId)?\)/);
+    // Phase C2.2c: COA asks for the header company's branches, GenLib for its own - neither before the company is known
+    expect(src).toMatch(/useAuthorizedBranches\((companyId, \{ skip: !companyId \}|branchCompanyId \|\| undefined, \{ skip: !branchCompanyId \})\)/);
   });
 
   test("COA sends the branch with every save (null = Shared)", () => {

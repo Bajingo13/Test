@@ -24,12 +24,13 @@ import {
 } from "lucide-react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import { matchesDateRange } from "../../utils/dateRangeFilter.mjs";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import { DEFAULT_SORT, sortOptions, sortRecords, toolbarState } from "./fileSetupRecords.mjs";
 import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
-import { useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
+import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
 import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText } from "./coaWorkspace.mjs";
 import "./COA.css";
@@ -87,7 +88,10 @@ const TABLE_COLUMNS = [
 const KPI_ICONS = { ALL: Layers, ASSET: Wallet, LIABILITY: CreditCard, EQUITY: Scale, INCOME: TrendingUp, EXPENSE: Receipt };
 
 export default function COA() {
-  const { can } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  // Phase C2.2c: the account list (GET /api/coa, FILESETUP.COA VIEW) is requested
+  // only once the permissions are known and grant it.
+  const canView = can("FILESETUP.COA", "VIEW");
   const canCreate = can("FILESETUP.COA", "CREATE");
   const canEditPerm = can("FILESETUP.COA", "EDIT");
   const canDeletePerm = can("FILESETUP.COA", "DELETE");
@@ -96,7 +100,11 @@ export default function COA() {
   // and grant it; without it the picker simply stays empty, as before.
   const canViewGroupCodes = can("FILESETUP.GROUP_CODES", "VIEW");
   // Multi-Branch Phase C-2A: Shared vs branch-only accounts (server-enforced).
-  const { branches } = useAuthorizedBranches();
+  // Phase C2.2c: the branches of the company the header works in - a
+  // multi-company user used to send a company-less request (400).
+  const activeBranch = useActiveBranch();
+  const branchCompanyId = activeBranch.companyId || "";
+  const { branches } = useAuthorizedBranches(branchCompanyId || undefined, { skip: !branchCompanyId });
   const [accounts, setAccounts] = useState([]);
   const [groupCodeOptions, setGroupCodeOptions] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -144,8 +152,9 @@ export default function COA() {
   const [importResult, setImportResult] = useState(null);
 
   useEffect(() => {
-    loadAccounts();
-  }, []);
+    if (canView) loadAccounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView]);
 
   useEffect(() => {
     if (canViewGroupCodes) loadGroupCodes();
@@ -692,6 +701,19 @@ export default function COA() {
     setOwnerFilter("");
     setDateFrom("");
     setDateTo("");
+  }
+
+  // Phase C2.2c: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="fs" status={permStatus} title="the Chart of Accounts" error={permError} onRetry={refetchPermissions} />;
+  }
+  if (!canView) {
+    return (
+      <div className="fs-page">
+        <div className="fs-card" role="alert">You do not have permission to view the Chart of Accounts.</div>
+      </div>
+    );
   }
 
   return (

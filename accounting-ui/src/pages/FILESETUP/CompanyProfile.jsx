@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
 import PermissionStatus from "./PermissionStatus";
 import CompanyBranchesPanel from "./CompanyBranchesPanel";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import "./GroupCodes.css";
+// Phase C2.2c: the company the profile belongs to (multi-company users pick it).
+import useTransactionCompanyScope from "../TRANSACTIONS/useTransactionCompanyScope";
+import TransactionCompanyPicker from "../TRANSACTIONS/TransactionCompanyPicker";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
@@ -31,32 +34,50 @@ export default function CompanyProfile() {
   const [saving, setSaving] = useState(false);
   // Optional ?companyId= (Company Management opens a specific company; a user with
   // several companies can name one). The API checks the caller's access to it.
-  const companyId = new URLSearchParams(window.location.search).get("companyId") || "";
-  const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
+  const urlCompanyId = new URLSearchParams(window.location.search).get("companyId") || "";
+  // Phase C2.2c: without ?companyId= the page works in the company chosen the
+  // same way as the transaction pages (header company -> remembered -> first
+  // allowed; a selector for users with several companies). A multi-company user
+  // used to send no company and got two blocking "companyId is required" alerts.
+  const scope = useTransactionCompanyScope(canView && !urlCompanyId, { storageKey: "astrea_fs_company" });
+  const companyId = urlCompanyId || scope.companyId || "";
+  const [loadError, setLoadError] = useState("");
+  const [loadedFor, setLoadedFor] = useState("");
+  const savedFormRef = useRef("");
+  const currentCompanyRef = useRef("");
 
   useEffect(() => {
-    if (canView) loadProfile();
+    currentCompanyRef.current = companyId;
+    if (canView && companyId) loadProfile(companyId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canView]);
+  }, [canView, companyId]);
 
-  async function loadProfile() {
+  // a switch with unsaved changes asks first (the profile edited belongs to the current company)
+  function chooseCompany(id) {
+    if (savedFormRef.current && JSON.stringify(form) !== savedFormRef.current && !window.confirm("Discard your unsaved changes to this company's profile?")) return;
+    scope.choose(id);
+  }
+
+  async function loadProfile(forCompany) {
     try {
       setLoading(true);
+      setLoadError("");
 
-      const res = await fetch(`${API_BASE}/api/company-profile${companyQuery}`, {
+      const res = await fetch(`${API_BASE}/api/company-profile?companyId=${encodeURIComponent(forCompany)}`, {
         credentials: "include",
         headers: authHeaders(),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
         if (res.status === 403) return; // the page shows its no-permission message
-        alert(data.message || "Failed to load company profile.");
+        setLoadError(data.message || "Failed to load company profile.");
         return;
       }
 
-      setForm({
+      const next = {
         payorName: data.payorName || "",
         payorTin: data.payorTin || "",
         payorAddress: data.payorAddress || "",
@@ -70,12 +91,15 @@ export default function CompanyProfile() {
         atpDate: data.atpDate ? String(data.atpDate).slice(0, 10) : "",
         approvedSerialFrom: data.approvedSerialFrom || "",
         approvedSerialTo: data.approvedSerialTo || "",
-      });
+      };
+      setForm(next);
+      savedFormRef.current = JSON.stringify(next);
+      setLoadedFor(forCompany);
     } catch (err) {
       console.error("LOAD COMPANY PROFILE ERROR:", err);
-      alert("Unable to connect to server.");
+      if (currentCompanyRef.current === forCompany) setLoadError("Unable to connect to the server.");
     } finally {
-      setLoading(false);
+      if (currentCompanyRef.current === forCompany) setLoading(false);
     }
   }
 
@@ -107,6 +131,7 @@ export default function CompanyProfile() {
         return;
       }
 
+      savedFormRef.current = JSON.stringify(form);
       alert(data.message || "Company profile saved successfully.");
     } catch (err) {
       console.error("SAVE COMPANY PROFILE ERROR:", err);
@@ -142,13 +167,21 @@ export default function CompanyProfile() {
             such as BIR Form 2307.
           </p>
         </div>
+        {!urlCompanyId ? <TransactionCompanyPicker scope={{ ...scope, choose: chooseCompany }} disabled={saving} /> : null}
       </div>
 
       <div className="group-layout">
         <section className="group-card" style={{ maxWidth: 600 }}>
           <h2>Payor Information</h2>
 
-          {loading ? (
+          {scope.status === "error" && !urlCompanyId ? (
+            <p role="alert">{scope.message}</p>
+          ) : loadError ? (
+            <p role="alert">
+              {loadError}{" "}
+              <button type="button" className="group-btn" onClick={() => companyId && loadProfile(companyId)}>Retry</button>
+            </p>
+          ) : loading || !companyId || loadedFor !== companyId ? (
             <p>Loading...</p>
           ) : (
             <div className="group-form">
@@ -255,7 +288,7 @@ export default function CompanyProfile() {
           )}
         </section>
 
-        <CompanyBranchesPanel />
+        <CompanyBranchesPanel companyId={companyId || undefined} />
       </div>
     </div>
   );

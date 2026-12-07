@@ -241,7 +241,8 @@ describe("GenLib.jsx - the owner's workspace (TEST CASE 1 p.20), real data and r
 describe("company-scoped branches (Phase B2)", () => {
   const hook = src("hooks", "useAuthorizedBranches.js");
   test("GenLib asks for the branches of its selected company; other callers are unchanged (no argument -> same request)", () => {
-    expect(gl).toMatch(/const \{ branches \} = useAuthorizedBranches\(companyId\);/);
+    // Phase C2.2c: still its selected company, and no request before it is known
+    expect(gl).toMatch(/const \{ branches \} = useAuthorizedBranches\(companyId, \{ skip: !companyId \}\);/);
     // Phase C1 added an opt-in { skip } option (default false) - callers that
     // pass nothing still send exactly the same request.
     expect(hook).toMatch(/export default function useAuthorizedBranches\(companyId, \{ skip = false \} = \{\}\)/);

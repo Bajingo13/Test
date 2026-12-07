@@ -9,17 +9,23 @@ import "./BranchManagement.css";
 // view branches (FILESETUP.BRANCHES / VIEW); the API enforces the same rule.
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
-export default function CompanyBranchesPanel() {
+// Phase C2.2c: companyId (optional) - the company whose profile is open; without
+// it the list is unchanged (every branch the user may see, all companies).
+export default function CompanyBranchesPanel({ companyId } = {}) {
   const { can, loading: permsLoading } = usePermissions();
   const canView = !permsLoading && can("FILESETUP.BRANCHES", "VIEW");
   const [branches, setBranches] = useState(null);
 
   useEffect(() => {
-    if (!canView) return;
+    if (!canView) return undefined;
+    let alive = true;
+    setBranches(null);
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/company-branches`, { credentials: "include", headers: authHeaders() });
+        const query = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
+        const res = await fetch(`${API_BASE}/api/company-branches${query}`, { credentials: "include", headers: authHeaders() });
         const data = await res.json().catch(() => []);
+        if (!alive) return; // a reply for a previously open company is dropped
         if (!res.ok) {
           handleAuthError(res.status);
           setBranches([]);
@@ -28,10 +34,13 @@ export default function CompanyBranchesPanel() {
         setBranches(Array.isArray(data) ? data : []);
       } catch (err) {
         console.error("LOAD COMPANY BRANCHES ERROR:", err);
-        setBranches([]);
+        if (alive) setBranches([]);
       }
     })();
-  }, [canView]);
+    return () => {
+      alive = false;
+    };
+  }, [canView, companyId]);
 
   if (!canView) return null;
   const multiCompany = new Set((branches || []).map((b) => b.companyId)).size > 1;

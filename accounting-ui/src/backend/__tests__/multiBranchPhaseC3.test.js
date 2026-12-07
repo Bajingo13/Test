@@ -21,7 +21,8 @@ describe("Beginning Balance screens", () => {
   });
 
   test("GL: branch sent on save / template / import; branch errors stay in the page", () => {
-    expect(gl).toContain("header: { ...header, branchId: branchId ? Number(branchId) : undefined }, rows");
+    // Phase C2.2c: the header also names the company the balances belong to
+    expect(gl).toContain("header: { ...header, branchId: branchId ? Number(branchId) : undefined, ...(companyId ? { companyId: Number(companyId) } : {}) }, rows");
     expect(gl).toContain("template?format=xlsx${branchQuery}");
     expect(gl).toContain("branchId={branchId}");
     expect((gl.match(/setBranchError\("Select the branch this beginning balance belongs to\."\)/g) || []).length).toBe(3);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import BeginningBalanceImportModal from "../../components/BeginningBalanceImportModal";
 import BeginningBalanceBranchField from "../../components/BeginningBalanceBranchField";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
@@ -6,6 +6,10 @@ import { useActiveBranch } from "../../context/ActiveBranchContext";
 import { defaultFormBranch } from "../../utils/activeBranch.mjs";
 import { branchFieldMode, defaultTransactionBranch } from "../TRANSACTIONS/transactionBranch.mjs";
 import "./BeginningBalanceGL.css";
+// Phase C2.2c: the company the balances belong to (multi-company users pick it).
+import useTransactionCompanyScope from "../TRANSACTIONS/useTransactionCompanyScope";
+import TransactionCompanyPicker from "../TRANSACTIONS/TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany } from "../TRANSACTIONS/transactionCompany.mjs";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
@@ -52,7 +56,15 @@ export default function BeginningBalance() {
   const [currencyOptions, setCurrencyOptions] = useState([]);
   const [baseCurrency, setBaseCurrency] = useState(null);
   // Multi-Branch Phase C-3: the branch these balances belong to.
-  const { branches: userBranches } = useAuthorizedBranches();
+  // Phase C2.2c: every company-scoped request names the company the page works in
+  // (header company -> remembered -> first allowed); a multi-company user used to
+  // send none (400 / 500 and blocking alerts). The server re-checks access.
+  const scope = useTransactionCompanyScope(true, { storageKey: "astrea_fs_company" });
+  const companyId = scope.companyId || null;
+  const currentCompanyRef = useRef(null);
+  const branchState = useAuthorizedBranches(companyId || undefined, { skip: !companyId });
+  // the previous company's branches are never offered while the new list loads
+  const userBranches = isStaleForCompany(branchState.forCompanyId, companyId) ? [] : branchState.branches;
   // System-wide Active Branch: a new balance defaults to the active branch.
   const activeBranch = useActiveBranch();
   const [branchId, setBranchId] = useState("");
@@ -63,10 +75,23 @@ export default function BeginningBalance() {
   const branchQuery = branchId ? `&branchId=${encodeURIComponent(branchId)}` : "";
 
   useEffect(() => {
+    if (!companyId) return;
+    const forCompany = companyId;
+    const switched = currentCompanyRef.current !== null && currentCompanyRef.current !== forCompany;
+    currentCompanyRef.current = forCompany;
+    if (switched) {
+      // nothing entered for the previous company is carried over (switching is blocked while rows exist)
+      setBranchId("");
+      setBranchError("");
+      setEntry(emptyEntry);
+      setCurrencyOptions([]);
+      setBaseCurrency(null);
+    }
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/currencies`, { headers: authHeaders() });
+        const res = await fetch(withCompanyParam(`${API_BASE}/api/currencies`, forCompany), { headers: authHeaders() });
         const data = await res.json();
+        if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
         if (!res.ok) return;
         const active = Array.isArray(data) ? data.filter((c) => c.isActive) : [];
         setCurrencyOptions(active);
@@ -77,7 +102,7 @@ export default function BeginningBalance() {
         console.error("LOAD CURRENCIES ERROR:", err);
       }
     })();
-  }, []);
+  }, [companyId]);
 
   const selectedRow = rows.find((row) => row.id === selectedId);
   const isForeignEntry = entry.currencyId && baseCurrency && String(entry.currencyId) !== String(baseCurrency.id);
@@ -213,7 +238,7 @@ export default function BeginningBalance() {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         credentials: "include",
-        body: JSON.stringify({ header: { ...header, branchId: branchId ? Number(branchId) : undefined }, rows }),
+        body: JSON.stringify({ header: { ...header, branchId: branchId ? Number(branchId) : undefined, ...(companyId ? { companyId: Number(companyId) } : {}) }, rows }),
       });
 
       const data = await res.json();
@@ -249,7 +274,7 @@ export default function BeginningBalance() {
         setBranchError("Select the branch this beginning balance belongs to.");
         return;
       }
-      const res = await fetch(`${API_BASE}/api/beginning-balances/gl/template?format=xlsx${branchQuery}`, {
+      const res = await fetch(withCompanyParam(`${API_BASE}/api/beginning-balances/gl/template?format=xlsx${branchQuery}`, companyId), {
         credentials: "include",
         headers: authHeaders(),
       });
@@ -279,6 +304,8 @@ export default function BeginningBalance() {
           <div>
             <h1>GL Beginning Balance</h1>
             <p>Manage opening general ledger balances before live transactions.</p>
+            {/* Phase C2.2c: multi-company users only; locked while entries are unsaved */}
+            <TransactionCompanyPicker scope={scope} disabled={saving || editing || rows.length > 0} />
           </div>
 
           <div className="glbb-header-actions">
@@ -558,6 +585,7 @@ export default function BeginningBalance() {
         open={showImportModal}
         module="gl"
         branchId={branchId}
+        companyId={companyId || undefined}
         onClose={() => setShowImportModal(false)}
         onImported={handleImported}
       />

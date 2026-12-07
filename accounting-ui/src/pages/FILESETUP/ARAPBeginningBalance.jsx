@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import BeginningBalanceImportModal from "../../components/BeginningBalanceImportModal";
 import BeginningBalanceBranchField from "../../components/BeginningBalanceBranchField";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
@@ -8,6 +8,10 @@ import { branchFieldMode, defaultTransactionBranch, visibleInBranch } from "../T
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import "./ARAPBeginningBalance.css";
+// Phase C2.2c: the company the balances belong to (multi-company users pick it).
+import useTransactionCompanyScope from "../TRANSACTIONS/useTransactionCompanyScope";
+import TransactionCompanyPicker from "../TRANSACTIONS/TransactionCompanyPicker";
+import { withCompanyParam, isStaleForCompany } from "../TRANSACTIONS/transactionCompany.mjs";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
 
@@ -65,7 +69,15 @@ export default function ARAPBeginningBalance({ balanceType }) {
   const [baseCurrency, setBaseCurrency] = useState(null);
   // Multi-Branch Phase C-3: a new balance's branch; an edited line keeps its
   // own header's branch (pickers follow whichever applies).
-  const { branches: userBranches } = useAuthorizedBranches();
+  // Phase C2.2c: every company-scoped request names the company the page works in
+  // (header company -> remembered -> first allowed); a multi-company user used to
+  // send none (400 / 500 and blocking alerts). The server re-checks access.
+  const scope = useTransactionCompanyScope(true, { storageKey: "astrea_fs_company" });
+  const companyId = scope.companyId || null;
+  const currentCompanyRef = useRef(null);
+  const branchState = useAuthorizedBranches(companyId || undefined, { skip: !companyId });
+  // the previous company's branches are never offered while the new list loads
+  const userBranches = isStaleForCompany(branchState.forCompanyId, companyId) ? [] : branchState.branches;
   // System-wide Active Branch: a new balance defaults to the active branch.
   const activeBranch = useActiveBranch();
   const [branchId, setBranchId] = useState("");
@@ -76,17 +88,33 @@ export default function ARAPBeginningBalance({ balanceType }) {
   const showBranchColumn = userBranches.length > 0;
 
   useEffect(() => {
+    if (!companyId) return;
+    const switched = currentCompanyRef.current !== null && currentCompanyRef.current !== companyId;
+    currentCompanyRef.current = companyId;
+    if (switched) {
+      // nothing of the previous company stays listed, selected or entered
+      setRows([]);
+      setParties([]);
+      setSelectedId(null);
+      setBranchId("");
+      setBranchError("");
+      setCurrencyOptions([]);
+      setBaseCurrency(null);
+    }
     loadParties();
     loadAccounts();
     loadBalances();
     loadCurrencies();
     setForm(emptyLine(balanceType));
-  }, [balanceType]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [balanceType, companyId]);
 
   async function loadCurrencies() {
     try {
-      const res = await fetch(`${API_BASE}/api/currencies`, { headers: authHeaders() });
+      const forCompany = companyId;
+      const res = await fetch(withCompanyParam(`${API_BASE}/api/currencies`, forCompany), { headers: authHeaders() });
       const data = await res.json();
+      if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
       if (!res.ok) return;
       const active = Array.isArray(data) ? data.filter((c) => c.isActive) : [];
       setCurrencyOptions(active);
@@ -102,12 +130,14 @@ export default function ARAPBeginningBalance({ balanceType }) {
 
   async function loadParties() {
     try {
-      const res = await fetch(`${API_BASE}/api/genlib`, {
+      const forCompany = companyId;
+      const res = await fetch(withCompanyParam(`${API_BASE}/api/genlib`, forCompany), {
         credentials: "include",
         headers: { ...authHeaders(), "X-Active-Branch": "ALL" }, // pickers filter per balance branch
       });
 
       const data = await res.json();
+      if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
@@ -156,8 +186,9 @@ export default function ARAPBeginningBalance({ balanceType }) {
 
   async function loadBalances() {
     try {
+      const forCompany = companyId;
       const res = await fetch(
-        `${API_BASE}/api/arap-beginning-balances/${balanceType}`,
+        withCompanyParam(`${API_BASE}/api/arap-beginning-balances/${balanceType}`, forCompany),
         {
           credentials: "include",
           headers: authHeaders(),
@@ -165,6 +196,7 @@ export default function ARAPBeginningBalance({ balanceType }) {
       );
 
       const data = await res.json();
+      if (currentCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
 
       if (!res.ok) {
         handleAuthError(res.status);
@@ -300,6 +332,7 @@ export default function ARAPBeginningBalance({ balanceType }) {
     const payload = {
       balanceType,
       ...header,
+      ...(companyId ? { companyId: Number(companyId) } : {}),
       branchId: !selectedId && branchId ? Number(branchId) : undefined,
       line: {
         ...form,
@@ -351,7 +384,7 @@ export default function ARAPBeginningBalance({ balanceType }) {
         return;
       }
       const res = await fetch(
-        `${API_BASE}/api/beginning-balances/${balanceType.toLowerCase()}/template?format=xlsx${branchId ? `&branchId=${encodeURIComponent(branchId)}` : ""}`,
+        withCompanyParam(`${API_BASE}/api/beginning-balances/${balanceType.toLowerCase()}/template?format=xlsx${branchId ? `&branchId=${encodeURIComponent(branchId)}` : ""}`, companyId),
         { credentials: "include", headers: authHeaders() }
       );
 
@@ -378,7 +411,7 @@ export default function ARAPBeginningBalance({ balanceType }) {
     if (!confirm("Remove selected beginning balance?")) return;
 
     try {
-      const res = await fetch(`${API_BASE}/api/arap-beginning-balances/${id}`, {
+      const res = await fetch(withCompanyParam(`${API_BASE}/api/arap-beginning-balances/${id}`, companyId), {
         method: "DELETE",
         credentials: "include",
         headers: authHeaders(),
@@ -405,6 +438,8 @@ export default function ARAPBeginningBalance({ balanceType }) {
           <p>
             Encode opening {isAR ? "customer receivables" : "supplier payables"} and payment schedules.
           </p>
+          {/* Phase C2.2c: multi-company users only; locked while a line is being edited */}
+          <TransactionCompanyPicker scope={scope} disabled={!!selectedId || !!form.partyId || !!form.accountId || !!String(form.referenceNo || "").trim()} />
         </div>
 
         <div className="arap-header-actions">
@@ -746,6 +781,7 @@ export default function ARAPBeginningBalance({ balanceType }) {
         open={showImportModal}
         module={balanceType.toLowerCase()}
         branchId={branchId}
+        companyId={companyId || undefined}
         onClose={() => setShowImportModal(false)}
         onImported={loadBalances}
       />

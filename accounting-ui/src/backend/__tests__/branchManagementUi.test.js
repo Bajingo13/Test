@@ -63,7 +63,8 @@ describe("Company Profile -> Branches section", () => {
   test("Company Profile shows the panel; the panel renders only with FILESETUP.BRANCHES / VIEW and is read-only", () => {
     const profile = read("pages/FILESETUP/CompanyProfile.jsx");
     expect(profile).toContain('import CompanyBranchesPanel from "./CompanyBranchesPanel";');
-    expect(profile).toContain("<CompanyBranchesPanel />");
+    // Phase C2.2c: the panel lists the open company's branches
+    expect(profile).toContain("<CompanyBranchesPanel companyId={companyId || undefined} />");
     expect(panel).toContain('const canView = !permsLoading && can("FILESETUP.BRANCHES", "VIEW");');
     expect(panel).toContain("if (!canView) return null;");
     expect(panel).toContain('<Link to="/branch-management" className="br-panel-link">Manage branches</Link>');

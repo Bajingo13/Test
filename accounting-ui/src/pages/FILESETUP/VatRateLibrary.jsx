@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
+import PermissionStatus from "./PermissionStatus";
 import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import "./FileSetupPages.css";
 
@@ -45,7 +46,10 @@ const DESCRIPTION_MAX_LEN = 255;
 const RATE_MAX_VALUE = 999.999;
 
 export default function VatRateLibrary() {
-  const { can } = usePermissions();
+  const { can, loading: permsLoading, status: permStatus, error: permError, refetch: refetchPermissions } = usePermissions();
+  // Phase C2.2c: the list (FILESETUP.TAX_SETUP VIEW) is requested only once the
+  // permissions are known and grant it.
+  const canView = can("FILESETUP.TAX_SETUP", "VIEW");
   const canConfigure = can("FILESETUP.TAX_SETUP", "CONFIGURE");
   const [records, setRecords] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -58,8 +62,9 @@ export default function VatRateLibrary() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    loadVatCodes();
-  }, []);
+    if (canView) loadVatCodes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -223,6 +228,19 @@ export default function VatRateLibrary() {
       console.error("TOGGLE VAT RATE STATUS ERROR:", err);
       alert("Unable to connect to server.");
     }
+  }
+
+  // Phase C2.2c: nothing is requested or shown until the permissions are known;
+  // a permission request that failed is an error with Retry, not a denial.
+  if (permsLoading || permStatus === "error") {
+    return <PermissionStatus layout="fs" status={permStatus} title="the VAT Rate Library" error={permError} onRetry={refetchPermissions} />;
+  }
+  if (!canView) {
+    return (
+      <div className="fs-page">
+        <div className="fs-card" role="alert">You do not have permission to view the VAT Rate Library.</div>
+      </div>
+    );
   }
 
   return (

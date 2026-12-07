@@ -31,7 +31,9 @@ describe("Company Management page", () => {
     expect(page).toMatch(/to=\{`\/company-profile\?companyId=\$\{c\.id\}`\}/);
     const profile = read("pages/FILESETUP/CompanyProfile.jsx");
     expect(profile).toContain('new URLSearchParams(window.location.search).get("companyId")');
-    expect(profile).toMatch(/fetch\(`\$\{API_BASE\}\/api\/company-profile\$\{companyQuery\}`/);
+    // Phase C2.2c: the link's ?companyId= wins; otherwise the shared company scope - every load names the company
+    expect(profile).toMatch(/const companyId = urlCompanyId \|\| scope\.companyId \|\| "";/);
+    expect(profile).toMatch(/fetch\(`\$\{API_BASE\}\/api\/company-profile\?companyId=\$\{encodeURIComponent\(forCompany\)\}`/);
     expect(profile).toMatch(/JSON\.stringify\(companyId \? \{ \.\.\.form, companyId: Number\(companyId\) \} : form\)/);
   });
 });

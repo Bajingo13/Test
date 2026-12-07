@@ -36,7 +36,7 @@ import AutoResizeTextarea from "../../components/AutoResizeTextarea";
 import { DEFAULT_SORT, filterGenLibRecords, sortOptions, sortRecords, statusBadge, toolbarState } from "./fileSetupRecords.mjs";
 import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
-import { useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
+import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
 import { agingReportLink } from "../../utils/dashboardModel.mjs";
 import {
@@ -183,6 +183,7 @@ export default function GenLib() {
   const canDeletePerm = can("FILESETUP.GENLIB", "DELETE");
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  const recordsCompanyRef = useRef(null); // Phase C2.2c: the company the last list request was for
   const [mode, setMode] = useState("view");
   // System-wide Active Branch: switching branch with unsaved changes asks first.
   useActiveBranchDirtyGuard("genlib-form", mode === "add" || mode === "edit");
@@ -203,7 +204,16 @@ export default function GenLib() {
   const [companyError, setCompanyError] = useState("");
   // Multi-Branch Phase C-2A: Shared vs branch-only parties (server-enforced),
   // for the company this page works in (Phase B2).
-  const { branches } = useAuthorizedBranches(companyId);
+  // Phase C2.2c: no branch request until the page has its company (a multi-company
+  // user used to send a company-less request first - 400).
+  const { branches } = useAuthorizedBranches(companyId, { skip: !companyId });
+  // The header's Active Branch control follows the page's company (as on the
+  // Dashboard and the transaction pages); switching is blocked while editing.
+  const activeBranch = useActiveBranch();
+  const setActiveCompany = activeBranch.setCompanyId;
+  useEffect(() => {
+    if (companyId && String(activeBranch.companyId || "") !== String(companyId)) setActiveCompany(companyId);
+  }, [companyId, activeBranch.companyId, setActiveCompany]);
   const [notice, setNotice] = useState(null); // { tone, text, items? }
   const [fieldErrors, setFieldErrors] = useState({});
   const [checked, setChecked] = useState(() => new Set());
@@ -306,6 +316,11 @@ export default function GenLib() {
     setCompanyId(value);
     setChecked(new Set());
     setNotice(null);
+    // Phase C2.2c: nothing of the previous company stays listed or selected - its
+    // selected party used to be looked up again under the new company (404).
+    setSelectedId(null);
+    setRecords([]);
+    setForm({ ...EMPTY_FORM });
     try { localStorage.setItem(COMPANY_KEY, value); } catch { /* storage unavailable */ }
   }
 
@@ -313,6 +328,8 @@ export default function GenLib() {
   // display order).
   async function loadRecords(keepId = null) {
     if (!companyId) return;
+    const forCompany = companyId;
+    recordsCompanyRef.current = forCompany;
     try {
       setLoading(true);
       setLoadError("");
@@ -323,6 +340,7 @@ export default function GenLib() {
       });
 
       const data = await res.json();
+      if (recordsCompanyRef.current !== forCompany) return; // a reply for a previous company is dropped
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;

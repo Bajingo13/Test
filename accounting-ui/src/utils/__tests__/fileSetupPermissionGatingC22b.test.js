@@ -31,7 +31,8 @@ describe("eight File Set-Up pages (Phase C2.2b)", () => {
     });
   }
   test("each page's data load waits for VIEW (and re-runs when it arrives)", () => {
-    expect(read("CompanyProfile.jsx")).toMatch(/if \(canView\) loadProfile\(\);[\s\S]{0,80}\}, \[canView\]\);/);
+    // Phase C2.2c: Company Profile also waits for its company
+    expect(read("CompanyProfile.jsx")).toMatch(/if \(canView && companyId\) loadProfile\(companyId\);[\s\S]{0,80}\}, \[canView, companyId\]\);/);
     expect(read("CurrencySetup.jsx")).toMatch(/const viewAllowed = can\(MODULE_KEY, "VIEW"\);[\s\S]*if \(viewAllowed\) loadCurrencies\(\);[\s\S]{0,80}\}, \[viewAllowed\]\);/);
     expect(read("FixedAssetSetup.jsx")).toMatch(/if \(canView\) loadAssets\(\);[\s\S]{0,80}\}, \[canView\]\);/);
     expect(read("GroupCodes.jsx")).toMatch(/if \(canView\) loadGroupCodes\(\);[\s\S]{0,80}\}, \[canView\]\);/);
@@ -57,7 +58,8 @@ describe("Chart of Accounts Group Codes (Phase C2.2b)", () => {
   const coa = read("COA.jsx");
   test("requested only once permissions grant FILESETUP.GROUP_CODES VIEW; the account list loads as before", () => {
     expect(coa).toMatch(/const canViewGroupCodes = can\("FILESETUP\.GROUP_CODES", "VIEW"\);/);
-    expect(coa).toMatch(/useEffect\(\(\) => \{\n\s+loadAccounts\(\);\n\s+\}, \[\]\);/);
+    // Phase C2.2c: the account list itself now waits for FILESETUP.COA VIEW
+    expect(coa).toMatch(/useEffect\(\(\) => \{\n\s+if \(canView\) loadAccounts\(\);[\s\S]{0,80}\}, \[canView\]\);/);
     expect(coa).toMatch(/if \(canViewGroupCodes\) loadGroupCodes\(\);[\s\S]{0,80}\}, \[canViewGroupCodes\]\);/);
     expect(coa).not.toMatch(/loadAccounts\(\);\n\s+loadGroupCodes\(\);/);
   });

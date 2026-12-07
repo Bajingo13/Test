@@ -56,7 +56,10 @@ function formatMoney(value) {
 // by `module` ("gl" | "ar" | "ap"), reused by every Beginning Balance page.
 // Multi-Branch Phase C-3: branchId = the branch chosen on the page; the
 // server resolves / validates it and pins the batch to it at preview.
-export default function BeginningBalanceImportModal({ open, module, onClose, onImported, branchId = "" }) {
+// Phase C2.2c: companyId (optional) - the company the page works in; the template
+// download names it. (Preview / commit cannot carry it yet: the import controller
+// does not forward a company - reported as BLOCKED.)
+export default function BeginningBalanceImportModal({ open, module, onClose, onImported, branchId = "", companyId }) {
   const [step, setStep] = useState("upload");
   const [file, setFile] = useState(null);
   const [duplicateMode, setDuplicateMode] = useState("REJECT");
@@ -108,7 +111,7 @@ export default function BeginningBalanceImportModal({ open, module, onClose, onI
   async function downloadTemplate(format) {
     try {
       const res = await fetch(
-        `${API_BASE}/api/beginning-balances/${module}/template?format=${format}`,
+        `${API_BASE}/api/beginning-balances/${module}/template?format=${format}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ""}`,
         { credentials: "include", headers: authHeaders() }
       );
       if (!res.ok) {
