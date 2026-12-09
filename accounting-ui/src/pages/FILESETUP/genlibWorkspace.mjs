@@ -267,3 +267,115 @@ export function niceCeiling(n) {
   for (const f of [1, 2, 2.5, 5, 10]) if (f * p >= v) return f * p;
   return 10 * p;
 }
+
+// ---------------------------------------------------------------------------
+// Phase C2.4c - General Libraries frontend completion (existing data only).
+// ---------------------------------------------------------------------------
+
+// Identity header label for the record's own party type ("Customer Type", ...);
+// Other / unknown -> "Party Type". The type itself is never changed here.
+export function typeFieldLabel(type) {
+  const t = PARTY_TYPE_TABS.find((x) => x.key === String(type || "").toUpperCase());
+  return t && t.key !== "OTHER" ? `${t.one} Type` : "Party Type";
+}
+
+// Outstanding vs overdue from the AR / AP aging response the page already
+// requests (GET /api/reports/{ar|ap}-aging?partyId&companyId&asOf). The
+// aging engine (AgingReportService) ages POSTED documents only, in the
+// company's base currency, branch-scoped by the reports middleware. Its
+// "current" bucket is "not yet past due" (due today or later); every other
+// bucket is past due. null when the response is not a usable aging body -
+// a failed or malformed reply is never shown as a zero balance.
+export function agingBreakdown(body) {
+  const base = body?.bucketTotals?.base;
+  const total = Number(base?.total);
+  if (!base || !Number.isFinite(total)) return null;
+  const n = (k) => Number(base[k]) || 0;
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const overdue = n("days1to30") + n("days31to60") + n("days61to90") + n("over90");
+  const rows = Array.isArray(body?.rows) ? body.rows : [];
+  const open = rows.filter((r) => Math.abs(Number(r?.baseBalance) || 0) >= 0.005);
+  return {
+    total: r2(total),
+    current: r2(n("current")),
+    overdue: r2(overdue),
+    documents: open.length,
+    overdueDocuments: open.filter((r) => r.bucket && r.bucket !== "current").length,
+    asOf: String(body?.asOfDate || ""),
+  };
+}
+
+// The statement window the page loads (statementWindow: 24 calendar months).
+export const STATEMENT_MONTHS = 24;
+export const TREND_RANGES = [6, 12, 24];
+
+// Billings / payables trend for the last `span` months (6 / 12 / 24) from the
+// statement rows already loaded - the same "billed" rule as statementSummary.
+// The comparison with the previous `span` months is given only when that
+// period lies inside the loaded 24-month window (otherwise priorTotal and
+// changePct are null - "not available", never a misleading zero).
+export function billingTrend(body, { kind, today, span = 12 } = {}) {
+  const months = TREND_RANGES.includes(Number(span)) ? Number(span) : 12;
+  const rows = Array.isArray(body?.rows) ? body.rows : [];
+  const ar = kind !== "AP";
+  const billedOf = (r) => (ar ? (r.sourceType === "INV" || r.sourceType === "AR BEGINNING" ? Number(r.debit) || 0 : 0) : (r.sourceType === "APV" || r.sourceType === "AP BEGINNING" ? Number(r.credit) || 0 : 0));
+  const byMonth = {};
+  for (const r of rows) {
+    const key = String(r.transactionDate || "").slice(0, 7);
+    byMonth[key] = (byMonth[key] || 0) + billedOf(r);
+  }
+  const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
+  const list = monthKeys(today, months).map((k) => ({ key: k, label: MONTHS[Number(k.slice(5)) - 1], year: k.slice(0, 4), total: r2(byMonth[k] || 0) }));
+  const total = r2(list.reduce((s, x) => s + x.total, 0));
+  const priorAvailable = months * 2 <= STATEMENT_MONTHS;
+  const priorTotal = priorAvailable ? r2(monthKeys(today, months, months).reduce((s, k) => s + (byMonth[k] || 0), 0)) : null;
+  return {
+    span: months,
+    months: list,
+    total,
+    priorTotal,
+    changePct: priorTotal !== null && priorTotal > 0 ? Math.round(((total - priorTotal) / priorTotal) * 100) : null,
+    avgMonthly: r2(total / months),
+  };
+}
+
+const DOC_TYPE_LABELS = {
+  INV: "Invoice",
+  OR: "Official Receipt",
+  APV: "AP Voucher",
+  CV: "Check Voucher",
+  "AR BEGINNING": "AR Beginning Balance",
+  "AP BEGINNING": "AP Beginning Balance",
+  "DEBIT MEMO": "Debit Memo",
+  "CREDIT MEMO": "Credit Memo",
+  "DEBIT MEMO REVERSAL": "Debit Memo Reversal",
+  "CREDIT MEMO REVERSAL": "Credit Memo Reversal",
+};
+export function documentTypeLabel(sourceType) {
+  const k = String(sourceType || "").toUpperCase();
+  return DOC_TYPE_LABELS[k] || (k ? k.charAt(0) + k.slice(1).toLowerCase() : "-");
+}
+
+// Documents tab: the party's POSTED accounting documents from the statement of
+// accounts already loaded (exact partyId, company, branch scope and REPORTS.AR
+// / AP enforced by the server), newest first. `charge` raises the balance owed
+// (AR debit / AP credit), `settlement` lowers it; `balance` is the statement's
+// own running balance. Read-only: the statement carries no record ids.
+export function statementDocuments(body, kind) {
+  const rows = Array.isArray(body?.rows) ? body.rows : [];
+  const ar = kind !== "AP";
+  return rows
+    .map((r, i) => ({
+      key: `${r.transactionDate}-${r.sourceType}-${r.referenceNo}-${i}`,
+      order: i,
+      date: String(r.transactionDate || ""),
+      type: documentTypeLabel(r.sourceType),
+      reference: r.referenceNo || "-",
+      particulars: r.particulars || "",
+      dueDate: r.dueDate || "",
+      charge: ar ? Number(r.debit) || 0 : Number(r.credit) || 0,
+      settlement: ar ? Number(r.credit) || 0 : Number(r.debit) || 0,
+      balance: Number(r.runningBalance) || 0,
+    }))
+    .sort((a, b) => (a.date === b.date ? b.order - a.order : a.date < b.date ? 1 : -1));
+}

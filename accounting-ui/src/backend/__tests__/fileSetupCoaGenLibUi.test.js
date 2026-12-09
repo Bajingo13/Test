@@ -325,7 +325,8 @@ describe("TC-FS-GENLIB-UI-001 - General Libraries", () => {
     test("tabs have tab / tabpanel semantics with a selected state", () => {
       expect(gl).toMatch(/role="tablist"/);
       expect(gl).toMatch(/role="tab"\s+aria-selected=\{activeTab === key\}/);
-      expect((gl.match(/role="tabpanel"/g) || []).length).toBe(3);
+      // Phase C2.4c: Main, Additional, Billing & Tax + Documents
+      expect((gl.match(/role="tabpanel"/g) || []).length).toBe(4);
     });
     test("toolbar buttons use the shared states; Import disabled while editing", () => {
       for (const [h, s] of [["handleEdit", "canEdit"], ["handleDelete", "canDelete"], ["handlePrevious", "canPrevious"], ["handleNext", "canNext"], ["triggerImport", "canImport"]]) {

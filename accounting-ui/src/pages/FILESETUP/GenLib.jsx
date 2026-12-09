@@ -56,6 +56,11 @@ import {
   nextTabKey,
   ledgerForType,
   openBalanceFromAging,
+  agingBreakdown,
+  billingTrend,
+  statementDocuments,
+  typeFieldLabel,
+  TREND_RANGES,
   chooseCompany,
   saveErrorField,
   deleteRefusalText,
@@ -93,6 +98,8 @@ const RECORD_TABS = [
   ["main", "Main Information"],
   ["additional", "Additional Information"],
   ["billing", "Billing & Tax"],
+  // Phase C2.4c: the party's posted accounting documents (not uploaded files)
+  ["documents", "Documents"],
 ];
 
 const STATUS_OPTIONS = ["ACTIVE", "INACTIVE"];
@@ -207,6 +214,10 @@ export default function GenLib() {
   const canDeletePerm = can("FILESETUP.GENLIB", "DELETE");
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  // Phase C2.4c: the record on screen now - a summary / statement reply for a
+  // record the user has already left is dropped, never shown on another record
+  const selectedIdRef = useRef(null);
+  selectedIdRef.current = selectedId;
   const recordsCompanyRef = useRef(null); // Phase C2.2c: the company the last list request was for
   // Phase C2.4a-F1: "view" (read-only) | "edit" (after Edit) | "add" (new record)
   const [mode, setMode] = useState("view");
@@ -269,6 +280,8 @@ export default function GenLib() {
   const [saving, setSaving] = useState(false);
   const [balance, setBalance] = useState({ status: "idle" });
   const [statement, setStatement] = useState({ status: "idle" });
+  // Phase C2.4c: Billings / Payables trend range (months), within the loaded 24
+  const [trendSpan, setTrendSpan] = useState(12);
   // Popovers: More menu, Save options, record selector; mobile section state.
   const [moreOpen, setMoreOpen] = useState(false);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
@@ -507,11 +520,14 @@ export default function GenLib() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
+        if (selectedIdRef.current !== record.id) return;
         setBalance({ status: "error", id: record.id, message: data.message || "Unavailable" });
         return;
       }
+      if (selectedIdRef.current !== record.id) return; // the user moved on
       const out = openBalanceFromAging(data);
-      setBalance(out ? { status: "ready", id: record.id, ...out, asOf: data.asOfDate } : { status: "error", id: record.id, message: "Unavailable" });
+      const aging = agingBreakdown(data);
+      setBalance(out && aging ? { status: "ready", id: record.id, ...out, aging, asOf: data.asOfDate } : { status: "error", id: record.id, message: "Unavailable" });
     } catch {
       setBalance({ status: "error", id: record.id, message: "Unable to connect" });
     }
@@ -528,10 +544,13 @@ export default function GenLib() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
+        if (selectedIdRef.current !== record.id) return;
         setStatement({ status: "error", id: record.id, message: data.message || "Unavailable" });
         return;
       }
-      setStatement({ status: "ready", id: record.id, ...statementSummary(data, { kind, today }) });
+      if (selectedIdRef.current !== record.id) return; // the user moved on
+      // the rows stay for the Documents tab and the 6 / 12 / 24-month trend
+      setStatement({ status: "ready", id: record.id, kind, ...statementSummary(data, { kind, today }), body: { rows: Array.isArray(data.rows) ? data.rows : [], from: data.from, to: data.to } });
     } catch {
       setStatement({ status: "error", id: record.id, message: "Unable to connect" });
     }
@@ -891,6 +910,11 @@ export default function GenLib() {
   const quick = recordLedger ? quickActionsFor(recordLedger, can) : [];
   const stmtReady = statement.status === "ready" && statement.id === selectedRecord?.id;
   const balReady = balance.status === "ready" && balance.id === selectedRecord?.id;
+  // Phase C2.4c: trend for the chosen range and the Documents list - both from
+  // the statement already loaded for this record (no extra request)
+  const trend = useMemo(() => (stmtReady ? billingTrend(statement.body, { kind: statement.kind, today, span: trendSpan }) : null), [stmtReady, statement, today, trendSpan]);
+  const documents = useMemo(() => (stmtReady ? statementDocuments(statement.body, statement.kind) : []), [stmtReady, statement]);
+  const docWindow = stmtReady && statement.body?.from ? `${displayDate(statement.body.from).date} - ${displayDate(statement.body.to || today).date}` : "";
   const billedWord = ledger === "AP" ? "Payables" : "Billings";
   const settledWord = ledger === "AP" ? "Payments" : "Collections";
   const sectionProps = (id) => ({ id, narrow, collapsed: Boolean(collapsed[id]) && !(id === "basic" && (fieldErrors.code || fieldErrors.name)), onToggle: toggleSection });
@@ -1040,7 +1064,7 @@ export default function GenLib() {
         </div>
         <dl className="gl-identity-meta">
           <div>
-            <dt>Party Type</dt>
+            <dt>{typeFieldLabel(form.type)}</dt>
             <dd>{typeLabel(form.type) || "-"}</dd>
           </div>
           <div>
@@ -1492,10 +1516,30 @@ export default function GenLib() {
                   </div>
                 </GlSection>
 
-                <GlSection {...sectionProps("credit")} icon={CreditCard} title="Credit Management" sub="Credit limit and credit status." className="gl-sec-unavailable">
-                  <p className="gl-unavailable" data-testid="gl-credit-unavailable">
-                    Not available: party records store no credit limit or risk rating. Outstanding balances are in the summary.
-                  </p>
+                {/* Phase C2.4c: real outstanding / overdue balances from the AR / AP
+                    aging the page already reads (posted, base currency, branch
+                    scope; REPORTS.AR / AP only). Credit limits and risk ratings
+                    are not stored for parties, so none is shown or estimated. */}
+                <GlSection {...sectionProps("credit")} icon={CreditCard} title="Credit Management" sub="Outstanding and overdue balances." >
+                  {mode === "add" ? (
+                    <p className="gl-unavailable">Save the record to see its balances.</p>
+                  ) : !recordLedger ? (
+                    <p className="gl-unavailable">{partyWord} records carry no AR / AP balances.</p>
+                  ) : !canSeeBalance ? (
+                    <p className="gl-unavailable" data-testid="gl-credit-denied">Needs access to the {recordLedger} reports.</p>
+                  ) : balReady ? (
+                    <>
+                      <dl className="gl-stat-grid gl-credit-grid" data-testid="gl-credit">
+                        <div data-testid="gl-credit-outstanding"><dt>Outstanding Balance</dt><dd>{money(balance.aging.total)}</dd><small>{balance.aging.documents} open document{balance.aging.documents === 1 ? "" : "s"}</small></div>
+                        <div data-testid="gl-credit-overdue"><dt>Overdue Balance</dt><dd className={balance.aging.overdue > 0 ? "gl-amount-warn" : undefined}>{money(balance.aging.overdue)}</dd><small>past due date</small></div>
+                        <div data-testid="gl-credit-current"><dt>Not Yet Due</dt><dd>{money(balance.aging.current)}</dd><small>due today or later</small></div>
+                      </dl>
+                      <p className="gl-scope-note" data-testid="gl-credit-scope">{scopeText ? `${scopeText} · ` : ""}Posted {recordLedger} documents as of {displayDate(balance.aging.asOf || today).date}, base currency.</p>
+                      <p className="gl-muted gl-credit-note" data-testid="gl-credit-unavailable">Credit limit, available credit and risk rating are not recorded for parties.</p>
+                    </>
+                  ) : (
+                    <p className="gl-muted" role={balance.status === "error" ? "alert" : "status"} data-testid="gl-credit-state">{balance.status === "error" ? `Unavailable: ${balance.message}` : "Loading..."}</p>
+                  )}
                 </GlSection>
               </div>
             </div>
@@ -1559,6 +1603,61 @@ export default function GenLib() {
                   <div><dt>ATC Code</dt><dd>{form.atcCode || "-"}</dd></div>
                   <div><dt>Withholding Tax</dt><dd>{form.ewtCode || "-"}</dd></div>
                 </dl>
+              </GlSection>
+            </div>
+          )}
+
+          {activeTab === "documents" && (
+            <div className="tab-panel" role="tabpanel" id="gl-panel-documents" aria-labelledby="gl-tab-documents">
+              <GlSection {...sectionProps("documents")} icon={FileText} title="Accounting Documents" sub={recordLedger ? `Posted ${recordLedger} documents for this ${partyNoun} - transactions, not uploaded files.` : "Customers (AR) and suppliers (AP) only."}>
+                {mode === "add" ? (
+                  <p className="gl-unavailable">Save the record to see its documents.</p>
+                ) : !recordLedger ? (
+                  <p className="gl-unavailable">{partyWord} records carry no AR / AP documents.</p>
+                ) : !canSeeBalance ? (
+                  <p className="gl-unavailable" data-testid="gl-docs-denied">Needs access to the {recordLedger} reports.</p>
+                ) : stmtReady ? (
+                  <>
+                    <p className="gl-scope-note" data-testid="gl-docs-scope">{scopeText ? `${scopeText} · ` : ""}Statement of Account, {docWindow} · posted only · base currency.</p>
+                    {documents.length ? (
+                      <div className="gl-docs-wrap" tabIndex={0} role="region" aria-label="Posted accounting documents">
+                        <table className="gl-docs" data-testid="gl-docs">
+                          <thead>
+                            <tr>
+                              <th scope="col">Date</th>
+                              <th scope="col">Document</th>
+                              <th scope="col">Reference</th>
+                              <th scope="col" className="gl-docs-particulars">Particulars</th>
+                              <th scope="col">Due</th>
+                              <th scope="col" className="gl-num">{recordLedger === "AP" ? "Payable" : "Charge"}</th>
+                              <th scope="col" className="gl-num">{recordLedger === "AP" ? "Payment" : "Collection"}</th>
+                              <th scope="col" className="gl-num">Balance</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {documents.map((d) => (
+                              <tr key={d.key} data-testid="gl-doc-row">
+                                <td>{displayDate(d.date).date}</td>
+                                <td>{d.type}</td>
+                                <td className="gl-docs-ref">{d.reference}</td>
+                                <td className="gl-docs-particulars" title={d.particulars || undefined}>{d.particulars || "-"}</td>
+                                <td>{d.dueDate ? displayDate(d.dueDate).date : "-"}</td>
+                                <td className="gl-num">{d.charge ? money(d.charge) : "-"}</td>
+                                <td className="gl-num">{d.settlement ? money(d.settlement) : "-"}</td>
+                                <td className="gl-num">{money(d.balance)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="gl-muted" data-testid="gl-docs-empty">No posted {recordLedger} documents for this {partyNoun} in this period.</p>
+                    )}
+                    <p className="gl-muted gl-docs-note">{documents.length} document{documents.length === 1 ? "" : "s"} · open the Statement of Account report for other periods.</p>
+                  </>
+                ) : (
+                  <p className="gl-muted" role={statement.status === "error" ? "alert" : "status"} data-testid="gl-docs-state">{statement.status === "error" ? `Unavailable: ${statement.message}` : "Loading..."}</p>
+                )}
               </GlSection>
             </div>
           )}
@@ -1629,19 +1728,25 @@ export default function GenLib() {
           <section className="gl-panel" aria-labelledby="gl-trend-title" data-testid="gl-trend">
             <div className="gl-panel-head">
               <h2 id="gl-trend-title"><BarChart3 size={16} aria-hidden="true" /> {billedWord} Trend</h2>
-              <span className="gl-chip">Last 12 months</span>
+              {/* Phase C2.4c: 6 / 12 / 24 months - all inside the 24-month statement already loaded */}
+              <label className="gl-trend-range">
+                <span className="gl-sr-only">Trend range</span>
+                <select value={trendSpan} onChange={(e) => setTrendSpan(Number(e.target.value))} data-testid="gl-trend-range">
+                  {TREND_RANGES.map((n) => <option key={n} value={n}>Last {n} months</option>)}
+                </select>
+              </label>
             </div>
-            {ledger && canSeeBalance && stmtReady ? (
+            {ledger && canSeeBalance && stmtReady && trend ? (
               <>
                 {scopeText ? <p className="gl-scope-note" data-testid="gl-trend-scope">{scopeText}</p> : null}
-                <TrendBars months={statement.months} label={billedWord} />
-                <dl className="gl-trend-foot">
-                  <div><dt>{billedWord} (12 mo)</dt><dd>{money(statement.last12)}</dd></div>
+                <TrendBars months={trend.months} label={billedWord} span={trend.span} />
+                <dl className="gl-trend-foot" data-testid="gl-trend-foot">
+                  <div><dt>{billedWord} ({trend.span} mo)</dt><dd>{money(trend.total)}</dd></div>
                   <div>
-                    <dt>vs. prior 12 mo</dt>
-                    <dd>{statement.changePct === null ? "-" : `${statement.changePct > 0 ? "+" : ""}${statement.changePct}%`}</dd>
+                    <dt>vs. prior {trend.span} mo</dt>
+                    <dd title={trend.priorTotal === null ? "The earlier period is outside the loaded 24 months" : undefined}>{trend.priorTotal === null ? "n/a" : trend.changePct === null ? "-" : `${trend.changePct > 0 ? "+" : ""}${trend.changePct}%`}</dd>
                   </div>
-                  <div><dt>Avg. Monthly</dt><dd>{money(statement.avgMonthly)}</dd></div>
+                  <div><dt>Avg. Monthly</dt><dd>{money(trend.avgMonthly)}</dd></div>
                 </dl>
               </>
             ) : (
@@ -1800,13 +1905,13 @@ function GlSection({ id, icon: Icon, title, sub, narrow, collapsed, onToggle, cl
 // 12 monthly bars (one series: the title names it, no legend). Each bar is
 // focusable and named; hover / focus shows its value; a table view is provided
 // for screen readers.
-function TrendBars({ months, label }) {
+function TrendBars({ months, label, span = 12 }) {
   const [active, setActive] = useState(null);
   const max = Math.max(0, ...months.map((m) => m.total));
   const top = niceCeiling(max);
   const shown = active === null ? null : months[active];
   return (
-    <div className="gl-trend-chart">
+    <div className={span > 12 ? "gl-trend-chart is-dense" : "gl-trend-chart"} data-span={span}>
       <div className="gl-trend-tip" aria-live="polite">{shown ? `${shown.label} ${shown.year}: ${money(shown.total)}` : ""}</div>
       <div className="gl-trend-plot">
         <div className="gl-trend-axis" aria-hidden="true">
@@ -1830,12 +1935,12 @@ function TrendBars({ months, label }) {
               <span className="gl-trend-month" aria-hidden="true">{m.label}</span>
             </div>
           ))}
-          {max === 0 ? <p className="gl-trend-empty">No posted {label.toLowerCase()} in the last 12 months.</p> : null}
+          {max === 0 ? <p className="gl-trend-empty">No posted {label.toLowerCase()} in the last {span} months.</p> : null}
         </div>
       </div>
       <div className="gl-sr-only">
         <table>
-          <caption>{label} by month, last 12 months</caption>
+          <caption>{label} by month, last {span} months</caption>
           <thead><tr><th scope="col">Month</th><th scope="col">Amount</th></tr></thead>
           <tbody>{months.map((m) => <tr key={m.key}><td>{m.label} {m.year}</td><td>{money(m.total)}</td></tr>)}</tbody>
         </table>

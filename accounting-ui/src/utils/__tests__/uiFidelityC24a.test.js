@@ -55,11 +55,16 @@ describe("General Libraries page (GenLib.jsx / GenLib.css source guards)", () =>
     expect(gl).toMatch(/<PartyTypeIcon type=\{form\.type\}/);
     expect(gl).not.toMatch(/initialsOf\(form\.name/);
   });
-  test("no fake tabs: exactly the three real record tabs", () => {
+  // Phase C2.4c (owner-authorised): Documents is a real tab - the party's posted
+  // documents from the AR / AP statement the page already reads. Contacts,
+  // Attachments and Activity History still have no backing data: never added.
+  test("no fake tabs: exactly the four real record tabs", () => {
     const m = gl.match(/const RECORD_TABS = \[([\s\S]*?)\];/);
     expect(m).not.toBeNull();
-    expect((m[1].match(/\["/g) || []).length).toBe(3);
-    expect(gl).not.toMatch(/"Contacts"|"Documents"|"Attachments"|"Activity History"/);
+    expect((m[1].match(/\["/g) || []).length).toBe(4);
+    expect(m[1]).toMatch(/\["documents", "Documents"\]/);
+    expect(gl).toMatch(/const documents = useMemo\(\(\) => \(stmtReady \? statementDocuments\(statement\.body, statement\.kind\) : \[\]\)/);
+    expect(gl).not.toMatch(/"Contacts"|"Attachments"|"Activity History"/);
   });
   test("summary and trend state the branch scope of their report figures", () => {
     expect(gl).toMatch(/data-testid="gl-sum-scope"/);

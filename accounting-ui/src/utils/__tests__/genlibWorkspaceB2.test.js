@@ -230,7 +230,8 @@ describe("GenLib.jsx - the owner's workspace (TEST CASE 1 p.20), real data and r
 
   test("trend chart: one series (no legend), focusable named bars, a table view", () => {
     expect(gl).toMatch(/aria-label=\{`\$\{m\.label\} \$\{m\.year\}: \$\{money\(m\.total\)\}`\}/);
-    expect(gl).toMatch(/<caption>\{label\} by month, last 12 months<\/caption>/);
+    // Phase C2.4c: the caption names the chosen range (6 / 12 / 24 months)
+    expect(gl).toMatch(/<caption>\{label\} by month, last \{span\} months<\/caption>/);
   });
 
   test("styles: the workspace block is page-scoped, with dark mode, tablet / phone rules (bottom action bar, collapsible cards), sticky header and print", () => {

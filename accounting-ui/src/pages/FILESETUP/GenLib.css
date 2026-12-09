@@ -2235,3 +2235,135 @@
     padding: 0 11px;
   }
 }
+
+/* ---- Phase C2.4c: credit balances, Documents tab, trend range ---------- */
+.gl-page .gl-credit-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gl-page .gl-credit-grid small {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.gl-page .gl-amount-warn {
+  color: #b45309;
+}
+
+[data-theme="dark"] .gl-page .gl-amount-warn {
+  color: #fbbf24;
+}
+
+.gl-page .gl-credit-note,
+.gl-page .gl-docs-note {
+  margin-top: 6px;
+}
+
+.gl-page .gl-docs-wrap {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--gl-card-border);
+  border-radius: 8px;
+}
+
+.gl-page .gl-docs-wrap:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.gl-page .gl-docs {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.gl-page .gl-docs th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 9px;
+  background: var(--bg-surface-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.gl-page .gl-docs td {
+  padding: 6px 9px;
+  border-top: 1px solid var(--gl-card-border);
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.gl-page .gl-docs .gl-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-page .gl-docs .gl-docs-ref {
+  font-weight: 600;
+}
+
+.gl-page .gl-docs td.gl-docs-particulars {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl-page .gl-trend-range select {
+  height: 23px;
+  line-height: 21px;
+  margin: 0;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--gl-card-border);
+  border-radius: 7px;
+  background-color: var(--bg-surface);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.gl-page .gl-trend-chart[data-span="6"] .gl-trend-bars {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.gl-page .gl-trend-chart[data-span="24"] .gl-trend-bars {
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 1px;
+}
+
+/* 24 bars: every other month is labelled (each bar keeps its own name) */
+.gl-page .gl-trend-chart.is-dense .gl-trend-col:nth-child(even) .gl-trend-month {
+  visibility: hidden;
+}
+
+.gl-page .gl-trend-chart.is-dense .gl-trend-month {
+  font-size: 8.5px;
+}
+
+@media (max-width: 767px) {
+  .gl-page .gl-credit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gl-page .gl-trend-range select {
+    height: 32px;
+  }
+}
+
+/* the type label ("Customer Type", "Supplier Type", ...) stays on one line, as in the reference */
+.gl-page .gl-identity-meta dt {
+  white-space: nowrap;
+}
+
+.gl-page .gl-trend-range {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
