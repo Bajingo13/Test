@@ -32,6 +32,7 @@ import {
   Handshake,
   Building2,
   Wallet,
+  X,
   Zap,
 } from "lucide-react";
 import { generateNextCode } from "../../utils/genLibCode";
@@ -43,6 +44,8 @@ import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
+import { DISCARD_MESSAGES, cancelAddTarget, recordEditState, sameRecordValues, snapshotRecord } from "./recordEditMode.mjs";
+import { useDiscardConfirm, useUnsavedNavigationGuard } from "../../components/UnsavedChangesDialog";
 import { agingReportLink } from "../../utils/dashboardModel.mjs";
 import {
   PARTY_TYPE_TABS,
@@ -205,9 +208,14 @@ export default function GenLib() {
   const [records, setRecords] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const recordsCompanyRef = useRef(null); // Phase C2.2c: the company the last list request was for
+  // Phase C2.4a-F1: "view" (read-only) | "edit" (after Edit) | "add" (new record)
   const [mode, setMode] = useState("view");
-  // System-wide Active Branch: switching branch with unsaved changes asks first.
-  useActiveBranchDirtyGuard("genlib-form", mode === "add" || mode === "edit");
+  // the record's values when the edit / add session began (Cancel restores them)
+  const [sessionSnapshot, setSessionSnapshot] = useState(null);
+  // the record that was selected before Add (Cancel on a new record returns to it)
+  const beforeAddRef = useRef(null);
+  // a save in flight: repeated clicks never send a second request
+  const savingRef = useRef(false);
   // Phase C2.4a: on phones the action bar is fixed to the bottom of the
   // screen. A control that receives focus (keyboard Tab, a validation error,
   // a text area revealing its caret) is scrolled clear of the bar - browsers
@@ -289,14 +297,29 @@ export default function GenLib() {
   const [importConfirming, setImportConfirming] = useState(false);
   const [importResult, setImportResult] = useState(null);
 
-  // isDirty: a new record, or a loaded record with unsaved changes.
-  // isEditing: the fields can be typed in - the owner's reference shows the
-  // record as an editable form with Save, so a user who may EDIT edits the
-  // selected record in place (the first change marks it dirty); a view-only
-  // user keeps read-only fields. The server re-checks every save.
-  const isDirty = mode === "add" || mode === "edit";
-  const isEditing = isDirty || (Boolean(form.id) && canEditPerm);
-  const canSave = mode === "add" ? canCreate : canEditPerm;
+  // Phase C2.4a-F1 - View -> Edit -> Save / Cancel (recordEditMode.mjs):
+  // inSession: an edit ("edit") or a new record ("add") is open.
+  // isEditing: the fields accept input - only inside a session the user may
+  //   run (EDIT for an existing record, CREATE for a new one). A selected
+  //   record is read-only until Edit is clicked; focusing a field never edits.
+  // hasChanges: the form differs from the session's snapshot - only then is a
+  //   discard confirmation shown. The server re-checks every save.
+  const editState = recordEditState({
+    mode,
+    canCreate,
+    canEdit: canEditPerm,
+    hasRecord: Boolean(form.id),
+    changed: (mode === "add" || mode === "edit") && !sameRecordValues(form, sessionSnapshot),
+    saving,
+  });
+  const inSession = editState.inSession;
+  const isEditing = editState.fieldsEditable;
+  const hasChanges = editState.hasChanges;
+  // System-wide Active Branch: switching branch with unsaved changes asks first.
+  useActiveBranchDirtyGuard("genlib-form", hasChanges);
+  // Stay / Discard for record switches, Add, Cancel, Delete and leaving the page
+  const discard = useDiscardConfirm();
+  useUnsavedNavigationGuard(hasChanges, discard.ask, DISCARD_MESSAGES.leave);
   const companyQuery = companyId ? `?companyId=${encodeURIComponent(companyId)}` : "";
 
   // The companies this user may work in; the remembered one when still allowed.
@@ -347,12 +370,24 @@ export default function GenLib() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  function confirmDiscard() {
-    return !isDirty || window.confirm("Discard your unsaved changes?");
+  // Resolves true when there is nothing to lose or the user chose Discard;
+  // false (Stay) keeps the draft, the record and the session as they are.
+  async function confirmDiscard(message = DISCARD_MESSAGES.cancel) {
+    if (!hasChanges) return true;
+    return discard.ask(message);
+  }
+
+  // Leaves the session: the form shows `record` read-only again.
+  function endSession(record) {
+    setForm(record ? { ...record } : { ...EMPTY_FORM });
+    setSessionSnapshot(null);
+    setFieldErrors({});
+    setMode("view");
   }
 
   function chooseCompanyId(value) {
-    if (isDirty) return;
+    // the company stays fixed while a record is being edited or created
+    if (inSession) return;
     setCompanyId(value);
     setChecked(new Set());
     setNotice(null);
@@ -423,19 +458,20 @@ export default function GenLib() {
     index: currentIndex,
     total: records.length,
     hasRecord: Boolean(form.id),
-    isEditing: isDirty,
+    isEditing: inSession,
     // no company resolved yet = nothing to import into
     busy: importPreviewLoading || importConfirming || !companyId,
   });
   const badge = statusBadge(form.status);
   const company = companies.find((c) => String(c.id) === String(companyId)) || null;
 
-  function loadRecord(record) {
-    if (record.id !== selectedId && !confirmDiscard()) return;
+  // Opening another record (list, Previous / Next) ends the session; with
+  // unsaved changes the user is asked first (Stay keeps everything).
+  async function loadRecord(record) {
+    if (mode === "edit" && record.id === selectedId) return; // already open for editing
+    if (inSession && !(await confirmDiscard(DISCARD_MESSAGES.switchRecord))) return;
     setSelectedId(record.id);
-    setForm({ ...record });
-    setFieldErrors({});
-    setMode("view");
+    endSession(record);
   }
 
   const selectedRecord = records.find((item) => item.id === selectedId) || null;
@@ -456,7 +492,9 @@ export default function GenLib() {
   // Balances and the trend are shown only to users who may open that report;
   // the server re-checks REPORTS.AR / REPORTS.AP.
   const recordLedger = selectedRecord && mode !== "add" ? ledgerForType(selectedRecord.type) : null;
-  const ledger = selectedRecord && !isDirty ? recordLedger : null;
+  // Phase C2.4a-F1: the saved record's summary stays visible while it is edited
+  // (it describes the saved record; nothing is re-requested on Edit / Cancel)
+  const ledger = selectedRecord ? recordLedger : null;
   const canSeeBalance = ledger === "AR" ? can("REPORTS.AR", "VIEW") : ledger === "AP" ? can("REPORTS.AP", "VIEW") : false;
   const today = localToday();
 
@@ -510,30 +548,42 @@ export default function GenLib() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRecord?.id, ledger, canSeeBalance, companyId]);
 
+  // Phase C2.4a-F1: fields change only inside an edit / add session (the
+  // inputs are disabled otherwise; this is the second line of defence).
   function updateField(key, value) {
+    if (!isEditing) return;
     setForm((prev) => ({ ...prev, [key]: value }));
-    // the first change to a loaded record starts editing it
-    setMode((m) => (m === "view" ? "edit" : m));
     if (fieldErrors[key]) setFieldErrors((prev) => ({ ...prev, [key]: "" }));
   }
 
-  function handleAdd(opts) {
-    if (!opts?.afterSave && !confirmDiscard()) return;
+  // New record (CREATE): a blank form; nothing is written until Save.
+  async function handleAdd(opts) {
+    if (!canCreate) return;
+    if (!opts?.afterSave && inSession && !(await confirmDiscard(DISCARD_MESSAGES.add))) return;
+    // after "Save & New" the saved record is the one to return to
+    beforeAddRef.current = opts?.afterSave ? (opts.savedId ?? selectedId) : mode === "add" ? beforeAddRef.current : selectedId;
+    const blank = {
+      ...EMPTY_FORM,
+      type: typeFilter || EMPTY_FORM.type,
+      code: generateNextCode(records),
+    };
     setMode("add");
     setSelectedId(null);
     setFieldErrors({});
     setNotice(null);
-    setForm({
-      ...EMPTY_FORM,
-      type: typeFilter || EMPTY_FORM.type,
-      code: generateNextCode(records),
-    });
+    setForm(blank);
+    setSessionSnapshot(snapshotRecord(blank));
     setActiveTab("main");
   }
 
+  // Edit (EDIT): unlocks the fields of the selected record and snapshots its
+  // saved values for Cancel.
   function handleEdit() {
-    if (!form.id) return;
+    if (!form.id || !canEditPerm || inSession) return;
+    const saved = records.find((item) => item.id === selectedId) || form;
     setNotice(null);
+    setForm({ ...saved });
+    setSessionSnapshot(snapshotRecord(saved));
     setMode("edit");
     setActiveTab("main");
     setTimeout(() => document.getElementById("gl-name")?.focus(), 0);
@@ -541,12 +591,20 @@ export default function GenLib() {
 
   async function handleDelete() {
     if (!form.id) return;
+    // the SAVED record is deleted and named - never the unsaved edits. Unsaved
+    // edits are discarded first (Stay keeps them) and the saved record is
+    // shown again before the usual delete question.
+    const target = records.find((item) => item.id === form.id) || form;
+    if (inSession) {
+      if (!(await confirmDiscard(DISCARD_MESSAGES.delete))) return;
+      endSession(target);
+    }
 
-    const ok = window.confirm(`Delete "${form.code} - ${form.name}"?`);
+    const ok = window.confirm(`Delete "${target.code} - ${target.name}"?`);
     if (!ok) return;
 
     try {
-      const res = await fetch(`${API_BASE}/api/genlib/${form.id}${companyQuery}`, {
+      const res = await fetch(`${API_BASE}/api/genlib/${target.id}${companyQuery}`, {
         method: "DELETE",
         credentials: "include",
         headers: authHeaders(),
@@ -556,12 +614,13 @@ export default function GenLib() {
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
-        setNotice({ tone: "error", text: deleteRefusalText(data, form) });
+        setNotice({ tone: "error", text: deleteRefusalText(data, target) });
         return;
       }
 
-      setNotice({ tone: "ok", text: `${form.code} - ${form.name}: ${data.message || "Record deleted successfully"}` });
+      setNotice({ tone: "ok", text: `${target.code} - ${target.name}: ${data.message || "Record deleted successfully"}` });
       await loadRecords();
+      setSessionSnapshot(null);
       setMode("view");
     } catch (error) {
       console.error("DELETE GENLIB ERROR:", error);
@@ -590,7 +649,8 @@ export default function GenLib() {
 
   // Returns true when the record was saved.
   async function handleSave() {
-    if (!isDirty || saving) return false;
+    // only inside an authorised session; a save already running is never repeated
+    if (!isEditing || savingRef.current) return false;
     if (!form.code.trim() || !form.name.trim()) {
       setFieldErrors({ code: form.code.trim() ? "" : "Code is required.", name: form.name.trim() ? "" : "Name is required." });
       setActiveTab("main");
@@ -599,6 +659,7 @@ export default function GenLib() {
       return false;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const url =
@@ -637,6 +698,8 @@ export default function GenLib() {
       setFieldErrors({});
       setNotice({ tone: "ok", text: `${form.code.trim()} - ${form.name.trim()}: ${data.message || "Record saved successfully"}` });
       await loadRecords(data.id || form.id || null);
+      // saved: back to View Mode on the refreshed record
+      setSessionSnapshot(null);
       setMode("view");
       return true;
     } catch (error) {
@@ -644,6 +707,7 @@ export default function GenLib() {
       setNotice({ tone: "error", text: "Unable to save the record. Nothing was changed." });
       return false;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -652,18 +716,20 @@ export default function GenLib() {
     if (await handleSave()) handleAdd({ afterSave: true });
   }
 
-  function handleCancel() {
-    if (selectedId) {
-      const original = records.find((item) => item.id === selectedId);
-      if (original) setForm({ ...original });
-    } else if (records[0]) {
-      setSelectedId(records[0].id);
-      setForm({ ...records[0] });
-    } else {
-      setForm({ ...EMPTY_FORM });
+  // Cancel: no request is sent. Unsaved changes are confirmed first (Stay
+  // keeps the draft). An edit returns to the record's last saved values; a
+  // new record is dropped and the record selected before Add is shown again.
+  async function handleCancel() {
+    if (!inSession || saving) return;
+    if (!(await confirmDiscard(DISCARD_MESSAGES.cancel))) return;
+    if (mode === "edit") {
+      endSession(records.find((item) => item.id === selectedId) || sessionSnapshot || form);
+      return;
     }
-    setFieldErrors({});
-    setMode("view");
+    const back = cancelAddTarget(records, beforeAddRef.current);
+    beforeAddRef.current = null;
+    setSelectedId(back ? back.id : null);
+    endSession(back);
   }
 
   function handlePrevious() {
@@ -808,14 +874,14 @@ export default function GenLib() {
     setCollapsed((c) => ({ ...c, [id]: !c[id] }));
   }
 
-  function goTo(path) {
-    if (!confirmDiscard()) return;
+  async function goTo(path) {
+    if (!(await confirmDiscard(DISCARD_MESSAGES.leave))) return;
     navigate(path);
   }
 
-  const selectableRows = canDeletePerm && !isDirty;
+  const selectableRows = canDeletePerm && !inSession;
   const filtersActive = Boolean(typeFilter || statusFilter || search.trim());
-  const shownType = isDirty ? form.type : selectedRecord?.type || typeFilter;
+  const shownType = inSession ? form.type : selectedRecord?.type || typeFilter;
   const created = displayDate(form.createdAt);
   const partyWord = typeLabel(selectedRecord?.type || form.type) || "Party";
   // the form's own type (follows the Type field while editing); "Other" -> "party"
@@ -831,6 +897,7 @@ export default function GenLib() {
 
   return (
     <div className="gl-page gl-workspace">
+      {discard.dialog}
       {/* ---- header: breadcrumb, title, More / Delete / Print / Save ---- */}
       <header className="gl-ws-header">
         <div className="gl-ws-heading">
@@ -846,7 +913,7 @@ export default function GenLib() {
           <p className="gl-subtext">Maintain customers, suppliers, affiliates, branches, and other party records.</p>
         </div>
 
-        <div className="gl-toolbar gl-ws-actions">
+        <div className={`gl-toolbar gl-ws-actions${inSession ? " is-session" : ""}`}>
           <div className="gl-menu-wrap" ref={moreRef}>
             <button
               type="button"
@@ -899,32 +966,41 @@ export default function GenLib() {
           <button type="button" className="btn gl-print-btn" onClick={() => window.print()} aria-label="Print" data-testid="gl-print">
             <Printer size={15} aria-hidden="true" /> <span className="gl-btn-label">Print</span>
           </button>
-          {canSave ? (
-            <div className="gl-split" ref={saveRef}>
-              <button type="button" className="btn btn-primary gl-split-main" onClick={handleSave} disabled={!isDirty || saving} title={isDirty ? undefined : "No changes to save"} data-testid="gl-save">
+          {/* Phase C2.4a-F1: View Mode shows Edit (EDIT permission); an edit /
+              add session shows Cancel and Save (Save & New in the caret menu) */}
+          {editState.showEdit ? (
+            <button type="button" className="btn btn-primary gl-edit-btn" onClick={handleEdit} data-testid="gl-edit">
+              <Pencil size={15} aria-hidden="true" /> Edit
+            </button>
+          ) : null}
+          {editState.showSaveCancel ? (
+            <button type="button" className="btn gl-cancel-btn" onClick={handleCancel} disabled={saving} data-testid="gl-cancel">
+              <X size={15} aria-hidden="true" /> Cancel
+            </button>
+          ) : null}
+          {editState.showSaveCancel && isEditing ? (
+            <div className={canCreate ? "gl-split" : "gl-split gl-split-single"} ref={saveRef}>
+              <button type="button" className="btn btn-primary gl-split-main" onClick={handleSave} disabled={!editState.canSave} aria-busy={saving || undefined} title={editState.canSave || saving ? undefined : "No changes to save"} data-testid="gl-save">
                 <Save size={15} aria-hidden="true" /> {saving ? "Saving..." : "Save"}
               </button>
-              <button
-                type="button"
-                ref={saveBtnRef}
-                className="btn btn-primary gl-split-caret"
-                aria-label="More save options"
-                aria-expanded={saveMenuOpen}
-                aria-controls="gl-save-menu"
-                onClick={() => { setSaveMenuOpen((o) => !o); setMoreOpen(false); }}
-                data-testid="gl-save-options"
-              >
-                <ChevronDown size={15} aria-hidden="true" />
-              </button>
-              {saveMenuOpen ? (
+              {canCreate ? (
+                <button
+                  type="button"
+                  ref={saveBtnRef}
+                  className="btn btn-primary gl-split-caret"
+                  aria-label="More save options"
+                  aria-expanded={saveMenuOpen}
+                  aria-controls="gl-save-menu"
+                  onClick={() => { setSaveMenuOpen((o) => !o); setMoreOpen(false); }}
+                  data-testid="gl-save-options"
+                >
+                  <ChevronDown size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+              {saveMenuOpen && canCreate ? (
                 <div className="gl-menu gl-menu-right" id="gl-save-menu" onClick={() => setSaveMenuOpen(false)}>
-                  {canCreate ? (
-                    <button type="button" className="btn gl-menu-item" onClick={handleSaveAndNew} disabled={!isDirty || saving} data-testid="gl-save-new">
-                      <Plus size={15} aria-hidden="true" /> Save &amp; New
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn gl-menu-item" onClick={handleCancel} disabled={!isDirty} data-testid="gl-cancel">
-                    <History size={15} aria-hidden="true" /> Discard Changes
+                  <button type="button" className="btn gl-menu-item" onClick={handleSaveAndNew} disabled={!editState.canSave} data-testid="gl-save-new">
+                    <Plus size={15} aria-hidden="true" /> Save &amp; New
                   </button>
                 </div>
               ) : null}
@@ -957,7 +1033,9 @@ export default function GenLib() {
                 {badge.label}
               </span>
             ) : null}
-            {mode === "edit" ? <span className="gl-dirty-pill" data-testid="gl-dirty">Unsaved changes</span> : null}
+            {/* Phase C2.4a-F1: the session's state - Editing, then Unsaved changes after a change */}
+            {mode === "edit" && !hasChanges ? <span className="gl-dirty-pill gl-editing-pill" data-testid="gl-editing">Editing</span> : null}
+            {hasChanges ? <span className="gl-dirty-pill" data-testid="gl-dirty">Unsaved changes</span> : null}
           </div>
         </div>
         <dl className="gl-identity-meta">
@@ -1014,7 +1092,7 @@ export default function GenLib() {
               {companies.length > 1 ? (
                 <label className="gl-filter-field">
                   Company
-                  <select value={companyId} onChange={(e) => chooseCompanyId(e.target.value)} disabled={isDirty} data-testid="gl-company">
+                  <select value={companyId} onChange={(e) => chooseCompanyId(e.target.value)} disabled={inSession} data-testid="gl-company">
                     {companies.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
                   </select>
                 </label>
@@ -1461,7 +1539,7 @@ export default function GenLib() {
             <div className="tab-panel" role="tabpanel" id="gl-panel-billing" aria-labelledby="gl-tab-billing">
               <GlSection {...sectionProps("billing")} icon={Wallet} title="Billing (Year to Date)" sub={ledger ? `Posted ${ledger} documents from January 1 to ${displayDate(today).date}.` : "Customers (AR) and suppliers (AP) only."}>
                 {!ledger || !canSeeBalance ? (
-                  <p className="gl-unavailable">{isDirty ? "Save the record to see its billing." : ledger ? `Needs access to the ${ledger} reports.` : `${partyWord} records carry no AR / AP documents.`}</p>
+                  <p className="gl-unavailable">{mode === "add" ? "Save the record to see its billing." : ledger ? `Needs access to the ${ledger} reports.` : `${partyWord} records carry no AR / AP documents.`}</p>
                 ) : stmtReady ? (
                   <dl className="gl-stat-grid" data-testid="gl-billing-ytd">
                     <div><dt>{billedWord}</dt><dd>{money(statement.ytd.billed)}</dd></div>
@@ -1515,8 +1593,8 @@ export default function GenLib() {
 
           <section className="gl-panel" aria-labelledby="gl-summary-title" data-testid="gl-summary">
             <h2 id="gl-summary-title"><BarChart3 size={16} aria-hidden="true" /> {ledger ? `${partyWord} Summary` : "Record Summary"}</h2>
-            {!selectedRecord || isDirty ? (
-              <p className="gl-muted">{isDirty ? "Save the record to see its summary." : "Select a record."}</p>
+            {!selectedRecord || mode === "add" ? (
+              <p className="gl-muted">{mode === "add" ? "Save the record to see its summary." : "Select a record."}</p>
             ) : ledger && canSeeBalance ? (
               <>
               {scopeText ? <p className="gl-scope-note" data-testid="gl-sum-scope">{scopeText} · posted amounts only</p> : null}
@@ -1568,7 +1646,7 @@ export default function GenLib() {
               </>
             ) : (
               <p className="gl-muted" role={statement.status === "error" ? "alert" : undefined}>
-                {isDirty || !selectedRecord ? "Select a saved record." : !ledger ? `Billings apply to customers (AR) and suppliers (AP) only.` : !canSeeBalance ? `Needs access to the ${ledger} reports.` : statement.status === "error" ? statement.message : "Loading..."}
+                {mode === "add" || !selectedRecord ? "Select a saved record." : !ledger ? `Billings apply to customers (AR) and suppliers (AP) only.` : !canSeeBalance ? `Needs access to the ${ledger} reports.` : statement.status === "error" ? statement.message : "Loading..."}
               </p>
             )}
           </section>

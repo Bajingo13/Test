@@ -21,6 +21,7 @@ import {
   TrendingUp,
   Upload,
   Wallet,
+  X,
 } from "lucide-react";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import usePermissions from "../../hooks/usePermissions";
@@ -32,6 +33,8 @@ import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
+import { DISCARD_MESSAGES, cancelAddTarget, recordEditState, sameRecordValues, snapshotRecord } from "./recordEditMode.mjs";
+import { useDiscardConfirm, useUnsavedNavigationGuard } from "../../components/UnsavedChangesDialog";
 import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText, annotateReportSections, accountTypeText, COA_VIEW_TABS } from "./coaWorkspace.mjs";
 // Phase C2.3: app-wide base textarea styles (formerly inside COA.css). Must
 // stay imported immediately before COA.css - their original cascade position.
@@ -114,9 +117,15 @@ export default function COA() {
   const [accounts, setAccounts] = useState([]);
   const [groupCodeOptions, setGroupCodeOptions] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
+  // Phase C2.4a-F1: "view" (read-only details) | "edit" (after Edit) | "add"
   const [mode, setMode] = useState("view");
-  // System-wide Active Branch: switching branch while adding/editing asks first.
-  useActiveBranchDirtyGuard("coa-form", mode === "add" || mode === "edit");
+  // the account's values when the edit / add session began (Cancel restores them)
+  const [sessionSnapshot, setSessionSnapshot] = useState(null);
+  // the account selected before Add (Cancel on a new account returns to it)
+  const beforeAddRef = useRef(null);
+  // a save in flight: repeated clicks never send a second request
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   // Phase 5: filters the account's own account_date (a required, genuine
   // business field on chart_of_accounts - NOT a technical created_at/
@@ -295,7 +304,45 @@ export default function COA() {
   const counts = useMemo(() => classCounts(accounts), [accounts]);
 
   const currentIndex = accounts.findIndex((item) => item.id === selectedId);
+  // Phase C2.4a-F1 - View -> Edit -> Save / Cancel (recordEditMode.mjs). The
+  // form is shown only inside a session, and a session starts only from Add
+  // (CREATE) or Edit (EDIT). hasChanges: the form differs from the snapshot.
   const isEditing = mode === "add" || mode === "edit";
+  const editState = recordEditState({
+    mode,
+    canCreate,
+    canEdit: canEditPerm,
+    hasRecord: Boolean(form.id),
+    changed: isEditing && !sameRecordValues(form, sessionSnapshot),
+    saving,
+  });
+  const hasChanges = editState.hasChanges;
+  // System-wide Active Branch: switching branch with unsaved changes asks first.
+  useActiveBranchDirtyGuard("coa-form", hasChanges);
+  // Stay / Discard for Previous / Next, Add, Cancel and leaving the page
+  const discard = useDiscardConfirm();
+  useUnsavedNavigationGuard(hasChanges, discard.ask, DISCARD_MESSAGES.leave);
+  // A form control that receives focus (Tab, a validation error) is scrolled
+  // clear of the sticky Save / Cancel footer (COA.css scroll-margin-bottom).
+  useEffect(() => {
+    function onFocusIn(e) {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || !t.closest(".coa-page .coa-edit-form") || t.closest(".coa-actions")) return;
+      requestAnimationFrame(() => {
+        const foot = document.querySelector(".coa-page .coa-edit-form .coa-actions");
+        if (!foot) return;
+        const f = foot.getBoundingClientRect();
+        const r = t.getBoundingClientRect();
+        if (r.bottom > f.top && r.top < f.bottom) t.scrollIntoView({ block: "nearest" });
+      });
+    }
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+  async function confirmDiscard(message = DISCARD_MESSAGES.cancel) {
+    if (!hasChanges) return true;
+    return discard.ask(message);
+  }
   const toolbar = toolbarState({
     index: currentIndex,
     total: accounts.length,
@@ -304,35 +351,64 @@ export default function COA() {
     busy: previewLoading,
   });
 
-  function loadAccount(account) {
-    setSelectedId(account.id);
-    setForm({
+  function accountForm(account) {
+    return {
       ...account,
       validations: [...(account.validations || [])],
       groups: [...(account.groups || [])],
-    });
+    };
+  }
+
+  // Shows `account` read-only (View Mode) and ends any session.
+  function showAccount(account) {
+    setSelectedId(account ? account.id : null);
+    setForm(account ? accountForm(account) : { ...EMPTY_FORM, validations: [], groups: [] });
+    setSessionSnapshot(null);
+    setGroupCode("");
     setFieldErrors({});
     setMode("view");
   }
 
-  function handleAdd() {
+  // Opening another account (rows, Previous / Next) ends the session; with
+  // unsaved changes the user is asked first (Stay keeps everything).
+  async function loadAccount(account) {
+    if (isEditing && !(await confirmDiscard(DISCARD_MESSAGES.switchRecord))) return;
+    showAccount(account);
+  }
+
+  // New account (CREATE): a blank form; nothing is written until Save.
+  async function handleAdd() {
+    if (!canCreate) return;
+    if (isEditing && !(await confirmDiscard(DISCARD_MESSAGES.add))) return;
+    beforeAddRef.current = mode === "add" ? beforeAddRef.current : selectedId;
+    const blank = { ...EMPTY_FORM, validations: [], groups: [] };
     setMode("add");
     setSelectedId(null);
     setFieldErrors({});
     setNotice(null);
-    setForm({
-      ...EMPTY_FORM,
-      validations: [],
-      groups: [],
-    });
+    setGroupCode("");
+    setForm(blank);
+    setSessionSnapshot(snapshotRecord(blank));
+    focusDetails();
+  }
+
+  // Edit (EDIT): opens the account's form with its saved values snapshotted.
+  function editAccount(account) {
+    if (!account?.id || !canEditPerm || isEditing) return;
+    const saved = accountForm(account);
+    setSelectedId(account.id);
+    setNotice(null);
+    setFieldErrors({});
+    setGroupCode("");
+    setForm(saved);
+    setSessionSnapshot(snapshotRecord(saved));
+    setMode("edit");
     focusDetails();
   }
 
   function handleEdit() {
     if (!form.id) return;
-    setNotice(null);
-    setMode("edit");
-    focusDetails();
+    editAccount(accounts.find((item) => item.id === form.id) || form);
   }
 
   // On narrow screens the details panel sits under the table - bring it into view.
@@ -425,6 +501,8 @@ export default function COA() {
   }
 
   async function handleSave() {
+    // only inside an authorised session; a save already running is never repeated
+    if (!editState.canSave || savingRef.current) return;
     if (!form.code.trim() || !form.title.trim()) {
       setFieldErrors({
         code: form.code.trim() ? "" : "Code is required.",
@@ -445,6 +523,8 @@ export default function COA() {
         groups: form.groups,
         branchId: branchIdPayload(ownershipValue(form)),
       };
+      savingRef.current = true;
+      setSaving(true);
 
       const url =
         mode === "add"
@@ -477,35 +557,31 @@ export default function COA() {
       setNotice({ tone: "ok", text: `${payload.code} - ${payload.title}: ${data.message || "Account saved successfully"}` });
 
       await loadAccounts(data.id || form.id || null);
+      // saved: back to View Mode on the refreshed account
+      setSessionSnapshot(null);
       setMode("view");
     } catch (error) {
       console.error("SAVE COA ERROR:", error);
       setNotice({ tone: "error", text: "Unable to save the account. Nothing was changed." });
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }
 
-  function handleCancel() {
-    if (selectedId) {
-      const original = accounts.find((item) => item.id === selectedId);
-      if (original) {
-        setForm({
-          ...original,
-          validations: [...(original.validations || [])],
-          groups: [...(original.groups || [])],
-        });
-      }
-    } else {
-      const first = accounts[0];
-      if (first) {
-        setSelectedId(first.id);
-        setForm({ ...first, validations: [...(first.validations || [])], groups: [...(first.groups || [])] });
-      } else {
-        setForm({ ...EMPTY_FORM, validations: [], groups: [] });
-      }
+  // Cancel: no request is sent. Unsaved changes are confirmed first (Stay
+  // keeps the draft). An edit returns to the account's last saved values; a
+  // new account is dropped and the account selected before Add is shown.
+  async function handleCancel() {
+    if (!isEditing || savingRef.current) return;
+    if (!(await confirmDiscard(DISCARD_MESSAGES.cancel))) return;
+    if (mode === "edit") {
+      showAccount(accounts.find((item) => item.id === selectedId) || sessionSnapshot);
+      return;
     }
-
-    setFieldErrors({});
-    setMode("view");
+    const back = cancelAddTarget(accounts, beforeAddRef.current);
+    beforeAddRef.current = null;
+    showAccount(back);
   }
 
   function handlePrevious() {
@@ -769,6 +845,7 @@ export default function COA() {
 
   return (
     <div className="coa-page coa-workspace">
+      {discard.dialog}
       {/* ---- page header: breadcrumb, title, actions (owner's reference) ---- */}
       <header className="coa-ws-header">
         <div className="coa-ws-heading">
@@ -1061,7 +1138,7 @@ export default function COA() {
                                       <div className="coa-menu coa-row-menu" role="group" aria-label={`Actions for ${account.code}`} onClick={() => setRowMenu(null)}>
                                         <button type="button" className="btn btn-ghost" onClick={() => loadAccount(account)} data-testid="coa-row-view">View details</button>
                                         {canEditPerm ? (
-                                          <button type="button" className="btn btn-ghost" onClick={() => { loadAccount(account); setMode("edit"); focusDetails(); }} data-testid="coa-row-edit">Edit account</button>
+                                          <button type="button" className="btn btn-ghost" onClick={() => editAccount(account)} data-testid="coa-row-edit">Edit account</button>
                                         ) : null}
                                         {canDeletePerm ? (
                                           <button type="button" className="btn btn-ghost coa-menu-danger" onClick={() => deleteAccount(account)} data-testid="coa-row-delete">Delete account</button>
@@ -1390,15 +1467,22 @@ export default function COA() {
                 </div>
               </div>
 
+              {/* Phase C2.4a-F1: Cancel restores the saved account (asks first
+                  when something changed); Save is enabled once a change is
+                  made (a new account: at once) and never runs twice */}
               <div className="coa-actions">
-                <button className="btn" type="button" onClick={handleCancel}>
-                  Cancel
+                <button className="btn" type="button" onClick={handleCancel} disabled={saving} data-testid="coa-cancel">
+                  <X size={14} aria-hidden="true" /> Cancel
                 </button>
                 <button
                   className="btn btn-primary"
                   type="submit"
+                  disabled={!editState.canSave}
+                  aria-busy={saving || undefined}
+                  title={editState.canSave || saving ? undefined : "No changes to save"}
+                  data-testid="coa-save"
                 >
-                  Save Account
+                  {saving ? "Saving..." : "Save Account"}
                 </button>
               </div>
             </form>

@@ -116,6 +116,23 @@
   letter-spacing: 0.12em;
 }
 
+/* Phase C2.4a-F1: the File Set-Up heading carries its folder-with-settings
+   icon (sidebar.jsx). Same 19px icon, colour and 11px gap as Accounting /
+   Reports, so its label starts where theirs do; the chevron ends at their
+   12px right inset; 4px vertical padding keeps the heading's 27px height. */
+.sidebar.expanded .nav-section-heading:has(.nav-icon) {
+  padding: 4px 12px 4px 14px;
+}
+
+.sidebar.expanded .nav-section-heading .nav-icon {
+  color: var(--sidebar-text);
+}
+
+.sidebar.expanded .nav-section-heading:hover .nav-icon,
+.sidebar.expanded .nav-section-heading.nav-holds-active .nav-icon {
+  color: #ffffff;
+}
+
 .sidebar.expanded .sidebar-logout-button {
   margin-top: 12px;
 }

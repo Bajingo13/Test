@@ -162,14 +162,20 @@ describe("GenLib.jsx - the owner's workspace (TEST CASE 1 p.20), real data and r
   });
 
   test("Save works on the real form: enabled only with unsaved changes, gated by CREATE (new) / EDIT (existing); fields editable only for users who may write", () => {
-    expect(gl).toMatch(/const isDirty = mode === "add" \|\| mode === "edit";/);
-    expect(gl).toMatch(/const isEditing = isDirty \|\| \(Boolean\(form\.id\) && canEditPerm\);/);
-    expect(gl).toMatch(/const canSave = mode === "add" \? canCreate : canEditPerm;/);
-    expect(gl).toMatch(/onClick=\{handleSave\} disabled=\{!isDirty \|\| saving\}/);
-    expect(gl).toMatch(/setMode\(\(m\) => \(m === "view" \? "edit" : m\)\);/);
-    // unsaved changes are never silently dropped
-    expect(gl).toMatch(/function confirmDiscard\(\) \{\s*return !isDirty \|\| window\.confirm\("Discard your unsaved changes\?"\);/);
-    expect(gl).toMatch(/useActiveBranchDirtyGuard\("genlib-form", mode === "add" \|\| mode === "edit"\);/);
+    // Phase C2.4a-F1 (owner-authorised): View -> Edit -> Save / Cancel. A selected
+    // record is read-only until Edit; fields open only inside a session the user
+    // may run (EDIT for an existing record, CREATE for a new one).
+    expect(gl).toMatch(/const editState = recordEditState\(\{\s*mode,\s*canCreate,\s*canEdit: canEditPerm,/);
+    expect(gl).toMatch(/const isEditing = editState\.fieldsEditable;/);
+    // Save: enabled only with unsaved changes (a new record at once), never during a save
+    expect(gl).toMatch(/changed: \(mode === "add" \|\| mode === "edit"\) && !sameRecordValues\(form, sessionSnapshot\),/);
+    expect(gl).toMatch(/onClick=\{handleSave\} disabled=\{!editState\.canSave\}/);
+    // typing never starts an edit any more (the in-place edit rule is gone)
+    expect(gl).not.toMatch(/setMode\(\(m\) => \(m === "view" \? "edit" : m\)\)/);
+    expect(gl).toMatch(/function updateField\(key, value\) \{\s*if \(!isEditing\) return;/);
+    // unsaved changes are never silently dropped: Stay / Discard (non-blocking dialog)
+    expect(gl).toMatch(/async function confirmDiscard\(message = DISCARD_MESSAGES\.cancel\) \{\s*if \(!hasChanges\) return true;\s*return discard\.ask\(message\);/);
+    expect(gl).toMatch(/useActiveBranchDirtyGuard\("genlib-form", hasChanges\);/);
   });
 
   test("every request carries the selected company (multi-company users no longer get 400)", () => {

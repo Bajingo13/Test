@@ -67,7 +67,8 @@ describe("company-less branch requests (Phase C2.2c)", () => {
     const src = FS("GenLib.jsx");
     expect(src).toMatch(/useAuthorizedBranches\(companyId, \{ skip: !companyId \}\)/);
     expect(src).toMatch(/if \(companyId && String\(activeBranch\.companyId \|\| ""\) !== String\(companyId\)\) setActiveCompany\(companyId\);/);
-    expect(src).toMatch(/function chooseCompanyId\(value\) \{\s*if \(isDirty\) return;[\s\S]{0,400}setSelectedId\(null\);\s*setRecords\(\[\]\);/);
+    // Phase C2.4a-F1: the company stays fixed while a record is edited or created
+    expect(src).toMatch(/function chooseCompanyId\(value\) \{\s*(\/\/[^\n]*\n\s*)?if \(inSession\) return;[\s\S]{0,400}setSelectedId\(null\);\s*setRecords\(\[\]\);/);
     expect(src).toMatch(/if \(recordsCompanyRef\.current !== forCompany\) return;/);
   });
 });

@@ -1926,3 +1926,14 @@
     flex-wrap: wrap;
   }
 }
+
+/* Phase C2.4a-F1: a focused form control is scrolled clear of the sticky
+   Save / Cancel footer (COA.jsx focusin handler + this margin) */
+.coa-page .coa-edit-form input,
+.coa-page .coa-edit-form select,
+.coa-page .coa-edit-form textarea,
+.coa-page .coa-edit-form .validation-chip,
+.coa-page .coa-edit-form .group-form .btn,
+.coa-page .coa-edit-form .table-wrap .btn {
+  scroll-margin-bottom: 84px;
+}

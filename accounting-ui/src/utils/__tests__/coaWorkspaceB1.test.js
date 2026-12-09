@@ -142,7 +142,9 @@ describe("COA visual correction (TEST CASE 1 p.19, 1476x955)", () => {
   });
   test("row ⋯ menu: View / Edit (EDIT) / Delete (DELETE) through the existing handlers; Delete shares the panel's server call", () => {
     expect(coa).toMatch(/data-testid="coa-row-menu"/);
-    expect(coa).toMatch(/\{canEditPerm \? \(\s*<button type="button" className="btn btn-ghost" onClick=\{\(\) => \{ loadAccount\(account\); setMode\("edit"\); focusDetails\(\); \}\} data-testid="coa-row-edit">/);
+    // Phase C2.4a-F1: Edit opens the account's form with its saved values snapshotted (EDIT only)
+    expect(coa).toMatch(/\{canEditPerm \? \(\s*<button type="button" className="btn btn-ghost" onClick=\{\(\) => editAccount\(account\)\} data-testid="coa-row-edit">/);
+    expect(coa).toMatch(/function editAccount\(account\) \{\s*if \(!account\?\.id \|\| !canEditPerm \|\| isEditing\) return;[\s\S]{0,300}setSessionSnapshot\(snapshotRecord\(saved\)\);\s*setMode\("edit"\);\s*focusDetails\(\);/);
     expect(coa).toMatch(/\{canDeletePerm \? \(\s*<button type="button" className="btn btn-ghost coa-menu-danger" onClick=\{\(\) => deleteAccount\(account\)\} data-testid="coa-row-delete">/);
     expect(coa).toMatch(/async function handleDelete\(\) \{\s*if \(!form\.id\) return;\s*await deleteAccount\(form\);/);
   });

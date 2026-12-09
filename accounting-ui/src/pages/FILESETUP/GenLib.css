@@ -2159,3 +2159,79 @@
     break-inside: avoid;
   }
 }
+
+/* ---- Phase C2.4a-F1: View -> Edit -> Save / Cancel ---------------------
+   View Mode: Edit (primary) takes the Save button's place in the toolbar.
+   A session: Cancel (neutral, like Print) sits before Save. */
+.gl-page .gl-ws-actions .gl-edit-btn {
+  min-width: 78px;
+  padding: 0 18px;
+  background: var(--gl-primary);
+  border: 1px solid var(--gl-primary);
+  color: #fff;
+}
+
+.gl-page .gl-ws-actions .gl-edit-btn:hover:not(:disabled) {
+  background: var(--gl-primary-hover);
+}
+
+.gl-page .gl-ws-actions .gl-cancel-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--gl-card-border);
+  color: var(--text-primary);
+}
+
+.gl-page .gl-ws-actions .gl-cancel-btn:hover:not(:disabled) {
+  background: var(--bg-surface-muted, #f1f5f9);
+}
+
+/* Save without the Save & New caret (EDIT without CREATE) */
+.gl-page .gl-split.gl-split-single .gl-split-main {
+  border-radius: 8px;
+}
+
+.gl-page .gl-dirty-pill.gl-editing-pill {
+  background: #e8f0fe;
+  color: #1d5fd6;
+}
+
+[data-theme="dark"] .gl-page .gl-dirty-pill.gl-editing-pill {
+  background: rgba(59, 130, 246, 0.18);
+  color: #bfdbfe;
+}
+
+/* phones: while editing, the fixed bar holds More, Cancel and Save (Delete
+   and Print return in View Mode) so every button keeps a 44px target */
+@media (max-width: 767px) {
+  .gl-page .gl-ws-actions.is-session > .btn-danger,
+  .gl-page .gl-ws-actions.is-session > .gl-print-btn {
+    display: none;
+  }
+
+  .gl-page .gl-ws-actions.is-session .gl-cancel-btn,
+  .gl-page .gl-ws-actions.is-session .gl-split {
+    flex: 1 1 0;
+  }
+
+  .gl-page .gl-ws-actions.is-session .gl-split .gl-split-main {
+    flex: 1 1 auto;
+  }
+
+  .gl-page .gl-ws-actions .gl-edit-btn {
+    flex: 0 1 auto;
+  }
+}
+
+/* narrower desktops / tablets: in a session the toolbar holds five buttons -
+   More and Print become icon-only (their accessible names stay) so Cancel and
+   Save never leave the screen */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .gl-page .gl-ws-actions.is-session .gl-print-btn .gl-btn-label,
+  .gl-page .gl-ws-actions.is-session .gl-more-btn .gl-btn-label {
+    display: none;
+  }
+
+  .gl-page .gl-ws-actions.is-session .gl-print-btn {
+    padding: 0 11px;
+  }
+}

@@ -7,7 +7,7 @@ import { ACCOUNTING_MENU, FILE_SETUP_SECTION, treeHasPath } from "./accountingMe
 import { pathAllowed } from "./pathPermissionMap";
 import usePermissions from "../../hooks/usePermissions";
 // Test Case 1 A2.1 / Phase A: icons for the top-level navigation (owner's reference).
-import { BarChart3, ChevronDown, ChevronRight, Calculator, LayoutDashboard, LogOut, Menu, ShieldCheck } from "lucide-react";
+import { BarChart3, ChevronDown, ChevronRight, Calculator, FolderCog, LayoutDashboard, LogOut, Menu, ShieldCheck } from "lucide-react";
 import "./Sidebar.css";
 // Test Case 1 shared-shell correction (after Sidebar.css, which ends with the phone rail rule)
 import "./SidebarReference.css";
@@ -23,7 +23,8 @@ const isPhone = () => typeof window !== "undefined" && typeof window.matchMedia 
 const GROUPS = [
   { id: "accounting", label: "Accounting", icon: Calculator, nodes: ACCOUNTING_MENU },
   { id: "reports", label: "Reports", icon: BarChart3, nodes: REPORTS_MENU },
-  { id: "file-setup", label: "File Setup", section: true, nodes: FILE_SETUP_SECTION },
+  // Phase C2.4a-F1: File Set-Up has its own icon (folder with settings), like the other groups
+  { id: "file-setup", label: "File Setup", icon: FolderCog, section: true, nodes: FILE_SETUP_SECTION },
   { id: "administration", label: "System Administration", icon: ShieldCheck, nodes: ADMINISTRATION_MENU },
 ];
 const OPEN_KEY = "sidebar.openGroups.v1";
