@@ -126,6 +126,8 @@ const PostingControl = require("./lib/postingControl");
 const PermissionService = require("./services/permissionService");
 const requireSuperAdmin = require("./middleware/requireSuperAdmin");
 const { sendRouteError } = require("./lib/routeError");
+// Phase C2.5-1: one party-visibility rule for every report that takes a party id
+const { assertReportPartyVisible } = require("./lib/reportPartyVisibility");
 
 app.get("/health", (req, res) => {
   res.json({ status: "ok" });
@@ -782,8 +784,7 @@ app.post(
 
       res.json({ success: true, imported, skipped, warnings });
     } catch (err) {
-      console.error("GENLIB IMPORT ERROR:", err);
-      res.status(500).json({ message: "Failed to import general libraries", error: err.message });
+      sendRouteError(res, err, "GENLIB IMPORT ERROR", "Failed to import general libraries"); // C2.5-1
     }
   }
 );
@@ -1958,8 +1959,7 @@ app.get("/api/or", authenticateToken, authorizePermission("TRANSACTIONS.OR", "VI
 
     res.json(rows);
   } catch (err) {
-    console.error("GET OR ERROR:", err);
-    res.status(500).json({ message: "Failed to load OR records" });
+    sendRouteError(res, err, "GET OR ERROR", "Failed to load OR records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -2321,8 +2321,7 @@ app.get("/api/or/:id", authenticateToken, authorizePermission("TRANSACTIONS.OR",
       currency: currencySnapshot,
     });
   } catch (err) {
-    console.error("GET OR DETAILS ERROR:", err);
-    res.status(500).json({ message: "Failed to load OR details" });
+    sendRouteError(res, err, "GET OR DETAILS ERROR", "Failed to load OR details"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -2918,8 +2917,7 @@ app.get("/api/apv", authenticateToken, authorizePermission("TRANSACTIONS.APV", "
 
     res.json(rows);
   } catch (err) {
-    console.error("GET APV ERROR:", err);
-    res.status(500).json({ message: "Failed to load APV records" });
+    sendRouteError(res, err, "GET APV ERROR", "Failed to load APV records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -3938,8 +3936,7 @@ app.get("/api/purchase-orders", authenticateToken, authorizePermission("TRANSACT
 
     res.json(rows);
   } catch (err) {
-    console.error("GET PURCHASE ORDER ERROR:", err);
-    res.status(500).json({ message: "Failed to load Purchase Order records" });
+    sendRouteError(res, err, "GET PURCHASE ORDER ERROR", "Failed to load Purchase Order records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -3984,8 +3981,7 @@ app.get("/api/purchase-orders/open", authenticateToken, authorizePermission("TRA
 
     res.json(rows);
   } catch (err) {
-    console.error("GET OPEN PURCHASE ORDERS ERROR:", err);
-    res.status(500).json({ message: "Failed to load open Purchase Orders" });
+    sendRouteError(res, err, "GET OPEN PURCHASE ORDERS ERROR", "Failed to load open Purchase Orders"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -4052,8 +4048,7 @@ app.get("/api/purchase-orders/:id", authenticateToken, authorizePermission("TRAN
       currency: currencySnapshot,
     });
   } catch (err) {
-    console.error("GET PURCHASE ORDER DETAILS ERROR:", err);
-    res.status(500).json({ message: "Failed to load Purchase Order details" });
+    sendRouteError(res, err, "GET PURCHASE ORDER DETAILS ERROR", "Failed to load Purchase Order details"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -5813,8 +5808,7 @@ app.get("/api/cv", authenticateToken, authorizePermission("TRANSACTIONS.CV", "VI
 
     res.json(rows);
   } catch (err) {
-    console.error("GET CV ERROR:", err);
-    res.status(500).json({ message: "Failed to load CV records" });
+    sendRouteError(res, err, "GET CV ERROR", "Failed to load CV records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -5952,8 +5946,7 @@ app.get("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
         : { reversed: false },
     });
   } catch (err) {
-    console.error("GET CV DETAILS ERROR:", err);
-    res.status(500).json({ message: "Failed to load CV details" });
+    sendRouteError(res, err, "GET CV DETAILS ERROR", "Failed to load CV details"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -6545,8 +6538,7 @@ app.get("/api/jv", authenticateToken, authorizePermission("TRANSACTIONS.JV", "VI
 
     res.json(rows);
   } catch (err) {
-    console.error("GET JV ERROR:", err);
-    res.status(500).json({ message: "Failed to load JV records" });
+    sendRouteError(res, err, "GET JV ERROR", "Failed to load JV records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -7050,8 +7042,7 @@ app.get("/api/petty-cash", authenticateToken, authorizePermission("TRANSACTIONS.
 
     res.json(rows);
   } catch (err) {
-    console.error("GET PETTY CASH ERROR:", err);
-    res.status(500).json({ message: "Failed to load Petty Cash records" });
+    sendRouteError(res, err, "GET PETTY CASH ERROR", "Failed to load Petty Cash records"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -7197,8 +7188,7 @@ app.get("/api/petty-cash/:id", authenticateToken, authorizePermission("TRANSACTI
 
     res.json({ ...headers[0], lines, currency: currencySnapshot, reversal });
   } catch (err) {
-    console.error("GET PETTY CASH DETAILS ERROR:", err);
-    res.status(500).json({ message: "Failed to load Petty Cash Voucher details" });
+    sendRouteError(res, err, "GET PETTY CASH DETAILS ERROR", "Failed to load Petty Cash Voucher details"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -8433,8 +8423,7 @@ app.get("/api/arap-beginning-balances/:type", authenticateToken, authorizePermis
       }))
     );
   } catch (err) {
-    console.error("GET ARAP BB ERROR:", err);
-    res.status(500).json({ message: "Failed to load AR/AP beginning balances" });
+    sendRouteError(res, err, "GET ARAP BB ERROR", "Failed to load AR/AP beginning balances"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -8902,8 +8891,7 @@ app.get("/api/gl-beginning-balances", authenticateToken, authorizePermission("FI
     });
     res.json(data);
   } catch (err) {
-    console.error("LIST GL BB ERROR:", err);
-    res.status(500).json({ message: "Failed to load GL beginning balances" });
+    sendRouteError(res, err, "LIST GL BB ERROR", "Failed to load GL beginning balances"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -8940,12 +8928,7 @@ app.get("/api/reports/trial-balance", authenticateToken, authorizePermission("RE
     const rows = await TrialBalanceDifferenceService.getTrialBalanceRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("TRIAL BALANCE REPORT ERROR:", err.message);
-    if (err.statusCode) return res.status(err.statusCode).json({ message: err.message });
-    res.status(500).json({
-      message: "Failed to generate trial balance",
-      error: err.message,
-    });
+    sendRouteError(res, err, "TRIAL BALANCE REPORT ERROR", "Failed to generate trial balance"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -8987,12 +8970,7 @@ app.get("/api/reports/account-analysis", authenticateToken, authorizePermission(
 
     res.json(rows);
   } catch (err) {
-    console.error("ACCOUNT ANALYSIS REPORT ERROR:", err.message);
-    if (err.statusCode) return res.status(err.statusCode).json({ message: err.message });
-    res.status(500).json({
-      message: "Failed to generate account analysis",
-      error: err.message,
-    });
+    sendRouteError(res, err, "ACCOUNT ANALYSIS REPORT ERROR", "Failed to generate account analysis"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9082,11 +9060,7 @@ app.get("/api/reports/cash-flow-statement", authenticateToken, authorizePermissi
 
     res.json({ accounts, totalBeginningBalance, totalEndingBalance });
   } catch (err) {
-    console.error("CASH FLOW STATEMENT REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate cash flow statement",
-      error: err.message,
-    });
+    sendRouteError(res, err, "CASH FLOW STATEMENT REPORT ERROR", "Failed to generate cash flow statement"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9179,11 +9153,7 @@ app.get("/api/reports/daily-cash-position", authenticateToken, authorizePermissi
       totalEndingBalance,
     });
   } catch (err) {
-    console.error("DAILY CASH POSITION REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Daily Cash Position report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "DAILY CASH POSITION REPORT ERROR", "Failed to generate Daily Cash Position report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9232,11 +9202,7 @@ app.get("/api/reports/books/income", authenticateToken, authorizePermission("REP
     const rows = await LedgerReportService.getIncomeBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("INCOME BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Income Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "INCOME BOOK REPORT ERROR", "Failed to generate Income Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9258,11 +9224,7 @@ app.get("/api/reports/books/cash-receipt", authenticateToken, authorizePermissio
     const rows = await LedgerReportService.getCashReceiptBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("CASH RECEIPT BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Cash Receipt Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "CASH RECEIPT BOOK REPORT ERROR", "Failed to generate Cash Receipt Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9285,11 +9247,7 @@ app.get("/api/reports/books/cash-disbursement", authenticateToken, authorizePerm
     const rows = await LedgerReportService.getCashDisbursementBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("CASH DISBURSEMENT BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Cash Disbursement Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "CASH DISBURSEMENT BOOK REPORT ERROR", "Failed to generate Cash Disbursement Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9317,11 +9275,7 @@ app.get("/api/reports/books/accounts-payable", authenticateToken, authorizePermi
     const rows = await LedgerReportService.getAccountsPayableBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("ACCOUNTS PAYABLE BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Accounts Payable Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "ACCOUNTS PAYABLE BOOK REPORT ERROR", "Failed to generate Accounts Payable Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9346,11 +9300,7 @@ app.get("/api/reports/books/petty-cash", authenticateToken, authorizePermission(
     const rows = await LedgerReportService.getPettyCashBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("PETTY CASH BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Petty Cash Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "PETTY CASH BOOK REPORT ERROR", "Failed to generate Petty Cash Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9378,11 +9328,7 @@ app.get("/api/reports/books/debit-credit-memo", authenticateToken, authorizePerm
     const rows = await LedgerReportService.getDebitCreditMemoBookRows({ from, to, companyId });
     res.json(rows);
   } catch (err) {
-    console.error("DEBIT/CREDIT MEMO BOOK REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Debit/Credit Memo Book",
-      error: err.message,
-    });
+    sendRouteError(res, err, "DEBIT/CREDIT MEMO BOOK REPORT ERROR", "Failed to generate Debit/Credit Memo Book"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9409,11 +9355,7 @@ app.get("/api/reports/books/summary-totals", authenticateToken, authorizePermiss
     const summary = await LedgerReportService.getBooksSummaryTotals({ from, to, companyId });
     res.json(summary);
   } catch (err) {
-    console.error("SUMMARY OF BOOKS BY TOTALS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Summary of Books by Totals",
-      error: err.message,
-    });
+    sendRouteError(res, err, "SUMMARY OF BOOKS BY TOTALS REPORT ERROR", "Failed to generate Summary of Books by Totals"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9439,11 +9381,7 @@ app.get("/api/reports/books/net-summary", authenticateToken, authorizePermission
     const summary = await LedgerReportService.getNetSummaryOfBooks({ from, to, companyId });
     res.json(summary);
   } catch (err) {
-    console.error("NET SUMMARY OF BOOKS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate Net Summary of Books",
-      error: err.message,
-    });
+    sendRouteError(res, err, "NET SUMMARY OF BOOKS REPORT ERROR", "Failed to generate Net Summary of Books"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9468,11 +9406,7 @@ app.get("/api/reports/output-vat", authenticateToken, authorizePermission("REPOR
     const report = await OutputVatReportService.getOutputVatReport({ companyId, from, to, accountCode });
     res.json(report);
   } catch (err) {
-    console.error("OUTPUT VAT REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate output VAT report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "OUTPUT VAT REPORT ERROR", "Failed to generate output VAT report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9739,11 +9673,7 @@ app.get("/api/reports/aging", authenticateToken, authorizePermission("REPORTS.FI
 
     res.json(mappedRows);
   } catch (err) {
-    console.error("AGING REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate aging report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AGING REPORT ERROR", "Failed to generate aging report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9767,14 +9697,7 @@ app.get("/api/reports/ap-aging", authenticateToken, authorizePermission("REPORTS
 
     res.json({ asOfDate: reportDate, rows, bucketTotals });
   } catch (err) {
-    // An access refusal from the company check (e.g. another company's
-    // companyId -> 403) keeps its own status instead of becoming a 500.
-    if (err.statusCode && err.statusCode < 500) return res.status(err.statusCode).json({ message: err.message });
-    console.error("AP AGING REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AP aging report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AP AGING REPORT ERROR", "Failed to generate AP aging report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9797,14 +9720,7 @@ app.get("/api/reports/ap-aging-summary", authenticateToken, authorizePermission(
 
     res.json({ asOfDate: reportDate, parties });
   } catch (err) {
-    // An access refusal from the company check (e.g. another company's
-    // companyId -> 403) keeps its own status instead of becoming a 500.
-    if (err.statusCode && err.statusCode < 500) return res.status(err.statusCode).json({ message: err.message });
-    console.error("AP AGING SUMMARY REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AP aging summary report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AP AGING SUMMARY REPORT ERROR", "Failed to generate AP aging summary report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9830,22 +9746,14 @@ app.get("/api/reports/ap-payables-and-payments", authenticateToken, authorizePer
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
-    if (partyId) {
-      const [partyRows] = await pool.execute("SELECT company_id FROM general_libraries WHERE id = ?", [partyId]);
-      if (!partyRows.length || partyRows[0].company_id !== companyId) {
-        return res.status(404).json({ message: "Party not found" });
-      }
-    }
+    // C2.5-1: company + branch visibility; a hidden party answers exactly like an unknown one (404)
+    if (partyId) await assertReportPartyVisible(req.user, { partyId, companyId });
 
     const report = await ApListOfPayablesPaymentsService.getApPayablesAndPayments({ from, to, companyId, partyId });
 
     res.json({ from, to, ...report });
   } catch (err) {
-    console.error("AP LIST OF PAYABLES AND PAYMENTS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AP List of Payables and Payments report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AP LIST OF PAYABLES AND PAYMENTS REPORT ERROR", "Failed to generate AP List of Payables and Payments report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9881,11 +9789,7 @@ app.get("/api/reports/ap-overdue-accounts", authenticateToken, authorizePermissi
 
     res.json({ asOfDate: reportDate, rows, bucketTotals, parties });
   } catch (err) {
-    console.error("AP LIST OF OVERDUE ACCOUNTS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AP List of Overdue Accounts report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AP LIST OF OVERDUE ACCOUNTS REPORT ERROR", "Failed to generate AP List of Overdue Accounts report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9909,14 +9813,7 @@ app.get("/api/reports/ar-aging", authenticateToken, authorizePermission("REPORTS
 
     res.json({ asOfDate: reportDate, rows, bucketTotals });
   } catch (err) {
-    // An access refusal from the company check (e.g. another company's
-    // companyId -> 403) keeps its own status instead of becoming a 500.
-    if (err.statusCode && err.statusCode < 500) return res.status(err.statusCode).json({ message: err.message });
-    console.error("AR AGING REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AR aging report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AR AGING REPORT ERROR", "Failed to generate AR aging report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9939,14 +9836,7 @@ app.get("/api/reports/ar-aging-summary", authenticateToken, authorizePermission(
 
     res.json({ asOfDate: reportDate, parties });
   } catch (err) {
-    // An access refusal from the company check (e.g. another company's
-    // companyId -> 403) keeps its own status instead of becoming a 500.
-    if (err.statusCode && err.statusCode < 500) return res.status(err.statusCode).json({ message: err.message });
-    console.error("AR AGING SUMMARY REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AR aging summary report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AR AGING SUMMARY REPORT ERROR", "Failed to generate AR aging summary report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -9981,11 +9871,7 @@ app.get("/api/reports/ar-overdue-accounts", authenticateToken, authorizePermissi
 
     res.json({ asOfDate: reportDate, rows, bucketTotals, parties });
   } catch (err) {
-    console.error("AR LIST OF OVERDUE ACCOUNTS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AR List of Overdue Accounts report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AR LIST OF OVERDUE ACCOUNTS REPORT ERROR", "Failed to generate AR List of Overdue Accounts report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10012,10 +9898,8 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
     // partyId is rejected outright rather than just returning an empty set.
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
-    const [partyRows] = await pool.execute("SELECT company_id FROM general_libraries WHERE id = ?", [partyId]);
-    if (!partyRows.length || partyRows[0].company_id !== companyId) {
-      return res.status(404).json({ message: "Party not found" });
-    }
+    // C2.5-1: company + branch visibility; a hidden party answers exactly like an unknown one (404)
+    await assertReportPartyVisible(req.user, { partyId, companyId });
 
     const query =
       type === "AR"
@@ -10200,11 +10084,7 @@ app.get("/api/reports/subsidiary-ledger", authenticateToken, authorizePermission
       ...rows.map((r) => ({ ...r, running_balance: money(opening + (Number(r.running_balance) || 0)) })),
     ]);
   } catch (err) {
-    console.error("SUBSIDIARY LEDGER REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate subsidiary ledger",
-      error: err.message,
-    });
+    sendRouteError(res, err, "SUBSIDIARY LEDGER REPORT ERROR", "Failed to generate subsidiary ledger"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10235,6 +10115,8 @@ app.get("/api/reports/ar-statement-of-accounts", authenticateToken, authorizePer
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
+    // C2.5-1: no code / name unless the user may see the party (hidden = unknown: 404)
+    await assertReportPartyVisible(req.user, { partyId, companyId });
     const [partyRows] = await pool.execute(
       "SELECT company_id, code, name FROM general_libraries WHERE id = ?",
       [partyId]
@@ -10254,11 +10136,7 @@ app.get("/api/reports/ar-statement-of-accounts", authenticateToken, authorizePer
       ...statement,
     });
   } catch (err) {
-    console.error("AR STATEMENT OF ACCOUNTS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AR Statement of Accounts",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AR STATEMENT OF ACCOUNTS REPORT ERROR", "Failed to generate AR Statement of Accounts"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10281,6 +10159,8 @@ app.get("/api/reports/ap-statement-of-accounts", authenticateToken, authorizePer
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
+    // C2.5-1: no code / name unless the user may see the party (hidden = unknown: 404)
+    await assertReportPartyVisible(req.user, { partyId, companyId });
     const [partyRows] = await pool.execute(
       "SELECT company_id, code, name FROM general_libraries WHERE id = ?",
       [partyId]
@@ -10300,11 +10180,7 @@ app.get("/api/reports/ap-statement-of-accounts", authenticateToken, authorizePer
       ...statement,
     });
   } catch (err) {
-    console.error("AP STATEMENT OF ACCOUNTS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AP Statement of Accounts",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AP STATEMENT OF ACCOUNTS REPORT ERROR", "Failed to generate AP Statement of Accounts"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10334,22 +10210,14 @@ app.get("/api/reports/ar-billings-and-collections", authenticateToken, authorize
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
-    if (partyId) {
-      const [partyRows] = await pool.execute("SELECT company_id FROM general_libraries WHERE id = ?", [partyId]);
-      if (!partyRows.length || partyRows[0].company_id !== companyId) {
-        return res.status(404).json({ message: "Party not found" });
-      }
-    }
+    // C2.5-1: company + branch visibility; a hidden party answers exactly like an unknown one (404)
+    if (partyId) await assertReportPartyVisible(req.user, { partyId, companyId });
 
     const report = await ArBillingsCollectionsService.getArBillingsAndCollections({ from, to, companyId, partyId });
 
     res.json({ from, to, ...report });
   } catch (err) {
-    console.error("AR BILLINGS & COLLECTIONS REPORT ERROR:", err.message);
-    res.status(500).json({
-      message: "Failed to generate AR Billings & Collections report",
-      error: err.message,
-    });
+    sendRouteError(res, err, "AR BILLINGS & COLLECTIONS REPORT ERROR", "Failed to generate AR Billings & Collections report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10520,8 +10388,7 @@ app.get("/api/reports/fixed-asset-register", authenticateToken, authorizePermiss
 
     res.json(rows);
   } catch (err) {
-    console.error("FIXED ASSET REGISTER REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate fixed asset register", error: err.message });
+    sendRouteError(res, err, "FIXED ASSET REGISTER REPORT ERROR", "Failed to generate fixed asset register"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10549,8 +10416,7 @@ app.get("/api/reports/fixed-asset-lapsing", authenticateToken, authorizePermissi
 
     res.json({ from, to, rows, grandTotals });
   } catch (err) {
-    console.error("FIXED ASSET LAPSING REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate Fixed Asset Lapsing report", error: err.message });
+    sendRouteError(res, err, "FIXED ASSET LAPSING REPORT ERROR", "Failed to generate Fixed Asset Lapsing report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10717,8 +10583,7 @@ app.get("/api/reports/prepaid-list", authenticateToken, authorizePermission("REP
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
   } catch (err) {
-    console.error("PREPAID LIST REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate list of prepaid accounts", error: err.message });
+    sendRouteError(res, err, "PREPAID LIST REPORT ERROR", "Failed to generate list of prepaid accounts"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10743,8 +10608,7 @@ app.get("/api/reports/lapsed-prepayments", authenticateToken, authorizePermissio
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
   } catch (err) {
-    console.error("LAPSED PREPAYMENTS REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate list of lapsed prepayments", error: err.message });
+    sendRouteError(res, err, "LAPSED PREPAYMENTS REPORT ERROR", "Failed to generate list of lapsed prepayments"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10771,8 +10635,7 @@ app.get("/api/reports/prepayment-lapsing", authenticateToken, authorizePermissio
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
   } catch (err) {
-    console.error("PREPAYMENT LAPSING REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate prepayment lapsing report", error: err.message });
+    sendRouteError(res, err, "PREPAYMENT LAPSING REPORT ERROR", "Failed to generate prepayment lapsing report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -10837,8 +10700,7 @@ app.get("/api/reports/prepaid-subsidiary", authenticateToken, authorizePermissio
         : schedule,
     });
   } catch (err) {
-    console.error("PREPAID SUBSIDIARY REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate prepaid subsidiary report", error: err.message });
+    sendRouteError(res, err, "PREPAID SUBSIDIARY REPORT ERROR", "Failed to generate prepaid subsidiary report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -11264,8 +11126,7 @@ app.get("/api/reports/alphalist", authenticateToken, authorizePermission("REPORT
 
     res.json(rows);
   } catch (err) {
-    console.error("ALPHALIST REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate alphalist report", error: err.message });
+    sendRouteError(res, err, "ALPHALIST REPORT ERROR", "Failed to generate alphalist report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -11362,6 +11223,9 @@ app.get("/api/reports/2307", authenticateToken, authorizePermission("REPORTS.BIR
     // while touching this exact query for the EWT double-count fix.
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
+    // C2.5-1: no payee name / TIN / address unless the user may see the payee
+    // (a hidden branch-only payee answers exactly like an unknown one: 404)
+    await assertReportPartyVisible(req.user, { partyId: supplierId, companyId, notFoundMessage: "Payee not found" });
     const [payeeRows] = await pool.execute(
       `SELECT name, tin, address1, address2, address3, atc_code AS atcCode
        FROM general_libraries WHERE id = ? AND company_id = ?`,
@@ -11448,8 +11312,7 @@ app.get("/api/reports/2307", authenticateToken, authorizePermission("REPORTS.BIR
       ),
     });
   } catch (err) {
-    console.error("2307 REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate 2307 report", error: err.message });
+    sendRouteError(res, err, "2307 REPORT ERROR", "Failed to generate 2307 report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
@@ -11588,8 +11451,7 @@ app.get("/api/reports/ewt-audit", authenticateToken, authorizePermission("REPORT
 
     res.json({ generatedAt: new Date().toISOString(), totalChecked, flaggedCount: flagged.length, flagged });
   } catch (err) {
-    console.error("EWT AUDIT REPORT ERROR:", err.message);
-    res.status(500).json({ message: "Failed to generate EWT audit report", error: err.message });
+    sendRouteError(res, err, "EWT AUDIT REPORT ERROR", "Failed to generate EWT audit report"); // C2.5-1: 4xx keeps its status; no internal detail to the client
   }
 });
 
