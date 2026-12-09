@@ -2,6 +2,10 @@ const pool = require("../db");
 const { postedOnlySql } = require("./reportRecognitionService");
 const ControlAmount = require("./controlAmountService");
 const MemoReversal = require("./memoReversalSql"); // Phase 4F
+// Phase C2.4e: the record behind each row and the company's base currency
+// (display metadata) - additive only; queries and amounts are unchanged.
+const { documentRef } = require("./statementDocumentRef");
+const { getReportBaseCurrency } = require("./reportBaseCurrency");
 const ApReversal = require("./apReversalSql"); // Phase 4F.1
 
 // AP Statement of Accounts (TC-REPORT-015) - the supplier-side mirror of
@@ -127,6 +131,7 @@ async function getApStatementRows({ partyId, from, to, companyId, beginningBalan
     transactionDate: r.transaction_date,
     sourceType: r.source_type,
     referenceNo: r.reference_no,
+    ...documentRef(r.source_type, r.transaction_id),
     dueDate: r.due_date,
     particulars: r.particulars,
     debit: Number(r.debit) || 0,
@@ -140,7 +145,10 @@ async function getApStatementOfAccounts({ partyId, from, to, companyId }) {
   const rows = await getApStatementRows({ partyId, from, to, companyId, beginningBalance });
   const endingBalance = rows.length ? rows[rows.length - 1].runningBalance : beginningBalance;
 
-  return { beginningBalance, rows, endingBalance };
+  // the amounts above are company base-currency amounts
+  const baseCurrency = await getReportBaseCurrency(companyId);
+
+  return { beginningBalance, rows, endingBalance, baseCurrency };
 }
 
 module.exports = { getApStatementOfAccounts, get AP_UNION_SQL() { return apUnionSql(); } };

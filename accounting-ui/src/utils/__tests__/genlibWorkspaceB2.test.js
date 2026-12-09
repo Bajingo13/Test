@@ -142,12 +142,16 @@ describe("summary, trend and quick actions from real statement rows (visual corr
 
   test("quick actions: existing pages only, filtered by the user's permissions; none for other party types", () => {
     const all = () => true;
-    expect(W.quickActionsFor("AR", all).map((a) => a.label)).toEqual(["Invoice List", "Quotation List", "AR Aging", "Statement of Account"]);
-    expect(W.quickActionsFor("AP", all).map((a) => a.path)).toEqual(["/transactions/apv", "/transactions/purchase-order", null, "/reports/ap-statement-of-accounts"]);
-    expect(W.quickActionsFor("AR", (m) => m === "REPORTS.AR").map((a) => a.key)).toEqual(["aging", "statement"]);
+    // Phase C2.4e (owner-authorised): "View Transactions" replaces the plain
+    // Statement of Account tile - it opens THIS party's statement (validated
+    // deep link); its path is built per record, like AR / AP Aging (path null).
+    expect(W.quickActionsFor("AR", all).map((a) => a.label)).toEqual(["Invoice List", "Quotation List", "AR Aging", "View Transactions"]);
+    expect(W.quickActionsFor("AP", all).map((a) => a.path)).toEqual(["/transactions/apv", "/transactions/purchase-order", null, null]);
+    expect(W.quickActionsFor("AR", (m) => m === "REPORTS.AR").map((a) => a.key)).toEqual(["aging", "transactions"]);
+    expect(W.quickActionsFor("AP", (m) => m === "REPORTS.AP").map((a) => a.key)).toEqual(["aging", "transactions"]);
     expect(W.quickActionsFor(null, all)).toEqual([]);
-    // no tile claims to create a document or preselect the party
-    for (const a of [...W.quickActionsFor("AR", all), ...W.quickActionsFor("AP", all)]) expect(a.label).not.toMatch(/^Create|Send Email|View Transactions/);
+    // no tile claims to create a document or send email (no backend support)
+    for (const a of [...W.quickActionsFor("AR", all), ...W.quickActionsFor("AP", all)]) expect(a.label).not.toMatch(/^Create|Send Email/);
   });
 });
 

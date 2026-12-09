@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   CalendarDays,
@@ -46,6 +46,8 @@ import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/Active
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
 import { DISCARD_MESSAGES, cancelAddTarget, recordEditState, sameRecordValues, snapshotRecord } from "./recordEditMode.mjs";
 import { useDiscardConfirm, useUnsavedNavigationGuard } from "../../components/UnsavedChangesDialog";
+import { baseCurrencyConfig, documentLink, statementLink } from "../../utils/statementLinks.mjs";
+import { formatCurrency } from "../../utils/currencyFormat.js";
 import { agingReportLink } from "../../utils/dashboardModel.mjs";
 import {
   PARTY_TYPE_TABS,
@@ -154,8 +156,11 @@ const RECORD_COLUMNS = [
 const COMPANY_KEY = "astrea_genlib_company";
 const NARROW_QUERY = "(max-width: 767px)";
 
-function money(n) {
-  return `₱${Number(n || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Phase C2.4e: amounts are formatted in the company's configured base currency
+// (returned by the statement service with the amounts); never a hard-coded
+// symbol, never a guessed one (unknown -> no symbol).
+function moneyFormatter(config) {
+  return (n) => formatCurrency(Number(n || 0), config);
 }
 
 function localToday() {
@@ -550,7 +555,7 @@ export default function GenLib() {
       }
       if (selectedIdRef.current !== record.id) return; // the user moved on
       // the rows stay for the Documents tab and the 6 / 12 / 24-month trend
-      setStatement({ status: "ready", id: record.id, kind, ...statementSummary(data, { kind, today }), body: { rows: Array.isArray(data.rows) ? data.rows : [], from: data.from, to: data.to } });
+      setStatement({ status: "ready", id: record.id, kind, ...statementSummary(data, { kind, today }), body: { rows: Array.isArray(data.rows) ? data.rows : [], from: data.from, to: data.to }, baseCurrency: data.baseCurrency || null });
     } catch {
       setStatement({ status: "error", id: record.id, message: "Unable to connect" });
     }
@@ -910,6 +915,14 @@ export default function GenLib() {
   const quick = recordLedger ? quickActionsFor(recordLedger, can) : [];
   const stmtReady = statement.status === "ready" && statement.id === selectedRecord?.id;
   const balReady = balance.status === "ready" && balance.id === selectedRecord?.id;
+  // Phase C2.4e: the company base currency of this record's report figures -
+  // known once the statement (which returns it) has answered for this record
+  const stmtSettled = (statement.status === "ready" || statement.status === "error") && statement.id === selectedRecord?.id;
+  const currency = baseCurrencyConfig(stmtReady ? statement.baseCurrency : null);
+  const money = useMemo(() => moneyFormatter(currency.config), [currency.config.currencySymbol, currency.config.symbolPosition, currency.config.decimalPlaces, currency.config.decimalSeparator, currency.config.thousandSeparator, currency.config.spaceAfterSymbol]); // eslint-disable-line react-hooks/exhaustive-deps
+  const currencyText = currency.known ? `${currency.code} (base currency)` : "currency not identified";
+  // balances wait for the currency so they never change label after showing
+  const balShown = balReady && stmtSettled;
   // Phase C2.4c: trend for the chosen range and the Documents list - both from
   // the statement already loaded for this record (no extra request)
   const trend = useMemo(() => (stmtReady ? billingTrend(statement.body, { kind: statement.kind, today, span: trendSpan }) : null), [stmtReady, statement, today, trendSpan]);
@@ -1527,14 +1540,14 @@ export default function GenLib() {
                     <p className="gl-unavailable">{partyWord} records carry no AR / AP balances.</p>
                   ) : !canSeeBalance ? (
                     <p className="gl-unavailable" data-testid="gl-credit-denied">Needs access to the {recordLedger} reports.</p>
-                  ) : balReady ? (
+                  ) : balShown ? (
                     <>
                       <dl className="gl-stat-grid gl-credit-grid" data-testid="gl-credit">
                         <div data-testid="gl-credit-outstanding"><dt>Outstanding Balance</dt><dd>{money(balance.aging.total)}</dd><small>{balance.aging.documents} open document{balance.aging.documents === 1 ? "" : "s"}</small></div>
                         <div data-testid="gl-credit-overdue"><dt>Overdue Balance</dt><dd className={balance.aging.overdue > 0 ? "gl-amount-warn" : undefined}>{money(balance.aging.overdue)}</dd><small>past due date</small></div>
                         <div data-testid="gl-credit-current"><dt>Not Yet Due</dt><dd>{money(balance.aging.current)}</dd><small>due today or later</small></div>
                       </dl>
-                      <p className="gl-scope-note" data-testid="gl-credit-scope">{scopeText ? `${scopeText} · ` : ""}Posted {recordLedger} documents as of {displayDate(balance.aging.asOf || today).date}, base currency.</p>
+                      <p className="gl-scope-note" data-testid="gl-credit-scope">{scopeText ? `${scopeText} · ` : ""}Posted {recordLedger} documents as of {displayDate(balance.aging.asOf || today).date}, {currencyText}.</p>
                       <p className="gl-muted gl-credit-note" data-testid="gl-credit-unavailable">Credit limit, available credit and risk rating are not recorded for parties.</p>
                     </>
                   ) : (
@@ -1618,7 +1631,7 @@ export default function GenLib() {
                   <p className="gl-unavailable" data-testid="gl-docs-denied">Needs access to the {recordLedger} reports.</p>
                 ) : stmtReady ? (
                   <>
-                    <p className="gl-scope-note" data-testid="gl-docs-scope">{scopeText ? `${scopeText} · ` : ""}Statement of Account, {docWindow} · posted only · base currency.</p>
+                    <p className="gl-scope-note" data-testid="gl-docs-scope">{scopeText ? `${scopeText} · ` : ""}Statement of Account, {docWindow} · posted only · {currencyText}.</p>
                     {documents.length ? (
                       <div className="gl-docs-wrap" tabIndex={0} role="region" aria-label="Posted accounting documents">
                         <table className="gl-docs" data-testid="gl-docs">
@@ -1639,7 +1652,10 @@ export default function GenLib() {
                               <tr key={d.key} data-testid="gl-doc-row">
                                 <td>{displayDate(d.date).date}</td>
                                 <td>{d.type}</td>
-                                <td className="gl-docs-ref">{d.reference}</td>
+                                <td className="gl-docs-ref">
+                                  {/* Phase C2.4e: the genuine record (id from the statement service), only with that module's VIEW */}
+                                  {documentLink(d, can) ? <Link to={documentLink(d, can)} className="gl-docs-link" data-testid="gl-doc-link">{d.reference}</Link> : d.reference}
+                                </td>
                                 <td className="gl-docs-particulars" title={d.particulars || undefined}>{d.particulars || "-"}</td>
                                 <td>{d.dueDate ? displayDate(d.dueDate).date : "-"}</td>
                                 <td className="gl-num">{d.charge ? money(d.charge) : "-"}</td>
@@ -1675,15 +1691,15 @@ export default function GenLib() {
                       key={a.key}
                       type="button"
                       className={`gl-quick gl-quick--${a.tone}`}
-                      onClick={() => goTo(a.key === "aging" ? agingReportLink({ kind: recordLedger, asOf: today, companyId }) : a.path)}
+                      onClick={() => goTo(a.key === "aging" ? agingReportLink({ kind: recordLedger, asOf: today, companyId }) : a.key === "transactions" ? statementLink({ kind: recordLedger, companyId, partyId: selectedRecord?.id }) : a.path)}
                       data-testid={`gl-quick-${a.key}`}
                     >
-                      {a.key === "aging" ? <CalendarDays size={18} aria-hidden="true" /> : a.key === "statement" ? <ClipboardList size={18} aria-hidden="true" /> : a.key === "po" ? <ShoppingCart size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}
+                      {a.key === "aging" ? <CalendarDays size={18} aria-hidden="true" /> : a.key === "transactions" ? <ClipboardList size={18} aria-hidden="true" /> : a.key === "po" ? <ShoppingCart size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}
                       <span>{a.label}</span>
                     </button>
                   ))}
                 </div>
-                <p className="gl-quick-note">Opens the page for this company; choose the {recordLedger === "AR" ? "customer" : "supplier"} there.</p>
+                <p className="gl-quick-note">View Transactions opens this {recordLedger === "AR" ? "customer" : "supplier"}'s statement.</p>
               </>
             ) : (
               <p className="gl-muted">{mode === "add" ? "Save the record first." : recordLedger ? "You have no access to the related pages." : `No transaction shortcuts for ${partyWord.toLowerCase()} records.`}</p>
@@ -1704,11 +1720,11 @@ export default function GenLib() {
                 </div>
                 <div data-testid="gl-balance">
                   <dt>Outstanding {ledger}</dt>
-                  <dd>{balReady ? money(balance.total) : balance.status === "error" ? "Unavailable" : "..."}</dd>
+                  <dd>{balShown ? money(balance.total) : balance.status === "error" ? "Unavailable" : "..."}</dd>
                 </div>
                 <div data-testid="gl-sum-docs">
                   <dt>Open Documents</dt>
-                  <dd>{balReady ? balance.documents : "..."}</dd>
+                  <dd>{balShown ? balance.documents : "..."}</dd>
                 </div>
                 <div data-testid="gl-sum-since">
                   <dt>{partyWord} Since</dt>
@@ -1739,7 +1755,7 @@ export default function GenLib() {
             {ledger && canSeeBalance && stmtReady && trend ? (
               <>
                 {scopeText ? <p className="gl-scope-note" data-testid="gl-trend-scope">{scopeText}</p> : null}
-                <TrendBars months={trend.months} label={billedWord} span={trend.span} />
+                <TrendBars months={trend.months} label={billedWord} span={trend.span} money={money} />
                 <dl className="gl-trend-foot" data-testid="gl-trend-foot">
                   <div><dt>{billedWord} ({trend.span} mo)</dt><dd>{money(trend.total)}</dd></div>
                   <div>
@@ -1905,7 +1921,7 @@ function GlSection({ id, icon: Icon, title, sub, narrow, collapsed, onToggle, cl
 // 12 monthly bars (one series: the title names it, no legend). Each bar is
 // focusable and named; hover / focus shows its value; a table view is provided
 // for screen readers.
-function TrendBars({ months, label, span = 12 }) {
+function TrendBars({ months, label, span = 12, money }) {
   const [active, setActive] = useState(null);
   const max = Math.max(0, ...months.map((m) => m.total));
   const top = niceCeiling(max);

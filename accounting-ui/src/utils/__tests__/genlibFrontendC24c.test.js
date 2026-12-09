@@ -143,8 +143,11 @@ describe("GenLib.jsx - C2.4c wiring", () => {
     expect(css).toMatch(/\.gl-page \.gl-trend-chart\[data-span="24"\] \.gl-trend-bars \{\s*grid-template-columns: repeat\(24, minmax\(0, 1fr\)\);/);
   });
 
-  test("View Transactions is not added (the Statement page cannot take a party from the URL)", () => {
-    expect(gl).toMatch(/Opens the page for this company; choose the \{recordLedger === "AR" \? "customer" : "supplier"\} there\./);
-    expect(gl).not.toMatch(/View Transactions/);
+  // Phase C2.4e (owner-authorised): the Statement pages now accept a validated
+  // ?companyId=&partyId= deep link, so View Transactions opens THIS party's
+  // statement (statementLinksC24e.test.js covers the validation).
+  test("View Transactions opens this party's statement (C2.4e deep link)", () => {
+    expect(gl).toMatch(/<p className="gl-quick-note">View Transactions opens this \{recordLedger === "AR" \? "customer" : "supplier"\}'s statement\.<\/p>/);
+    expect(gl).toMatch(/a\.key === "transactions" \? statementLink\(\{ kind: recordLedger, companyId, partyId: selectedRecord\?\.id \}\)/);
   });
 });

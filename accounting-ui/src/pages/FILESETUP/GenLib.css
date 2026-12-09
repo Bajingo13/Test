@@ -2367,3 +2367,19 @@
   align-items: center;
   margin: 0;
 }
+
+/* Phase C2.4e: Documents tab - link to the genuine accounting record */
+.gl-page .gl-docs .gl-docs-link {
+  color: #2563eb;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.gl-page .gl-docs .gl-docs-link:hover,
+.gl-page .gl-docs .gl-docs-link:focus-visible {
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .gl-page .gl-docs .gl-docs-link {
+  color: #93c5fd;
+}

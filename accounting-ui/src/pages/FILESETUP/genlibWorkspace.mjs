@@ -230,20 +230,22 @@ export function compactAmount(n) {
   return `${sign}${Math.round(v)}`;
 }
 
-// Quick Actions: plain navigation to existing pages the user may open. None of
-// these pages accepts a party from the URL, so no tile claims to preselect one.
+// Quick Actions: navigation to existing pages the user may open. Only "View
+// Transactions" opens a page for THIS party (the Statement of Accounts deep
+// link, validated by that page - Phase C2.4e); the others open for the company.
 const QUICK = {
   AR: [
     { key: "invoices", label: "Invoice List", path: "/transactions/invoice", perm: ["TRANSACTIONS.INVOICE", "VIEW"], tone: "green" },
     { key: "quotations", label: "Quotation List", path: "/transactions/quotation", perm: ["TRANSACTIONS.QUOTATION", "VIEW"], tone: "blue" },
     { key: "aging", label: "AR Aging", path: null, perm: ["REPORTS.AR", "VIEW"], tone: "violet" },
-    { key: "statement", label: "Statement of Account", path: "/reports/ar-statement-of-accounts", perm: ["REPORTS.AR", "VIEW"], tone: "orange" },
+    // Phase C2.4e: opens THIS customer's Statement of Accounts (statementLink)
+    { key: "transactions", label: "View Transactions", path: null, perm: ["REPORTS.AR", "VIEW"], tone: "orange" },
   ],
   AP: [
     { key: "apv", label: "APV List", path: "/transactions/apv", perm: ["TRANSACTIONS.APV", "VIEW"], tone: "green" },
     { key: "po", label: "Purchase Orders", path: "/transactions/purchase-order", perm: ["TRANSACTIONS.PURCHASE_ORDER", "VIEW"], tone: "blue" },
     { key: "aging", label: "AP Aging", path: null, perm: ["REPORTS.AP", "VIEW"], tone: "violet" },
-    { key: "statement", label: "Statement of Account", path: "/reports/ap-statement-of-accounts", perm: ["REPORTS.AP", "VIEW"], tone: "orange" },
+    { key: "transactions", label: "View Transactions", path: null, perm: ["REPORTS.AP", "VIEW"], tone: "orange" },
   ],
 };
 
@@ -360,7 +362,7 @@ export function documentTypeLabel(sourceType) {
 // accounts already loaded (exact partyId, company, branch scope and REPORTS.AR
 // / AP enforced by the server), newest first. `charge` raises the balance owed
 // (AR debit / AP credit), `settlement` lowers it; `balance` is the statement's
-// own running balance. Read-only: the statement carries no record ids.
+// own running balance. Rows carry the statement's record reference (C2.4e).
 export function statementDocuments(body, kind) {
   const rows = Array.isArray(body?.rows) ? body.rows : [];
   const ar = kind !== "AP";
@@ -376,6 +378,9 @@ export function statementDocuments(body, kind) {
       charge: ar ? Number(r.debit) || 0 : Number(r.credit) || 0,
       settlement: ar ? Number(r.credit) || 0 : Number(r.debit) || 0,
       balance: Number(r.runningBalance) || 0,
+      // Phase C2.4e: the genuine record behind the row (statement service), or null
+      documentModule: r.documentModule || null,
+      transactionId: r.transactionId ?? null,
     }))
     .sort((a, b) => (a.date === b.date ? b.order - a.order : a.date < b.date ? 1 : -1));
 }

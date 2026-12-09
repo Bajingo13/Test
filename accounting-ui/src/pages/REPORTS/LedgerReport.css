@@ -358,3 +358,28 @@
     overflow: visible;
   }
 }
+
+/* Phase C2.4e: Statement of Accounts - company base-currency note and record links */
+.lgr-page .lgr-currency-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.lgr-page .lgr-doc-link {
+  color: #2563eb;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.lgr-page .lgr-doc-link:hover,
+.lgr-page .lgr-doc-link:focus-visible {
+  text-decoration: underline;
+}
+
+@media print {
+  .lgr-page .lgr-doc-link {
+    color: inherit;
+    font-weight: inherit;
+  }
+}
