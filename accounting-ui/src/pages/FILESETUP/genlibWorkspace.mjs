@@ -20,6 +20,36 @@ export function typeLabel(type, { plural = false } = {}) {
   return plural ? t.label : t.one;
 }
 
+// Phase C2.4a: the name field's label follows the record's party type
+// ("Customer Name", "Supplier Name", ...); "Other" and unknown types read
+// "Party Name". Only the label changes - the stored field is still `name`.
+export function nameLabelFor(type) {
+  const t = PARTY_TYPE_TABS.find((x) => x.key === String(type || "").toUpperCase());
+  return t && t.key !== "OTHER" ? `${t.one} Name` : "Party Name";
+}
+
+// Phase C2.4a: the summary scope line - the branch the summary's report
+// requests were scoped to (the X-Active-Branch header). A specific branch ->
+// "Branch: <label>"; the aggregate -> "Scope: <its label>"; no label -> "".
+export function branchScopeText({ activeBranchId = null, label = "" } = {}) {
+  const name = String(label || "").trim();
+  if (!name) return "";
+  return activeBranchId ? `Branch: ${name}` : `Scope: ${name}`;
+}
+
+// Phase C2.4a: roving tab-strip keys (WAI-ARIA tabs pattern) - the tab key to
+// activate for a key press, or null when the key is not a tab-navigation key.
+export function nextTabKey(keys, current, key) {
+  const list = Array.isArray(keys) ? keys : [];
+  if (!list.length) return null;
+  const i = Math.max(0, list.indexOf(current));
+  if (key === "ArrowRight") return list[(i + 1) % list.length];
+  if (key === "ArrowLeft") return list[(i - 1 + list.length) % list.length];
+  if (key === "Home") return list[0];
+  if (key === "End") return list[list.length - 1];
+  return null;
+}
+
 // Counts per type over the records the user can see (never invented).
 export function typeCounts(records) {
   const out = { total: 0 };

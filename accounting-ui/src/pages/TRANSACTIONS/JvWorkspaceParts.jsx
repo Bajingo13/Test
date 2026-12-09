@@ -1,12 +1,20 @@
 // Test Case 1 Phase C1 - parts shared by the Journal Voucher list and entry
 // workspaces: page header (breadcrumb, title, decorative art), KPI cards and
 // the company picker (only shown to users with access to several companies).
-import { AlertTriangle, BarChart3, Ban, Building2, CheckCircle2, ChevronRight, FileText, Home } from "lucide-react";
+import { AlertTriangle, BarChart3, Ban, Building2, CheckCircle2, ChevronLeft, ChevronRight, FileText, Home } from "lucide-react";
 import { compactMoney } from "./jvWorkspace.mjs";
 import "./JvWorkspace.css";
 
-// Decorative mountain art (the references' header banner). No text: the
-// slogans in the references are promotional copy, not system information.
+// Phase C2.4a: the references' banner slogans, restored as decorative text on
+// the art (aria-hidden - not system information). Only wording that makes no
+// claim about the product is used; the entry reference's "AstreaBlue ERP /
+// Your Growth Partner" tag is left out (this product is not an ERP).
+export const JV_SLOGANS = Object.freeze({
+  list: Object.freeze(["Accurate Records", "Stronger Decisions"]),
+  entry: Object.freeze(["Turning Numbers", "Into Brighter Opportunities"]),
+});
+
+// Decorative mountain art (the references' header banner).
 function HeaderArt() {
   return (
     <svg className="jv-header-art" viewBox="0 0 440 76" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
@@ -28,15 +36,24 @@ function HeaderArt() {
   );
 }
 
-export function JvPageHeader({ title, description, crumb, actions = null }) {
+// onBack (entry only): the same handler as the action bar's Cancel / Back to
+// List button - returns to the JV list; slogan: one of JV_SLOGANS.
+export function JvPageHeader({ title, description, crumb, actions = null, onBack = null, slogan = null }) {
   return (
     <header className="jv-header" data-testid="jv-header">
-      <nav className="jv-crumbs" aria-label="Breadcrumb">
-        <Home className="jv-crumb-home" aria-hidden="true" />
-        <span>Accounting</span>
-        <ChevronRight className="jv-crumb-sep" aria-hidden="true" />
-        <span aria-current="page">{crumb}</span>
-      </nav>
+      <div className="jv-crumb-row">
+        {onBack ? (
+          <button type="button" className="jv-header-back" onClick={onBack} aria-label="Back to journal voucher list" title="Back to journal voucher list" data-testid="jv-header-back">
+            <ChevronLeft aria-hidden="true" />
+          </button>
+        ) : null}
+        <nav className="jv-crumbs" aria-label="Breadcrumb">
+          <Home className="jv-crumb-home" aria-hidden="true" />
+          <span>Accounting</span>
+          <ChevronRight className="jv-crumb-sep" aria-hidden="true" />
+          <span aria-current="page">{crumb}</span>
+        </nav>
+      </div>
       <div className="jv-header-main">
         <span className="jv-header-tile" aria-hidden="true">
           <FileText />
@@ -47,6 +64,11 @@ export function JvPageHeader({ title, description, crumb, actions = null }) {
         </div>
         {actions ? <div className="jv-header-actions">{actions}</div> : null}
         <HeaderArt />
+        {slogan?.length ? (
+          <p className="jv-header-slogan" aria-hidden="true" data-testid="jv-header-slogan">
+            {slogan.map((line) => <span key={line}>{line}</span>)}
+          </p>
+        ) : null}
       </div>
     </header>
   );

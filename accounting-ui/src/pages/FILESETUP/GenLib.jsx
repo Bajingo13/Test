@@ -26,6 +26,11 @@ import {
   Trash2,
   Upload,
   UserRound,
+  Users,
+  Truck,
+  IdCard,
+  Handshake,
+  Building2,
   Wallet,
   Zap,
 } from "lucide-react";
@@ -43,7 +48,9 @@ import {
   PARTY_TYPE_TABS,
   typeLabel,
   typeCounts,
-  initialsOf,
+  nameLabelFor,
+  branchScopeText,
+  nextTabKey,
   ledgerForType,
   openBalanceFromAging,
   chooseCompany,
@@ -69,6 +76,20 @@ const PARTY_TYPES = [
   "AFFILIATE",
   "BRANCH",
   "OTHER",
+];
+
+// Phase C2.4a: the identity card shows an icon for the record's actual party
+// type (as in the reference) instead of initials.
+const PARTY_TYPE_ICONS = { CUSTOMER: Users, SUPPLIER: Truck, EMPLOYEE: IdCard, AFFILIATE: Handshake, BRANCH: Building2 };
+function PartyTypeIcon({ type, size = 28 }) {
+  const Icon = PARTY_TYPE_ICONS[String(type || "").toUpperCase()] || UserRound;
+  return <Icon size={size} aria-hidden="true" />;
+}
+
+const RECORD_TABS = [
+  ["main", "Main Information"],
+  ["additional", "Additional Information"],
+  ["billing", "Billing & Tax"],
 ];
 
 const STATUS_OPTIONS = ["ACTIVE", "INACTIVE"];
@@ -187,6 +208,25 @@ export default function GenLib() {
   const [mode, setMode] = useState("view");
   // System-wide Active Branch: switching branch with unsaved changes asks first.
   useActiveBranchDirtyGuard("genlib-form", mode === "add" || mode === "edit");
+  // Phase C2.4a: on phones the action bar is fixed to the bottom of the
+  // screen. A control that receives focus (keyboard Tab, a validation error,
+  // a text area revealing its caret) is scrolled clear of the bar - browsers
+  // reveal a text control by its caret, which ignores CSS scroll-margin.
+  useEffect(() => {
+    function onFocusIn(e) {
+      const bar = document.querySelector(".gl-page .gl-ws-actions");
+      const t = e.target;
+      if (!bar || !(t instanceof HTMLElement) || bar.contains(t) || !t.closest(".gl-page")) return;
+      if (getComputedStyle(bar).position !== "fixed") return;
+      requestAnimationFrame(() => {
+        const barTop = bar.getBoundingClientRect().top;
+        const r = t.getBoundingClientRect();
+        if (r.bottom > barTop - 8) window.scrollBy({ top: Math.min(r.bottom - barTop + 16, Math.max(r.top - 8, 0)), left: 0 });
+      });
+    }
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("main");
   const [form, setForm] = useState(EMPTY_FORM);
@@ -778,6 +818,10 @@ export default function GenLib() {
   const shownType = isDirty ? form.type : selectedRecord?.type || typeFilter;
   const created = displayDate(form.createdAt);
   const partyWord = typeLabel(selectedRecord?.type || form.type) || "Party";
+  // the form's own type (follows the Type field while editing); "Other" -> "party"
+  const partyNoun = ["CUSTOMER", "SUPPLIER", "EMPLOYEE", "AFFILIATE", "BRANCH"].includes(String(form.type || "").toUpperCase()) ? typeLabel(form.type).toLowerCase() : "party";
+  // Phase C2.4a: which branch the summary / trend report requests were scoped to
+  const scopeText = branchScopeText({ activeBranchId: activeBranch.activeBranchId, label: activeBranch.label });
   const quick = recordLedger ? quickActionsFor(recordLedger, can) : [];
   const stmtReady = statement.status === "ready" && statement.id === selectedRecord?.id;
   const balReady = balance.status === "ready" && balance.id === selectedRecord?.id;
@@ -900,11 +944,13 @@ export default function GenLib() {
 
       {/* ---- identity card (full width) with the compact record selector ---- */}
       <section className="gl-identity" data-testid="gl-identity" aria-label="Selected record">
-        <span className="gl-avatar" aria-hidden="true">{mode === "add" ? <Plus size={24} /> : initialsOf(form.name, form.code)}</span>
+        <span className="gl-avatar" aria-hidden="true" data-testid="gl-avatar" data-party-type={mode === "add" ? "NEW" : String(form.type || "").toUpperCase()}>
+          {mode === "add" ? <Plus size={24} /> : <PartyTypeIcon type={form.type} size={28} />}
+        </span>
         <div className="gl-identity-main">
           <div className="gl-identity-code">{mode === "add" ? "New record" : form.code || "-"}</div>
           <div className="gl-identity-line">
-            <span className="gl-identity-name">{mode === "add" ? (form.name || "Not saved yet") : form.name || (loading ? "Loading..." : "No record selected")}</span>
+            <span className="gl-identity-name" title={form.name || undefined}>{mode === "add" ? (form.name || "Not saved yet") : form.name || (loading ? "Loading..." : "No record selected")}</span>
             {form.id || mode === "add" ? <span className="gl-type-pill">{typeLabel(form.type)}</span> : null}
             {mode === "view" && form.id ? (
               <span className={`gl-status-badge gl-status-badge--${badge.tone}`} data-testid="gl-status-badge">
@@ -1066,19 +1112,25 @@ export default function GenLib() {
         <section className="gl-ws-main" aria-label="Record">
           {/* ---- tab strip (its own card, as in the reference) ---- */}
           <div className="gl-tabs gl-tabstrip" role="tablist" aria-label="Record details">
-            {[
-              ["main", "Main Information"],
-              ["additional", "Additional Information"],
-              ["billing", "Billing & Tax"],
-            ].map(([key, label]) => (
+            {RECORD_TABS.map(([key, label]) => (
               <button
                 key={key}
                 id={`gl-tab-${key}`}
                 role="tab"
                 aria-selected={activeTab === key}
                 aria-controls={`gl-panel-${key}`}
+                tabIndex={activeTab === key ? 0 : -1}
                 className={activeTab === key ? "gl-tab active" : "gl-tab"}
-                onClick={() => setActiveTab(key)}
+                onClick={(e) => { setActiveTab(key); e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }}
+                onKeyDown={(e) => {
+                  const next = nextTabKey(RECORD_TABS.map(([k]) => k), key, e.key);
+                  if (!next) return;
+                  e.preventDefault();
+                  setActiveTab(next);
+                  const el = document.getElementById(`gl-tab-${next}`);
+                  el?.focus();
+                  el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+                }}
                 type="button"
               >
                 {label}
@@ -1088,7 +1140,7 @@ export default function GenLib() {
 
           {activeTab === "main" && (
             <div className="tab-panel" role="tabpanel" id="gl-panel-main" aria-labelledby="gl-tab-main">
-              <GlSection {...sectionProps("basic")} icon={UserRound} title="Basic Information" sub="Enter the basic details for this party.">
+              <GlSection {...sectionProps("basic")} icon={UserRound} title="Basic Information" sub={`Enter the basic details for this ${partyNoun}.`}>
                 <div className="gl-grid gl-grid-3">
                   <div className="field">
                     <label htmlFor="gl-code">
@@ -1109,7 +1161,7 @@ export default function GenLib() {
 
                   <div className="field field-span-2">
                     <label htmlFor="gl-name">
-                      Name <span className="fs-required" aria-hidden="true">*</span>
+                      {nameLabelFor(form.type)} <span className="fs-required" aria-hidden="true">*</span>
                     </label>
                     <AutoResizeTextarea
                       id="gl-name"
@@ -1170,7 +1222,7 @@ export default function GenLib() {
                 </div>
               </GlSection>
 
-              <GlSection {...sectionProps("address")} icon={MapPin} title="Address Information" sub="Enter the party's address details.">
+              <GlSection {...sectionProps("address")} icon={MapPin} title="Address Information" sub={`Enter the ${partyNoun}'s address details.`}>
                 <div className="gl-grid">
                   <div className="field">
                     <label htmlFor="gl-address1">Address Line 1</label>
@@ -1466,6 +1518,8 @@ export default function GenLib() {
             {!selectedRecord || isDirty ? (
               <p className="gl-muted">{isDirty ? "Save the record to see its summary." : "Select a record."}</p>
             ) : ledger && canSeeBalance ? (
+              <>
+              {scopeText ? <p className="gl-scope-note" data-testid="gl-sum-scope">{scopeText} · posted amounts only</p> : null}
               <dl className="gl-summary-grid">
                 <div data-testid="gl-sum-billed">
                   <dt>{billedWord} (YTD)</dt>
@@ -1484,6 +1538,7 @@ export default function GenLib() {
                   <dd>{displayDate(selectedRecord.startDate || selectedRecord.createdAt).date}</dd>
                 </div>
               </dl>
+              </>
             ) : (
               <dl className="gl-summary-grid">
                 {getRecordDetails(selectedRecord).filter((d) => ["Type", "Branch", "Status", "Start Date"].includes(d.label)).map((d) => (
@@ -1500,6 +1555,7 @@ export default function GenLib() {
             </div>
             {ledger && canSeeBalance && stmtReady ? (
               <>
+                {scopeText ? <p className="gl-scope-note" data-testid="gl-trend-scope">{scopeText}</p> : null}
                 <TrendBars months={statement.months} label={billedWord} />
                 <dl className="gl-trend-foot">
                   <div><dt>{billedWord} (12 mo)</dt><dd>{money(statement.last12)}</dd></div>

@@ -4731,3 +4731,40 @@
 .dashboard-page .dx-ref-revenueTrend .dx-chart {
   overflow: visible;
 }
+
+/* Phase C2.4a: aging bucket labels / amounts in narrower AR / AP cards.
+   - the visible label (non-breaking text) stays on ONE line - it used to
+     wrap to "1 - 30 / Days" at 1440px and below;
+   - the bucket button's -6px side margins (a wider hover area) no longer
+     take 12px from the label;
+   - the colour dot never shrinks to nothing beside a long amount;
+   - when five buckets cannot fit one row with full labels (a narrow card),
+     they flow into three columns instead of truncating; the full label and
+     amount also stay in each bucket's title / accessible name. */
+.dashboard-page .dx-aging {
+  container-type: inline-size;
+  container-name: dxaging;
+}
+
+.dashboard-page .dx-buckets .dx-dot {
+  flex: none;
+}
+
+.dashboard-page .dx-buckets .dx-bucket-button {
+  width: calc(100% + 12px);
+}
+
+.dashboard-page .dx-buckets .dx-bucket-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@container dxaging (max-width: 380px) {
+  .dashboard-page .dx-aging .dx-buckets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 10px;
+  }
+}

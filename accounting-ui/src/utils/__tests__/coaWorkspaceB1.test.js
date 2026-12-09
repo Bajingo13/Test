@@ -76,9 +76,15 @@ describe("COA.jsx - the owner's workspace, real data and real actions only", () 
     expect(coa).toMatch(/onClick=\{\(\) => setClassFilter\(c\.key === "ALL" \? "" : classFilter === c\.key \? "" : c\.key\)\}/);
   });
 
-  test("table: real columns only (no invented account type / status / normal balance), sortable code + title headers", () => {
+  // Phase C2.4a (owner-authorised): "Account Type" is now shown from the
+  // account's stored Group Code, and Normal Balance appears only as the literal
+  // "Not configured" (never derived). Status / normal-balance values stay
+  // uninvented - see utils/__tests__/uiFidelityC24a.test.js.
+  test("table: real columns only (no invented status / normal balance), sortable code + title headers", () => {
     expect(coa).toMatch(/\{ key: "branchName", label: "Branch" \}/);
-    expect(coa).not.toMatch(/Account Type|Normal Balance|label: "Status"/);
+    expect(coa).not.toMatch(/label: "Status"/);
+    expect(coa).toMatch(/\{ key: "accountType", label: "Account Type" \}/);
+    expect((coa.match(/Normal Balance/g) || []).length).toBe((coa.match(/\{ label: "Normal Balance", value: "Not configured" \}/g) || []).length + (coa.match(/\/\/[^\n]*Normal Balance/g) || []).length);
     expect(coa).toMatch(/aria-sort=\{col\.sort \? sortDir\(col\.sort\) : undefined\}/);
     expect(coa).toMatch(/onClick=\{\(\) => setSortKey\(\(k\) => toggleSortKey\(k, col\.sort\)\)\}/);
   });
@@ -140,9 +146,12 @@ describe("COA visual correction (TEST CASE 1 p.19, 1476x955)", () => {
     expect(coa).toMatch(/\{canDeletePerm \? \(\s*<button type="button" className="btn btn-ghost coa-menu-danger" onClick=\{\(\) => deleteAccount\(account\)\} data-testid="coa-row-delete">/);
     expect(coa).toMatch(/async function handleDelete\(\) \{\s*if \(!form\.id\) return;\s*await deleteAccount\(form\);/);
   });
-  test("no invented columns or tabs: the reference's Account Type / Normal Balance / Status / By Report Section are not shown", () => {
-    expect(coa).not.toMatch(/Account Type|Normal Balance|label: "Status"|By Report Section|By Account Type/);
-    expect((coa.match(/role="tab"/g) || []).length).toBe(2);
+  // Phase C2.4a (owner-authorised): the reference's four tabs, each a real
+  // grouping of stored data (class / Group Code / Group Code -> Report Section).
+  test("no invented columns or tabs: no Status column; the four reference tabs come from stored data", () => {
+    expect(coa).not.toMatch(/label: "Status"/);
+    expect((coa.match(/role="tab"/g) || []).length).toBe(1); // one tab button, rendered per COA_VIEW_TABS entry
+    expect(coa).toMatch(/\{COA_VIEW_TABS\.map\(\(t\) => \(/);
   });
   test("reference geometry: content-proportioned cards, 38px actions, 24px rows, 25px sticky header, 336px details filling the page", () => {
     expect(block).toMatch(/grid-template-columns: minmax\(0, 190fr\) minmax\(0, 171fr\) minmax\(0, 173fr\) minmax\(0, 194fr\) minmax\(0, 218fr\) minmax\(0, 208fr\);/);

@@ -901,9 +901,20 @@
   background: currentColor;
 }
 
+/* Phase C2.4a: the identity card takes the page's width and never sets it -
+   its nowrap row (avatar, name, meta with the Owning Branch select, record
+   finder) used to widen the whole page past the viewport (1432px: +12px,
+   1280px: +164px, 1190px: +106px). */
+.gl-page .gl-identity {
+  contain: inline-size;
+}
+
 .gl-page .gl-identity-meta {
   display: flex;
-  flex: 0 0 auto;
+  /* Phase C2.4a: may shrink (was 0 0 auto) - a long Owning Branch option
+     widened the page past the viewport at 1432px */
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: stretch;
   margin: 0;
 }
@@ -945,9 +956,13 @@
   color: var(--text-secondary);
 }
 
+.gl-page .gl-identity-meta dd {
+  min-width: 0;
+}
+
 .gl-page .gl-identity-meta select {
   width: auto;
-  min-width: 120px;
+  min-width: 0;
   max-width: 200px;
   height: 26px;
   min-height: 0;
@@ -1259,6 +1274,29 @@
 [data-theme="dark"] .gl-page .gl-tabstrip .gl-tab.active {
   border-bottom-color: #60a5fa;
   color: #93c5fd;
+}
+
+/* Phase C2.4a: the strip is ONE scrollable row at every width. The generic
+   .gl-tabs rule above wraps, which pushed "Billing & Tax" onto a hidden
+   second line inside the fixed-height strip on phones. */
+.gl-page .gl-tabstrip {
+  flex-wrap: nowrap;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+.gl-page .gl-tabstrip .gl-tab {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+/* the branch the summary / trend figures were requested for */
+.gl-page .gl-scope-note {
+  margin: -2px 0 8px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-secondary);
 }
 
 /* section cards */
@@ -1866,6 +1904,10 @@
 
   .gl-page .gl-ws-header {
     position: static;
+    /* Phase C2.4a: no stacking context here on phones (a flex item with a
+       z-index makes one even when static) - the fixed action bar below then
+       layers at 45, above the notice (44) */
+    z-index: auto;
   }
 
   /* starts after the shell's collapsed sidebar rail (Sidebar.css: 64px; 60px
@@ -1917,6 +1959,10 @@
     bottom: 76px;
     right: 12px;
     width: calc(100vw - 64px - 24px);
+    /* Phase C2.4a: below the action bar's layer (45) - the bar's More / Save
+       menus open upward over the notice instead of under it, so "Discard
+       Changes" stays clickable while a validation message is shown */
+    z-index: 44;
   }
 
   .gl-page .gl-identity {
@@ -2017,6 +2063,19 @@
 
   .gl-page .gl-tabstrip .gl-tab {
     height: 42px;
+  }
+
+  /* Phase C2.4a: a control reached by keyboard / focus is scrolled clear of
+     the fixed bottom action bar (61px + safe area), never left beneath it */
+  .gl-page .gl-ws-main input,
+  .gl-page .gl-ws-main select,
+  .gl-page .gl-ws-main textarea,
+  .gl-page .gl-ws-main button,
+  .gl-page .gl-ws-main .field,
+  .gl-page .gl-ws-side button,
+  .gl-page .gl-ws-side a,
+  .gl-page .gl-field-error {
+    scroll-margin-bottom: 96px;
   }
 }
 

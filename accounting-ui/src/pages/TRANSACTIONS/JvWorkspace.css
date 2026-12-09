@@ -198,6 +198,75 @@
   height: 81px;
 }
 
+/* Phase C2.4a: the references' banner slogan, over the left part of the art */
+.jv-ws .jv-header-slogan {
+  position: absolute;
+  top: -12px;
+  right: 150px;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  color: #1d4fbf;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+[data-theme="dark"] .jv-ws .jv-header-slogan {
+  color: #bfdbfe;
+  text-shadow: 0 0 6px rgba(15, 23, 42, 0.8);
+}
+.jv-ws-list .jv-header-slogan {
+  right: 160px;
+}
+.jv-ws-entry .jv-header-slogan {
+  top: -6px;
+  right: 270px;
+  font-style: italic;
+  font-size: 14px;
+}
+.jv-ws-entry .jv-header-slogan span:last-child {
+  padding-bottom: 4px;
+  border-bottom: 2px solid #3b82f6;
+  align-self: flex-start;
+}
+
+/* Phase C2.4a: back to the JV list (entry header; same handler as Cancel) */
+.jv-ws .jv-crumb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jv-ws .jv-crumb-row .jv-crumbs {
+  margin-bottom: 4px;
+}
+.jv-ws .jv-header-back {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin: -6px 0 -2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--jv-card-border);
+  border-radius: 50%;
+  background: var(--jv-card);
+  color: var(--jv-blue);
+  cursor: pointer;
+}
+.jv-ws .jv-header-back svg {
+  width: 15px;
+  height: 15px;
+}
+.jv-ws .jv-header-back:focus-visible {
+  outline: 2px solid var(--jv-blue);
+  outline-offset: 2px;
+}
+
 /* ---- buttons ----------------------------------------------------------- */
 .jv-ws .jv-btn {
   display: inline-flex;
@@ -923,6 +992,69 @@ button.jv-kpi {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Phase C2.4a: the list table fits its card at the reference width (1432px:
+   ~874px card) - fixed layout with explicit column widths and ellipsis
+   (full text in each cell's title) instead of a 981px table clipping
+   "Prepared For" and "Actions". Below the table's minimum it scrolls inside
+   its own region, with the Actions column kept in view (sticky). */
+.jv-ws-list .jv-table {
+  table-layout: fixed;
+  min-width: 760px;
+}
+.jv-ws-list .jv-table th,
+.jv-ws-list .jv-table td {
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jv-ws-list .jv-table .jv-col-no { width: 15%; }
+.jv-ws-list .jv-table .jv-col-date { width: 88px; }
+.jv-ws-list .jv-table .jv-col-branch { width: 15%; }
+.jv-ws-list .jv-table .jv-col-desc { width: auto; }
+.jv-ws-list .jv-table .jv-col-amt { width: 92px; }
+.jv-ws-list .jv-table .jv-col-status { width: 78px; }
+.jv-ws-list .jv-table .jv-col-party { width: 11%; }
+.jv-ws-list .jv-table .jv-col-actions { width: 58px; }
+.jv-ws-list .jv-td-no,
+.jv-ws-list .jv-td-desc,
+.jv-ws-list .jv-td-party {
+  max-width: none;
+}
+.jv-ws-list .jv-td-no .jv-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jv-ws-list .jv-table .jv-col-actions,
+.jv-ws-list .jv-table .jv-td-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  overflow: visible;
+  background: var(--jv-card);
+  box-shadow: inset 1px 0 0 var(--jv-row-line);
+}
+.jv-ws-list .jv-table th.jv-col-actions {
+  background: var(--jv-head-bg);
+}
+.jv-ws-list .jv-table tbody tr[tabindex]:hover td.jv-td-actions {
+  background: var(--bg-hover, #f6f8fc);
+}
+.jv-ws-list .jv-table tbody tr.is-selected td.jv-td-actions {
+  background: #eaf1fe;
+}
+[data-theme="dark"] .jv-ws-list .jv-table tbody tr.is-selected td.jv-td-actions {
+  background: rgba(59, 130, 246, 0.14);
+}
+.jv-ws-list .jv-table .jv-td-actions .jv-menu-pop {
+  z-index: 40;
+}
+.jv-ws-list .jv-table .jv-menu-pop-fixed {
+  z-index: 60;
+  text-align: left;
+}
 .jv-ws .jv-empty {
   height: 64px;
   color: var(--jv-muted);
@@ -1601,7 +1733,8 @@ button.jv-kpi {
   .jv-ws .jv-header-actions {
     margin-right: 0;
   }
-  .jv-ws .jv-header-art {
+  .jv-ws .jv-header-art,
+  .jv-ws .jv-header-slogan {
     display: none;
   }
   .jv-ws .jv-kpis {
@@ -1615,6 +1748,28 @@ button.jv-kpi {
       "date currency"
       "amount amount"
       "actions actions";
+  }
+}
+/* Phase C2.4a: JV ENTRY at the reference width (image7, 1190px) keeps the
+   summary / workflow / activity rail BESIDE the form, with the header art and
+   slogan, as in the reference; it stacks only below 1180px. JV-only selectors
+   (.jv-ws-entry) - the list and every other module are unaffected. */
+@media (min-width: 1180px) and (max-width: 1279px) {
+  .jv-ws-entry .jv-layout {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .jv-ws-entry .jv-side {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .jv-ws-entry .jv-header-art {
+    display: block;
+    width: 440px;
+  }
+  .jv-ws-entry .jv-header-slogan {
+    display: flex;
+    right: 200px;
   }
 }
 @media (max-width: 900px) {

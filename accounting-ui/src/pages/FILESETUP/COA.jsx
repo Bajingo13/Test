@@ -32,7 +32,7 @@ import { postBulkDelete } from "../../utils/fileSetupBulkDelete";
 import useAuthorizedBranches from "../../hooks/useAuthorizedBranches";
 import { useActiveBranch, useActiveBranchDirtyGuard } from "../../context/ActiveBranchContext";
 import { ownershipLabel, ownershipOptions, ownershipValue, branchIdPayload } from "./branchOwnership.mjs";
-import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText } from "./coaWorkspace.mjs";
+import { CLASS_GROUPS, classCounts, groupAccounts, toggleSortKey, deleteRefusalText, bulkResultText, annotateReportSections, accountTypeText, COA_VIEW_TABS } from "./coaWorkspace.mjs";
 // Phase C2.3: app-wide base textarea styles (formerly inside COA.css). Must
 // stay imported immediately before COA.css - their original cascade position.
 import "../../styles/baseTextarea.css";
@@ -84,6 +84,9 @@ const TABLE_COLUMNS = [
   { key: "code", label: "Code", sort: "code" },
   { key: "title", label: "Account Title", sort: "title" },
   { key: "accountClass", label: "Class" },
+  // Phase C2.4a: the account's Group Code description(s) - the system's
+  // account-type classification (no separate account-type field exists)
+  { key: "accountType", label: "Account Type" },
   { key: "branchName", label: "Branch" },
   { key: "validations", label: "Validation Rules" },
 ];
@@ -124,7 +127,12 @@ export default function COA() {
   // table view (by class / by group code), collapsed groups, row checkboxes.
   const [classFilter, setClassFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
-  const [view, setView] = useState("class");
+  // Phase C2.4a: "all" | "class" | "group" (By Account Type) | "section"
+  const [view, setView] = useState("all");
+  // Phase C2.4a: the Group Code catalog was read (null catalog = unavailable,
+  // never guessed) and the Report Section names (REPORT_SECTIONS VIEW only).
+  const [groupCodesLoaded, setGroupCodesLoaded] = useState(false);
+  const [reportSections, setReportSections] = useState(null);
   const [collapsed, setCollapsed] = useState(() => new Set());
   const [checked, setChecked] = useState(() => new Set());
   const [showFilters, setShowFilters] = useState(false);
@@ -164,6 +172,29 @@ export default function COA() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canViewGroupCodes]);
 
+  // Phase C2.4a: Report Section names for the "By Report Section" tab - read
+  // only with FILESETUP.REPORT_SECTIONS VIEW (otherwise the stored section
+  // code is shown). A failed read is silent: codes are shown instead.
+  const canViewReportSections = can("FILESETUP.REPORT_SECTIONS", "VIEW");
+  useEffect(() => {
+    if (!canViewReportSections) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/report-sections`, { credentials: "include", headers: authHeaders() });
+        if (!res.ok) {
+          handleAuthError(res.status);
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (!cancelled && Array.isArray(data)) setReportSections(data);
+      } catch {
+        /* codes are shown instead of names */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [canViewReportSections]);
+
   useEffect(() => {
     setAccounts((prev) => sortRecords(prev, sortKey));
   }, [sortKey]);
@@ -187,6 +218,7 @@ export default function COA() {
       }
 
       setGroupCodeOptions(data);
+      setGroupCodesLoaded(Array.isArray(data));
     } catch (error) {
       console.error("LOAD GROUP CODES ERROR:", error);
     }
@@ -255,7 +287,10 @@ export default function COA() {
   // The table lists accounts in the selected order (default account code,
   // natural); `accounts` - which Previous / Next walk - is kept in the same
   // order. Client-side only: the API order is unchanged.
-  const viewAccounts = useMemo(() => sortRecords(filteredAccounts, sortKey).map((a) => ({ ...a, branchName: ownershipLabel(a, branches) })), [filteredAccounts, branches, sortKey]);
+  // Phase C2.4a: each row also carries its account type (Group Code text) and
+  // its Report Section(s), resolved from stored data only.
+  const groupCatalog = groupCodesLoaded ? groupCodeOptions : null;
+  const viewAccounts = useMemo(() => sortRecords(filteredAccounts, sortKey).map((a) => ({ ...annotateReportSections(a, groupCatalog, reportSections), branchName: ownershipLabel(a, branches), accountType: accountTypeText(a) })), [filteredAccounts, branches, sortKey, groupCatalog, reportSections]);
   const tableGroups = useMemo(() => groupAccounts(viewAccounts, view), [viewAccounts, view]);
   const counts = useMemo(() => classCounts(accounts), [accounts]);
 
@@ -364,11 +399,24 @@ export default function COA() {
 
   const selectedAccount = accounts.find((item) => item.id === selectedId) || null;
 
+  function reportSectionText(account) {
+    const a = annotateReportSections(account, groupCatalog, reportSections);
+    if (a.reportSectionsUnavailable) return "Unavailable (needs Group Codes view access)";
+    return a.reportSections.map((s) => s.name).join(", ") || "Unassigned";
+  }
+
   function getAccountDetails(account) {
     return [
       { label: "Code", value: account.code },
       { label: "Title", value: account.title },
       { label: "Class", value: account.accountClass },
+      // Phase C2.4a: stored data only. Account type = the Group Code(s);
+      // Report Section = via the Group Code catalog; Normal Balance is not a
+      // stored field (deriving it from the class would misstate contra
+      // accounts such as Accumulated Depreciation), so it reads "Not configured".
+      { label: "Account Type", value: accountTypeText(account) || "Not assigned" },
+      { label: "Report Section", value: reportSectionText(account) },
+      { label: "Normal Balance", value: "Not configured" },
       { label: "Branch", value: ownershipLabel(account, branches) },
       { label: "Account Date", value: account.date },
       { label: "Created", value: account.createdAt },
@@ -815,12 +863,32 @@ export default function COA() {
         <section className="coa-table-card" aria-label="Accounts" data-testid="coa-table-card">
           <div className="coa-table-top">
             <div className="coa-tabs" role="tablist" aria-label="Group accounts">
-              <button type="button" role="tab" aria-selected={view === "class"} className={view === "class" ? "is-active" : ""} onClick={() => setView("class")} data-testid="coa-tab-class">
-                All Accounts
-              </button>
-              <button type="button" role="tab" aria-selected={view === "group"} className={view === "group" ? "is-active" : ""} onClick={() => setView("group")} data-testid="coa-tab-group">
-                By Group Code
-              </button>
+              {COA_VIEW_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  id={`coa-tab-${t.key}`}
+                  aria-selected={view === t.key}
+                  tabIndex={view === t.key ? 0 : -1}
+                  className={view === t.key ? "is-active" : ""}
+                  title={t.hint}
+                  onClick={() => { setView(t.key); setCollapsed(new Set()); }}
+                  onKeyDown={(e) => {
+                    const keys = COA_VIEW_TABS.map((x) => x.key);
+                    const i = keys.indexOf(t.key);
+                    const next = e.key === "ArrowRight" ? keys[(i + 1) % keys.length] : e.key === "ArrowLeft" ? keys[(i - 1 + keys.length) % keys.length] : e.key === "Home" ? keys[0] : e.key === "End" ? keys[keys.length - 1] : null;
+                    if (!next) return;
+                    e.preventDefault();
+                    setView(next);
+                    setCollapsed(new Set());
+                    document.getElementById(`coa-tab-${next}`)?.focus();
+                  }}
+                  data-testid={`coa-tab-${t.key}`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
             <div className="coa-table-tools">
               <label className="coa-search">
@@ -964,6 +1032,9 @@ export default function COA() {
                                 </td>
                                 <td className="coa-col-title">{account.title}</td>
                                 <td className="coa-col-accountClass"><span className={`coa-class-chip coa-class-${String(account.accountClass).toLowerCase()}`}>{account.accountClass}</span></td>
+                                <td className="coa-col-accountType" title={account.accountType || "No group code assigned"}>
+                                  {account.accountType ? <span className="coa-type-chip">{account.accountType}</span> : <span className="coa-muted">Not assigned</span>}
+                                </td>
                                 <td className="coa-col-branchName"><span className={account.branchId ? "coa-owner-chip is-branch" : "coa-owner-chip"}>{account.branchName}</span></td>
                                 <td className="coa-col-validations">
                                   {account.validations?.length ? (

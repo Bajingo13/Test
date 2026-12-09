@@ -169,13 +169,16 @@ function titleCase(s) {
 // The real posting workflow of one JV, from GET /api/posting/eligibility
 // (maker / last editor / poster) and its audit activity (times).
 // state: "done" | "current" | "pending" | "none" | "void"
-export function workflowSteps({ status, eligibility = null, activity = [], isNew = false, signedInUser = "" } = {}) {
+// Phase C2.4a: an unsaved JV has no preparer yet - the server records the
+// maker when it is saved - so no identity (not even the signed-in user) is
+// shown for it. `signedInUser` is accepted for compatibility and ignored.
+export function workflowSteps({ status, eligibility = null, activity = [], isNew = false } = {}) {
   const s = up(status || "DRAFT");
   const firstAt = (action) => activity.find((a) => a.action === action)?.at || null;
   const lastAt = (action) => [...activity].reverse().find((a) => a.action === action)?.at || null;
   if (isNew) {
     return [
-      { key: "prepared", label: "Prepared By", who: signedInUser || "You", note: "Not saved yet", state: "current", at: null },
+      { key: "prepared", label: "Prepared By", who: null, note: "Recorded when saved (the user who saves it)", state: "current", at: null },
       { key: "edited", label: "Last Edited By", who: null, note: "-", state: "pending", at: null },
       { key: "posted", label: "Posted By", who: null, note: "After saving, another authorized user posts it", state: "pending", at: null },
     ];

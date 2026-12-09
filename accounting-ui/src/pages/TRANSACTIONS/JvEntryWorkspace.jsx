@@ -6,7 +6,7 @@
 // posting, voiding, reversing, deleting and printing call the same handlers
 // as every other module (the server re-checks each one).
 import { Ban, Building2, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Info, ListOrdered, Pencil, Plus, Printer, Repeat, RotateCcw, Save, Trash2, UserRound, X } from "lucide-react";
-import { JvKpiCards, JvPageHeader } from "./JvWorkspaceParts";
+import { JV_SLOGANS, JvKpiCards, JvPageHeader } from "./JvWorkspaceParts";
 import { JvApprovalWorkflow, JvRecentActivity, JvVoucherSummary, useJvRecordInsight } from "./JvRecordPanels";
 import { displayDate, money } from "./jvWorkspace.mjs";
 
@@ -69,6 +69,8 @@ export default function JvEntryWorkspace({
         title={title}
         description={isNew ? "Create, post and manage journal entries." : `${form.referenceNo || "Journal voucher"} · ${form.status || "Draft"}`}
         crumb="Journal Voucher"
+        onBack={actions.onBack}
+        slogan={JV_SLOGANS.entry}
       />
 
       <JvKpiCards kpis={kpis} symbol={symbol} variant="entry" monthLabel={monthLabel} />

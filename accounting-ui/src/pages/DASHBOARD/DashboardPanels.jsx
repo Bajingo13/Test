@@ -54,6 +54,13 @@ function compactMoney(amount, currency) {
   return `${n < 0 ? "-" : ""}${currency?.symbol || currency?.code || ""}${formatCompact(Math.abs(n))}`;
 }
 
+// Phase C2.4a: chart axis ticks carry the company's base-currency symbol
+// (₱ for a peso company - as in the owner's reference: ₱0, ₱500K, ₱1.0M);
+// a whole K / M / B tick drops its ".0". Values are unchanged.
+export function axisMoney(amount, currency) {
+  return compactMoney(amount, currency).replace(/\.0(?=[KB]$)/, "");
+}
+
 // ---------------------------------------------------------------------------
 // Test Case 1 A4 (DB-11): chart interaction shared by every dashboard chart.
 // One tab stop per chart (roving tabindex); Arrow keys / Home / End move
@@ -267,7 +274,7 @@ export function RevenueTrendPanel({ st, currency, retry, frame }) {
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
-        const W = frame?.w || 400, H = frame?.h || 150, L = 34, B = 18, T = 8;
+        const W = frame?.w || 400, H = frame?.h || 150, L = 40, B = 18, T = 8;
         const step = rows.length > 1 ? (W - L - 8) / (rows.length - 1) : 0;
         const x = (i) => (rows.length === 1 ? L + (W - L) / 2 : L + i * step);
         const y = (v) => T + (H - T - B) * (1 - Math.max(v, 0) / max);
@@ -282,7 +289,7 @@ export function RevenueTrendPanel({ st, currency, retry, frame }) {
                 {ticks.map((t) => (
                   <g key={t}>
                     <line x1={L} x2={W} y1={y(t)} y2={y(t)} className="dx-grid" />
-                    <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{formatCompact(t)}</text>
+                    <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{axisMoney(t, currency)}</text>
                   </g>
                 ))}
                 {rows.map((r, i) => <text key={r.month} x={x(i)} y={H - 4} className="dx-axis" textAnchor="middle">{r.label}</text>)}
@@ -539,12 +546,16 @@ export function ExpenseSummaryPanel({ st, currency, retry, summary, navigate, ac
 // ---------------------------------------------------------------------------
 // AR / AP
 
+// [key, label (title / accessible name), dot class, visible label]. Phase
+// C2.4a: the visible label is the same text in a non-breaking form (en dash,
+// no-break spaces) so it stays on ONE line instead of wrapping to "1 - 30 /
+// Days" in narrower cards (Dashboard.css .dx-bucket-label).
 const BUCKETS = [
-  ["current", "Current", "dx-b1"],
-  ["days1to30", "1 - 30 Days", "dx-b2"],
-  ["days31to60", "31 - 60 Days", "dx-b3"],
-  ["days61to90", "61 - 90 Days", "dx-b4"],
-  ["over90", "Over 90 Days", "dx-b5"],
+  ["current", "Current", "dx-b1", "Current"],
+  ["days1to30", "1 - 30 Days", "dx-b2", "1–30 Days"],
+  ["days31to60", "31 - 60 Days", "dx-b3", "31–60 Days"],
+  ["days61to90", "61 - 90 Days", "dx-b4", "61–90 Days"],
+  ["over90", "Over 90 Days", "dx-b5", "Over 90 Days"],
 ];
 
 export function AgingPanel({ st, currency, retry, navigate, access, summary, sectionKey, kind }) {
@@ -573,7 +584,7 @@ export function AgingPanel({ st, currency, retry, navigate, access, summary, sec
               </div>
             </div>
             <ul className="dx-buckets" aria-label={`${isAr ? "Receivables" : "Payables"} by aging bucket${canDrill ? " - select one to open the aging report" : ""}`}>
-              {BUCKETS.map(([key, label, cls]) => {
+              {BUCKETS.map(([key, label, cls, shown]) => {
                 const body = (
                   <>
                     <span className="dx-bucket-amount">
@@ -581,7 +592,7 @@ export function AgingPanel({ st, currency, retry, navigate, access, summary, sec
                       <span aria-hidden="true">{compactMoney(a.buckets[key] || 0, currency)}</span>
                       <span className="dash-sr-only">{formatMoney(a.buckets[key] || 0, currency)}</span>
                     </span>
-                    <span className="dx-muted">{label}</span>
+                    <span className="dx-muted dx-bucket-label">{shown}</span>
                   </>
                 );
                 return (
@@ -724,7 +735,7 @@ export function CashFlowPanel({ st, currency, retry, summary }) {
                   return (
                     <g key={label}>
                       <rect x={xPos} width="32" y={v >= 0 ? mid - h : mid} height={Math.max(h, 1)} rx="3" className={cls} />
-                      <text x={xPos + 16} y={v >= 0 ? mid - h - 3 : mid + h + 9} textAnchor="middle" className="dx-axis">{formatCompact(v)}</text>
+                      <text x={xPos + 16} y={v >= 0 ? mid - h - 3 : mid + h + 9} textAnchor="middle" className="dx-axis">{compactMoney(v, currency)}</text>
                       <text x={xPos + 16} y={H + 12} textAnchor="middle" className="dx-axis">{label}</text>
                       <rect x={xPos + 16 - SLOT / 2} y={0} width={SLOT} height={H + 16} className={`dx-hit${nav.active === i ? " is-active" : ""}`} role="img" aria-label={`${label}: ${formatMoney(Math.abs(v), currency)}`} {...nav.bind(i, bars.length)} />
                     </g>
@@ -768,7 +779,7 @@ export function YearComparisonPanel({ st, currency, retry, frame }) {
         const shown = ["revenue", "priorRevenue"].filter((key) => !hidden.has(key));
         const { max, ticks } = niceTicks(Math.max(...rows.flatMap((r) => shown.map((key) => r[key])), 0));
         // Test Case 1 Phase A: a wider, flatter frame (owner reference proportions)
-        const W = frame?.w || 420, H = frame?.h || 130, L = 34, B = 16;
+        const W = frame?.w || 420, H = frame?.h || 130, L = 40, B = 16;
         const slot = (W - L) / Math.max(rows.length, 1);
         const bw = Math.min(10, slot / 3);
         const y = (v) => (H - B) * (1 - Math.max(v, 0) / max);
@@ -782,7 +793,7 @@ export function YearComparisonPanel({ st, currency, retry, frame }) {
                 {ticks.map((t) => (
                   <g key={t}>
                     <line x1={L} x2={W} y1={y(t)} y2={y(t)} className="dx-grid" />
-                    <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{formatCompact(t)}</text>
+                    <text x={L - 4} y={y(t) + 3} className="dx-axis" textAnchor="end">{axisMoney(t, currency)}</text>
                   </g>
                 ))}
                 {rows.map((r, i) => {

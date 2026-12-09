@@ -6,7 +6,7 @@
 // posting-eligibility / audit reads.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Eye, Filter, MoreHorizontal, Pencil, Plus, Search } from "lucide-react";
-import { JvCompanyPicker, JvKpiCards, JvPageHeader } from "./JvWorkspaceParts";
+import { JV_SLOGANS, JvCompanyPicker, JvKpiCards, JvPageHeader } from "./JvWorkspaceParts";
 import { JvApprovalWorkflow, JvRecentActivity, JvRelatedTransactions, JvSelectedSummary, StatusBadge, useJvRecordInsight } from "./JvRecordPanels";
 import { EMPTY_JV_FILTERS, JV_OPTIONAL_COLUMNS, JV_PAGE_SIZES, displayDate, filterChoices, hasActiveFilters, jvListCsv, money, pageOf, pageWindow } from "./jvWorkspace.mjs";
 
@@ -38,15 +38,32 @@ function useDismiss(open, close, ref) {
   }, [open, close, ref]);
 }
 
+// Phase C2.4a: the row menu opens as a fixed-position popup anchored to its
+// button (below it, or above it near the bottom of the window), so the
+// table's own scroll region can no longer clip it on the last rows. It closes
+// on scroll / resize (it would otherwise drift from its row).
 function RowMenu({ row, canEdit, onView, onEdit }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
   const ref = useRef(null);
+  const btnRef = useRef(null);
   useDismiss(open, () => setOpen(false), ref);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
   const editable = canEdit && String(row.status).toUpperCase() === "DRAFT";
   return (
     <div className="jv-menu" ref={ref}>
       <button
         type="button"
+        ref={btnRef}
         className="jv-icon-btn"
         aria-label={`Actions for ${row.referenceNo}`}
         aria-haspopup="menu"
@@ -54,13 +71,18 @@ function RowMenu({ row, canEdit, onView, onEdit }) {
         data-testid="jv-row-menu"
         onClick={(e) => {
           e.stopPropagation();
+          if (!open && btnRef.current) {
+            const r = btnRef.current.getBoundingClientRect();
+            const right = Math.max(window.innerWidth - r.right, 4);
+            setPos(window.innerHeight - r.bottom >= 96 ? { top: r.bottom + 4, right } : { bottom: window.innerHeight - r.top + 4, right });
+          }
           setOpen((v) => !v);
         }}
       >
         <MoreHorizontal aria-hidden="true" />
       </button>
       {open ? (
-        <div className="jv-menu-pop" role="menu">
+        <div className="jv-menu-pop jv-menu-pop-fixed" role="menu" style={pos ? { position: "fixed", top: pos.top ?? "auto", bottom: pos.bottom ?? "auto", right: pos.right } : undefined}>
           <button type="button" role="menuitem" data-testid="jv-row-view" onClick={(e) => { e.stopPropagation(); setOpen(false); onView(row); }}>
             <Eye aria-hidden="true" /> View
           </button>
@@ -175,6 +197,7 @@ export default function JvListWorkspace({
         title="Journal Vouchers"
         description="View, search, and manage your journal entries."
         crumb="Journal Voucher"
+        slogan={JV_SLOGANS.list}
         actions={
           <>
             <JvCompanyPicker scope={companyScope} onChange={onCompanyChange} />
@@ -364,15 +387,15 @@ export default function JvListWorkspace({
               <table className="jv-table" data-testid="jv-table">
                 <thead>
                   <tr>
-                    {sortable("referenceNo", "JV Number")}
-                    {show("date") ? sortable("date", "Posting Date") : null}
-                    {show("branch") ? <th>Branch</th> : null}
-                    {show("description") ? <th>Description</th> : null}
-                    {show("debit") ? <th className="num">Total Debit</th> : null}
-                    {show("credit") ? <th className="num">Total Credit</th> : null}
-                    {sortable("status", "Status")}
-                    {show("preparedFor") ? sortable("party", "Prepared For") : null}
-                    <th className="center">Actions</th>
+                    {sortable("referenceNo", "JV Number", "jv-col-no")}
+                    {show("date") ? sortable("date", "Posting Date", "jv-col-date") : null}
+                    {show("branch") ? <th className="jv-col-branch">Branch</th> : null}
+                    {show("description") ? <th className="jv-col-desc">Description</th> : null}
+                    {show("debit") ? <th className="num jv-col-amt">Total Debit</th> : null}
+                    {show("credit") ? <th className="num jv-col-amt">Total Credit</th> : null}
+                    {sortable("status", "Status", "jv-col-status")}
+                    {show("preparedFor") ? sortable("party", "Prepared For", "jv-col-party") : null}
+                    <th className="center jv-col-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -429,15 +452,15 @@ export default function JvListWorkspace({
                             </button>
                           </td>
                           {show("date") ? <td>{displayDate(row.date)}</td> : null}
-                          {show("branch") ? <td>{branchLabel(row.branchId) || "-"}</td> : null}
+                          {show("branch") ? <td className="jv-td-branch" title={branchLabel(row.branchId) || ""}>{branchLabel(row.branchId) || "-"}</td> : null}
                           {show("description") ? <td className="jv-td-desc" title={row.description || ""}>{row.description || "-"}</td> : null}
                           {show("debit") ? <td className="num">{money(row.totalDebit, symbol)}</td> : null}
                           {show("credit") ? <td className="num">{money(row.totalCredit, symbol)}</td> : null}
                           <td>
                             <StatusBadge status={row.status} />
                           </td>
-                          {show("preparedFor") ? <td className="jv-td-party">{row.party || "-"}</td> : null}
-                          <td className="center">
+                          {show("preparedFor") ? <td className="jv-td-party" title={row.party || ""}>{row.party || "-"}</td> : null}
+                          <td className="center jv-td-actions">
                             <RowMenu row={row} canEdit={canEdit} onView={onView} onEdit={onEdit} />
                           </td>
                         </tr>

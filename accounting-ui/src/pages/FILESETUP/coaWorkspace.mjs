@@ -32,8 +32,39 @@ export function classCounts(accounts) {
 //     is ever dropped).
 //   view "group": one group per assigned Group Code (an account with several
 //     codes appears under each), then "No group code". Codes sort naturally.
+//     (Phase C2.4a: shown as the "By Account Type" tab - the account's Group
+//     Code is this system's account-type classification.)
+//   view "all" (Phase C2.4a): every account in ONE list, in the given order
+//     (default Code ascending, numeric). No parent hierarchy is invented: the
+//     chart stores none.
+//   view "section" (Phase C2.4a): one group per Report Section, from each
+//     account's `reportSections` (annotateReportSections below) in section
+//     display order; accounts without one go to a final "Unassigned" group,
+//     and with `sectionsUnavailable` everything is in one honest group.
 export function groupAccounts(rows, view = "class") {
   const list = Array.isArray(rows) ? rows : [];
+  if (view === "all") {
+    return list.length ? [{ key: "all", code: "", label: "ALL ACCOUNTS", tone: "none", rows: list }] : [];
+  }
+  if (view === "section") {
+    if (list.some((a) => a?.reportSectionsUnavailable)) {
+      return list.length ? [{ key: "section:unavailable", code: "", label: "Report sections unavailable (needs Group Codes view access)", tone: "none", rows: list }] : [];
+    }
+    const map = new Map();
+    const none = [];
+    for (const a of list) {
+      const secs = Array.isArray(a?.reportSections) ? a.reportSections : [];
+      if (!secs.length) none.push(a);
+      for (const s of secs) {
+        if (!map.has(s.code)) map.set(s.code, { key: `section:${s.code}`, code: "", label: s.name, tone: "group", order: s.order, rows: [] });
+        const bucket = map.get(s.code);
+        if (!bucket.rows.includes(a)) bucket.rows.push(a);
+      }
+    }
+    const out = [...map.values()].sort((x, y) => x.order - y.order || x.label.localeCompare(y.label));
+    if (none.length) out.push({ key: "section:none", code: "", label: "Unassigned (no report section)", tone: "none", rows: none });
+    return out.map(({ order, ...g }) => g);
+  }
   if (view === "group") {
     const map = new Map();
     const none = [];
@@ -57,6 +88,45 @@ export function groupAccounts(rows, view = "class") {
   const other = list.filter((a) => !known.has(String(a?.accountClass || "").toUpperCase()));
   if (other.length) out.push({ key: "class:OTHER", code: "", label: "OTHER", tone: "none", rows: other });
   return out.filter((g) => g.rows.length);
+}
+
+// Phase C2.4a: the account table's tabs (owner's reference image5). Each is a
+// real grouping of the loaded accounts (groupAccounts views above).
+export const COA_VIEW_TABS = Object.freeze([
+  { key: "all", label: "All Accounts", hint: "Every account, in code order" },
+  { key: "class", label: "By Class", hint: "Grouped by account class" },
+  { key: "group", label: "By Account Type", hint: "Grouped by Group Code (the account-type classification)" },
+  { key: "section", label: "By Report Section", hint: "Grouped by the Report Section of each account's Group Code" },
+]);
+
+// Phase C2.4a: an account's Report Section(s), resolved ONLY from stored
+// data: account.groups[].code -> the Group Code catalog's reportSection
+// (GET /api/group-codes) -> the section's name and display order
+// (GET /api/report-sections; without it the stored section code is shown).
+// groupCodes === null means the catalog could not be read (no Group Codes
+// VIEW): every account is marked `reportSectionsUnavailable` - nothing is
+// guessed from the class.
+export function annotateReportSections(account, groupCodes, sections = null) {
+  if (!Array.isArray(groupCodes)) return { ...account, reportSections: [], reportSectionsUnavailable: true };
+  const byCode = new Map(groupCodes.map((g) => [String(g?.groupCode ?? "").trim(), g]));
+  const secList = Array.isArray(sections) ? sections : [];
+  // the API already returns sections in display order (NULLs last, then name)
+  const secByCode = new Map(secList.map((s, i) => [String(s?.code ?? ""), { name: s?.name || String(s?.code ?? ""), order: i }]));
+  const out = [];
+  for (const g of Array.isArray(account?.groups) ? account.groups : []) {
+    const code = String(byCode.get(String(g?.code ?? "").trim())?.reportSection ?? "").trim();
+    if (!code || out.some((s) => s.code === code)) continue;
+    const meta = secByCode.get(code);
+    out.push({ code, name: meta?.name || code, order: meta ? meta.order : 9999 });
+  }
+  return { ...account, reportSections: out, reportSectionsUnavailable: false };
+}
+
+// Phase C2.4a: the account-type text for the table / details - the account's
+// Group Code description(s) (code when it has no description); "" when none.
+export function accountTypeText(account) {
+  const groups = Array.isArray(account?.groups) ? account.groups : [];
+  return groups.map((g) => String(g?.description || g?.code || "").trim()).filter(Boolean).join(", ");
 }
 
 // Clicking a sortable header: first click ascending, again descending; a
