@@ -40,7 +40,8 @@ async function postAdjustmentAsJV(conn, adjustmentId, user) {
   }
 
   const [bankRows] = await conn.execute(
-    "SELECT coa_account_id AS coaAccountId, coa_code AS coaCode, bank_name AS bankName FROM bank_codes WHERE id = ?",
+    // C2.5-2G: the bank name is copied into the journal text, so it is redacted
+    "SELECT coa_account_id AS coaAccountId, coa_code AS coaCode, " + require("../lib/bankAccountMask").redactedLabelSql("bank_name") + " AS bankName FROM bank_codes WHERE id = ?",
     [adj.bankAccountId]
   );
 

@@ -1,4 +1,4 @@
-const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
+const { maskedAccountNoSql, redactedLabelSql, redactedBankCodeSql } = require("../lib/bankAccountMask"); // C2.5-2B / C2.5-2G
 const pool = require("../db");
 const { coaByCodeSql } = require("./coaLookupService"); // one COA row per code (Phase B branch-reused codes)
 const PermissionService = require("./permissionService");
@@ -195,7 +195,7 @@ async function cashSection(companyId, period, buckets, { reconAllowed }) {
   // row (ownerBranchId NULL = shared account): with Phase B branch-reused
   // codes, one code can be several rows owned by different branches.
   const [banks] = await pool.query(
-    `SELECT b.id, b.bank_code AS bankCode, b.bank_name AS bankName, b.account_name AS accountName, ${maskedAccountNoSql("b.account_no")} AS accountNo,
+    `SELECT b.id, ${redactedBankCodeSql("b.bank_code", "b.coa_code")} AS bankCode, ${redactedLabelSql("b.bank_name")} AS bankName, ${redactedLabelSql("b.account_name")} AS accountName, ${maskedAccountNoSql("b.account_no")} AS accountNo,
             b.coa_code AS coaCode, b.status, coa.branch_id AS ownerBranchId, coa.title AS ownTitle, coa.account_class AS ownClass
        FROM bank_codes b
        LEFT JOIN chart_of_accounts coa ON coa.id = b.coa_account_id

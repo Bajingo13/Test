@@ -68,6 +68,7 @@ const { assertRequiredTransactionLines, assertRequiredQuotationLines } = require
 const TransactionCurrencyService = require("./services/transactionCurrencyService");
 const PaymentDetails = require("./services/paymentDetailsService");
 const BankingReadiness = require("./services/bankingReadinessService"); // C2.5-2E
+const { redactedLabelSql } = require("./lib/bankAccountMask"); // C2.5-2G: displayed bank labels
 const AgingReportService = require("./services/agingReportService");
 const AccountingPeriodService = require("./services/accountingPeriodService");
 const TaxEntryService = require("./services/taxEntryService");
@@ -9000,7 +9001,7 @@ app.get("/api/reports/cash-flow-statement", authenticateToken, authorizePermissi
 
     // C2.5-2B (FS-10): only the report company's own bank configurations.
     const [bankAccounts] = await pool.execute(
-      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
+      `SELECT coa_code, ${redactedLabelSql("account_name")} AS account_name, ${redactedLabelSql("bank_name")} AS bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
       [companyId]
     );
 
@@ -9072,7 +9073,7 @@ app.get("/api/reports/daily-cash-position", authenticateToken, authorizePermissi
 
     // C2.5-2B (FS-10): only the report company's own bank configurations.
     const [bankAccounts] = await pool.execute(
-      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
+      `SELECT coa_code, ${redactedLabelSql("account_name")} AS account_name, ${redactedLabelSql("bank_name")} AS bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
       [companyId]
     );
 

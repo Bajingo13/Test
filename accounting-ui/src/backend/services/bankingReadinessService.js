@@ -18,7 +18,7 @@
 // described without its identity to non-Super-Admin users.
 const pool = require("../db");
 const { HttpError } = require("../lib/httpError");
-const { maskAccountNo } = require("../lib/bankAccountMask");
+const { maskAccountNo, redactBankCode } = require("../lib/bankAccountMask");
 
 const REFERENCE_TABLES = [
   "or_headers",
@@ -122,7 +122,7 @@ async function diagnostics(db, companyIds, { isSuperAdmin = false } = {}) {
   for (const id of ids) {
     const blockers = await companyBlockers(db, id);
     const bankIds = [...new Set(blockers.map((b) => b.bankId))];
-    const [banks] = bankIds.length ? await db.query("SELECT id, bank_code AS code, account_no AS acct FROM bank_codes WHERE id IN (?)", [bankIds]) : [[]];
+    const [banks] = bankIds.length ? await db.query("SELECT id, bank_code AS code, coa_code AS coa, account_no AS acct FROM bank_codes WHERE id IN (?)", [bankIds]) : [[]];
     const bankOf = new Map(banks.map((b) => [Number(b.id), b]));
     const grouped = new Map();
     for (const b of blockers) {
@@ -133,7 +133,7 @@ async function diagnostics(db, companyIds, { isSuperAdmin = false } = {}) {
         grouped.set(key, {
           type: b.type,
           bankId: identify ? b.bankId : null,
-          bankCode: identify ? bank.code ?? null : null,
+          bankCode: identify ? redactBankCode(bank.code ?? null, bank.coa ?? null) : null,
           accountNoMasked: identify ? maskAccountNo(bank.acct) : null,
           ownerCompanyId: isSuperAdmin ? b.ownerCompanyId : null,
           references: {},

@@ -253,7 +253,8 @@ describe("5-9. masking and the dedicated sensitive-data permission", () => {
   test("7. the dedicated permission is enforced independently of role and CONFIGURE; no role holds it by default", async () => {
     const granted = await request(app).post(`/api/bank-codes/${bank.A}/reveal`).set(as("revealer")).send({ companyId: co.A });
     expect(granted.status).toBe(200);
-    expect(granted.body).toEqual({ id: bank.A, accountNo: RAW.A });
+    // C2.5-2G: reveal also returns the unredacted labels (which may embed numbers)
+    expect(granted.body).toEqual({ id: bank.A, accountNo: RAW.A, bankName: expect.any(String), accountName: expect.any(String), bankCode: expect.any(String) });
     expect(granted.headers["cache-control"]).toBe("no-store");
     for (const who of ["acctA", "adminA", "multi"]) {
       expect((await request(app).post(`/api/bank-codes/${bank.A}/reveal`).set(as(who)).send({ companyId: co.A })).status).toBe(403);

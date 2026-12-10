@@ -18,7 +18,7 @@ const HistoryService = require("./bankStatementHistoryService");
 const DepositSlipService = require("./depositSlipService");
 const { resolveDateRange } = require("./PromptParser");
 const BankCodeService = require("./bankCodeService"); // C2.5-2B
-const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
+const { maskedAccountNoSql, redactedLabelSql, redactedBankCodeSql } = require("../lib/bankAccountMask"); // C2.5-2B / C2.5-2G
 const { AsyncLocalStorage } = require("async_hooks");
 const PermissionService = require("./permissionService");
 const {
@@ -93,7 +93,7 @@ async function listBankAccounts() {
   if (!companyId) return [];
   const vis = BankCodeService.visibilitySql("bc", companyId, await BankCodeService.visibleBranchIds(ctx.user, companyId));
   const [rows] = await pool.execute(
-    `SELECT bc.id, bc.bank_code AS bankCode, bc.bank_name AS bankName, ${maskedAccountNoSql("bc.account_no")} AS accountNo, bc.account_name AS accountName
+    `SELECT bc.id, ${redactedBankCodeSql("bc.bank_code", "bc.coa_code")} AS bankCode, ${redactedLabelSql("bc.bank_name")} AS bankName, ${maskedAccountNoSql("bc.account_no")} AS accountNo, ${redactedLabelSql("bc.account_name")} AS accountName
      FROM bank_codes bc WHERE bc.status = 'ACTIVE' AND ${vis.sql} ORDER BY bc.bank_code ASC`,
     vis.params
   );

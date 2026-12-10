@@ -35,7 +35,9 @@
 //                         decision is a no-op; a conflicting state is refused.
 //
 // Output never contains a full account number (masked "****1234" only).
-const { maskAccountNo } = require("../lib/bankAccountMask");
+const { maskAccountNo, redactEmbeddedNumbers, redactBankCode } = require("../lib/bankAccountMask");
+// C2.5-2G: a bank code as it may be DISPLAYED (embedded account numbers redacted)
+const shownCode = (code, coaCode) => redactBankCode(code ?? null, coaCode ?? null);
 
 const REFERENCE_TABLES = [
   "or_headers",
@@ -148,7 +150,7 @@ function ownershipStateSha256(diagnosis, { excludeBankIds = [] } = {}) {
       bankId: i.bankId,
       owner: i.ownerCompanyId,
       coa: i.coaAccountId,
-      code: i.bankCode ?? null,
+      code: shownCode(i.bankCode, i.coaCode), // redaction-invariant: same hash from raw or sanitized
       refCompanies: i.references.map((r) => r.companyId).sort((a, b) => (a ?? 0) - (b ?? 0)),
     }))
     .sort((a, b) => a.bankId - b.bankId);
@@ -160,15 +162,44 @@ function safeErrorMessage(err) {
   return String(err?.message || err).replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"').slice(0, 300);
 }
 
-// { bankId -> Map(companyId|null -> count) } of direct references.
-async function directReferences(db) {
+// C2.5-2G: what each reference table can tell us on THIS schema. Older
+// production schemas predate later migrations: bank_recon_sessions without
+// company_id, import batches / statement lines without a bank column, no
+// deposit_slips at all. Capabilities are detected, never assumed.
+//   { table: { present, bankColumn, companyColumn } }
+async function referenceCoverage(db) {
   const present = await existingTables(db, REFERENCE_TABLES);
+  const out = {};
+  for (const table of REFERENCE_TABLES) {
+    if (!present.has(table)) {
+      out[table] = { present: false, bankColumn: false, companyColumn: false };
+      continue;
+    }
+    out[table] = {
+      present: true,
+      bankColumn: await columnExists(db, table, "bank_account_id"),
+      companyColumn: await columnExists(db, table, "company_id"),
+    };
+  }
+  return out;
+}
+
+// { bankId -> Map(companyId|null -> count) } of direct references.
+// A table without a bank column holds no bank references on this schema. A
+// table WITHOUT a company column still references banks, but its company is
+// UNKNOWN: those references are counted as company-less (companyId null) ->
+// the REFERENCED_BY_COMPANYLESS_DOCUMENTS conflict, which blocks assigning
+// that bank until a person resolves the company. Nothing is ever inferred.
+async function directReferences(db, coverage = null) {
+  const cov = coverage || (await referenceCoverage(db));
   const refs = new Map();
   for (const table of REFERENCE_TABLES) {
-    if (!present.has(table)) continue;
+    const c = cov[table];
+    if (!c || !c.present || !c.bankColumn) continue;
+    const companyExpr = c.companyColumn ? "company_id" : "NULL";
     const [rows] = await db.query(
-      `SELECT bank_account_id AS bankId, company_id AS companyId, COUNT(*) AS n
-         FROM ${table} WHERE bank_account_id IS NOT NULL GROUP BY bank_account_id, company_id`
+      `SELECT bank_account_id AS bankId, ${companyExpr} AS companyId, COUNT(*) AS n
+         FROM ${table} WHERE bank_account_id IS NOT NULL GROUP BY bank_account_id, ${companyExpr}`
     );
     for (const r of rows) {
       const key = Number(r.bankId);
@@ -213,7 +244,22 @@ async function glActivity(db, coaIds) {
 // and nothing is ever committed. On a legacy schema every bank is reported
 // unassigned (ownerCompanyId null) - classification is identical: direct
 // document references only, never shared-GL activity.
+// Public inventory: the read-only diagnosis with displayed labels sanitized
+// (C2.5-2G: bank names / codes have embedded account numbers redacted; the
+// account number itself was already masked). This is what the CLI writes.
 async function diagnose(db) {
+  return sanitizeDiagnosis(await diagnoseRaw(db));
+}
+
+function sanitizeDiagnosis(d) {
+  return {
+    ...d,
+    items: d.items.map((i) => ({ ...i, bankCode: shownCode(i.bankCode, i.coaCode), bankName: redactEmbeddedNumbers(i.bankName) })),
+  };
+}
+
+// Internal (unsanitized labels): apply() must compare real bank codes.
+async function diagnoseRaw(db) {
   if (typeof db.getConnection === "function") {
     const conn = await db.getConnection();
     try {
@@ -235,7 +281,9 @@ async function diagnoseOn(db) {
             bc.coa_account_id AS coaAccountId, bc.coa_code AS coaCode, bc.status
        FROM bank_codes bc ORDER BY bc.id`
   );
-  const refs = await directReferences(db);
+  const coverage = await referenceCoverage(db);
+  schema.referenceCoverage = coverage; // C2.5-2G: what each reference table can tell on this schema
+  const refs = await directReferences(db, coverage);
   const coaIds = [...new Set(banks.map((b) => b.coaAccountId).filter((x) => x !== null).map(Number))];
   const gl = await glActivity(db, coaIds);
 
@@ -262,7 +310,10 @@ async function diagnoseOn(db) {
     } else if (refCompanies.length > 1) {
       rule = RULE.B;
       suggestion = { action: ACTION.SPLIT, keepCompanyId: null, splitCompanyIds: refCompanies };
-    } else if (glCompanies.length === 0) {
+    } else if (glCompanies.length === 0 && nullCompanyRefs === 0) {
+      // C = truly unused: no references at all (C2.5-2G: a bank referenced
+      // only by documents whose company is unknown is NOT unused - it is
+      // unresolved, D below, and carries the company-less conflict)
       rule = RULE.C;
       suggestion = { action: ACTION.LEAVE };
     } else {
@@ -394,7 +445,7 @@ async function executeDecision(conn, d, item, actor, runId = null) {
     await audit(conn, {
       entityId: bankId,
       action: "BANK_OWNERSHIP_ASSIGN",
-      description: `Bank configuration ${item.bankCode || bankId} assigned to company ${cid} (rule ${d.rule || item.rule})`,
+      description: `Bank configuration ${shownCode(item.bankCode, item.coaCode) || bankId} assigned to company ${cid} (rule ${d.rule || item.rule})`,
       afterData: { companyId: cid, rule: d.rule || item.rule, acknowledgeNoEvidence: d.acknowledgeNoEvidence === true, ...run },
       companyId: cid,
       actor,
@@ -409,7 +460,8 @@ async function executeDecision(conn, d, item, actor, runId = null) {
     }
     const [[src]] = await conn.query("SELECT * FROM bank_codes WHERE id = ? FOR UPDATE", [bankId]);
     const copies = [];
-    const present = await existingTables(conn, REFERENCE_TABLES);
+    // only tables that carry BOTH a bank and a company column can be re-pointed per company
+    const coverage = await referenceCoverage(conn);
     for (const ref of item.references) {
       const cid = ref.companyId;
       if (cid === null || cid === keep) continue;
@@ -437,14 +489,14 @@ async function executeDecision(conn, d, item, actor, runId = null) {
       }
       const repointed = {};
       for (const table of REFERENCE_TABLES) {
-        if (!present.has(table)) continue;
+        if (!coverage[table]?.bankColumn || !coverage[table]?.companyColumn) continue;
         const [res] = await conn.query(`UPDATE ${table} SET bank_account_id = ? WHERE bank_account_id = ? AND company_id = ?`, [copyId, bankId, cid]);
         if (res.affectedRows) repointed[table] = res.affectedRows;
       }
       await audit(conn, {
         entityId: copyId,
         action: "BANK_OWNERSHIP_SPLIT_COPY",
-        description: `Company ${cid} given its own copy of bank configuration ${src.bank_code || bankId} (from #${bankId}); its references re-pointed`,
+        description: `Company ${cid} given its own copy of bank configuration ${shownCode(src.bank_code, src.coa_code) || bankId} (from #${bankId}); its references re-pointed`,
         afterData: { sourceBankId: bankId, companyId: cid, repointed, accountNoCopied: d.copyAccountNo === true, ...run },
         companyId: cid,
         actor,
@@ -454,7 +506,7 @@ async function executeDecision(conn, d, item, actor, runId = null) {
     await audit(conn, {
       entityId: bankId,
       action: "BANK_OWNERSHIP_SPLIT",
-      description: `Bank configuration ${src.bank_code || bankId} kept by company ${keep}; ${copies.length} company copy(ies)`,
+      description: `Bank configuration ${shownCode(src.bank_code, src.coa_code) || bankId} kept by company ${keep}; ${copies.length} company copy(ies)`,
       afterData: { keepCompanyId: keep, copies: copies.map((c) => ({ companyId: c.companyId, bankId: c.bankId })), ...run },
       companyId: keep,
       actor,
@@ -470,7 +522,7 @@ async function executeDecision(conn, d, item, actor, runId = null) {
       await audit(conn, {
         entityId: bankId,
         action: "BANK_OWNERSHIP_AMBIGUOUS",
-        description: `Bank configuration ${item.bankCode || bankId} left unassigned: no direct references; GL activity from companies ${item.glActivityCompanyIds.join(", ") || "none"} is not ownership evidence`,
+        description: `Bank configuration ${shownCode(item.bankCode, item.coaCode) || bankId} left unassigned: no direct references; GL activity from companies ${item.glActivityCompanyIds.join(", ") || "none"} is not ownership evidence`,
         afterData: { glActivityCompanyIds: item.glActivityCompanyIds, ...run },
         companyId: null,
         actor,
@@ -511,7 +563,7 @@ async function apply(db, plan, { dryRun = true, actor = "bankOwnership-tool", ru
     if (seen.has(id)) throw new Error(`Duplicate decision for bank ${id}`);
     seen.add(id);
   }
-  const diagnosis = await diagnose(db);
+  const diagnosis = await diagnoseRaw(db);
   if (diagnosis.schema.state !== "MIGRATED") {
     throw new Error("bank_codes.company_id does not exist - run fs10_bank_company_ownership_migration.sql on this database first.");
   }

@@ -21,7 +21,9 @@
 const pool = require("../db");
 const { HttpError } = require("../lib/httpError");
 const { logAudit } = require("../lib/audit");
-const { maskAccountNo, maskedAccountNoSql } = require("../lib/bankAccountMask");
+const { maskAccountNo, maskedAccountNoSql, redactEmbeddedNumbers, redactBankCode, redactedLabelSql, redactedBankCodeSql, isRedactedEcho } = require("../lib/bankAccountMask");
+// C2.5-2G: displayed bank labels have embedded account numbers redacted.
+const shownCode = (row) => redactBankCode(row.bank_code, row.coa_code);
 const BranchResolution = require("../lib/branchResolution");
 const UserAccessService = require("./userAccessService");
 
@@ -102,10 +104,10 @@ async function visibleBranchIds(user, companyId, db = pool) {
 const LIST_COLUMNS = (alias) => `
   ${alias}.id,
   ${alias}.company_id AS companyId,
-  ${alias}.bank_code AS bankCode,
-  ${alias}.bank_name AS bankName,
+  ${redactedBankCodeSql(`${alias}.bank_code`, `${alias}.coa_code`)} AS bankCode,
+  ${redactedLabelSql(`${alias}.bank_name`)} AS bankName,
   ${maskedAccountNoSql(`${alias}.account_no`)} AS accountNo,
-  ${alias}.account_name AS accountName,
+  ${redactedLabelSql(`${alias}.account_name`)} AS accountName,
   ${alias}.coa_account_id AS coaAccountId,
   ${alias}.coa_code AS coaCode,
   ${alias}.status`;
@@ -146,10 +148,10 @@ function toPublic(row) {
   return {
     id: row.id,
     companyId: row.company_id,
-    bankCode: row.bank_code,
-    bankName: row.bank_name,
+    bankCode: shownCode(row),
+    bankName: redactEmbeddedNumbers(row.bank_name),
     accountNo: maskAccountNo(row.account_no),
-    accountName: row.account_name,
+    accountName: redactEmbeddedNumbers(row.account_name),
     coaAccountId: row.coa_account_id,
     coaCode: row.coa_code,
     status: row.status,
@@ -174,11 +176,12 @@ async function revealAccountNo(user, id, { companyId } = {}, meta = {}, db = poo
     entityType: "bank_code",
     entityId: row.id,
     action: "BANK_ACCOUNT_REVEAL",
-    description: `Revealed full account number of bank code ${row.bank_code || row.id}`,
+    description: `Revealed full account number of bank code ${shownCode(row) || row.id}`,
     user: { ...user, ...meta },
     companyId: cid,
   });
-  return { id: row.id, accountNo: row.account_no ? String(row.account_no) : "" };
+  // VIEW_SENSITIVE also reveals the unredacted labels (C2.5-2G)
+  return { id: row.id, accountNo: row.account_no ? String(row.account_no) : "", bankName: row.bank_name ?? "", accountName: row.account_name ?? "", bankCode: row.bank_code ?? "" };
 }
 
 // ---- create / update / delete ----------------------------------------------
@@ -186,6 +189,8 @@ async function revealAccountNo(user, id, { companyId } = {}, meta = {}, db = poo
 function cleanText(value, field, label, { required = false } = {}) {
   const s = value === undefined || value === null ? "" : String(value).trim();
   if (required && !s) throw new HttpError(400, `${label} is required.`, "VALIDATION_ERROR");
+  // C2.5-2G: a redacted label ("****1234") must never be stored as a value
+  if (field !== "accountNo" && s.includes("****")) throw new HttpError(400, `${label} contains a masked value; reveal the original or type the full value.`, "VALIDATION_ERROR");
   if (s.length > MAX[field]) throw new HttpError(400, `${label} must be ${MAX[field]} characters or fewer.`, "VALIDATION_ERROR");
   return s;
 }
@@ -240,8 +245,8 @@ async function createBankCode(user, body = {}, meta = {}, db = pool) {
       entityType: "bank_code",
       entityId: result.insertId,
       action: "CREATE",
-      description: `Created bank code ${data.bankCode}`,
-      afterData: { bankCode: data.bankCode, bankName: data.bankName, accountName: data.accountName, status: data.status, accountNoSet: data.accountNo !== "" },
+      description: `Created bank code ${redactBankCode(data.bankCode, null)}`,
+      afterData: { bankCode: redactBankCode(data.bankCode, null), bankName: redactEmbeddedNumbers(data.bankName), accountName: redactEmbeddedNumbers(data.accountName), status: data.status, accountNoSet: data.accountNo !== "" },
       user: { ...user, ...meta },
       companyId: cid,
     });
@@ -266,9 +271,10 @@ async function updateBankCode(user, id, body = {}, meta = {}, db = pool) {
     const before = await loadVisibleRow(user, id, cid, conn, { forUpdate: true });
     const replace = body.replaceAccountNo === true;
     const data = {
-      bankCode: body.bankCode === undefined ? before.bank_code : cleanText(body.bankCode, "bankCode", "Bank code", { required: true }),
-      bankName: body.bankName === undefined ? before.bank_name : cleanText(body.bankName, "bankName", "Bank name"),
-      accountName: body.accountName === undefined ? before.account_name : cleanText(body.accountName, "accountName", "Account name"),
+      // C2.5-2G: a form that sends back the DISPLAYED (redacted) label keeps the stored one
+      bankCode: body.bankCode === undefined || isRedactedEcho(body.bankCode, before.bank_code, (v) => redactBankCode(v, before.coa_code)) ? before.bank_code : cleanText(body.bankCode, "bankCode", "Bank code", { required: true }),
+      bankName: body.bankName === undefined || isRedactedEcho(body.bankName, before.bank_name) ? before.bank_name : cleanText(body.bankName, "bankName", "Bank name"),
+      accountName: body.accountName === undefined || isRedactedEcho(body.accountName, before.account_name) ? before.account_name : cleanText(body.accountName, "accountName", "Account name"),
       status: body.status === undefined ? before.status : cleanStatus(body.status),
       accountNo: replace ? cleanAccountNo(body.accountNo) : before.account_no,
     };
@@ -286,12 +292,12 @@ async function updateBankCode(user, id, body = {}, meta = {}, db = pool) {
       entityType: "bank_code",
       entityId: before.id,
       action: "UPDATE",
-      description: `Updated bank code ${data.bankCode}`,
-      beforeData: { bankCode: before.bank_code, bankName: before.bank_name, accountName: before.account_name, status: before.status },
+      description: `Updated bank code ${redactBankCode(data.bankCode, before.coa_code)}`,
+      beforeData: { bankCode: shownCode(before), bankName: redactEmbeddedNumbers(before.bank_name), accountName: redactEmbeddedNumbers(before.account_name), status: before.status },
       afterData: {
-        bankCode: data.bankCode,
-        bankName: data.bankName,
-        accountName: data.accountName,
+        bankCode: redactBankCode(data.bankCode, before.coa_code),
+        bankName: redactEmbeddedNumbers(data.bankName),
+        accountName: redactEmbeddedNumbers(data.accountName),
         status: data.status,
         accountNoReplaced: replace && String(before.account_no || "") !== String(data.accountNo || ""),
       },
@@ -337,8 +343,8 @@ async function deleteBankCode(user, id, { companyId } = {}, meta = {}, db = pool
       entityType: "bank_code",
       entityId: row.id,
       action: "DELETE",
-      description: `Deleted bank code ${row.bank_code || row.id}`,
-      beforeData: { bankCode: row.bank_code, bankName: row.bank_name, accountName: row.account_name, status: row.status },
+      description: `Deleted bank code ${shownCode(row) || row.id}`,
+      beforeData: { bankCode: shownCode(row), bankName: redactEmbeddedNumbers(row.bank_name), accountName: redactEmbeddedNumbers(row.account_name), status: row.status },
       user: { ...user, ...meta },
       companyId: cid,
     });
@@ -401,7 +407,7 @@ async function buildSyncPlan(user, companyId, db) {
     const mine = ownedByCoa.get(Number(a.id));
     if (mine) {
       if (mine.current_code && mine.coa_code !== mine.current_code) plan.updateCode.push({ id: mine.id, coaAccountId: a.id, bankCode: mine.bank_code, fromCoaCode: mine.coa_code, toCoaCode: mine.current_code });
-      if (String(mine.status).toUpperCase() !== "ACTIVE") plan.reactivate.push({ id: mine.id, coaAccountId: a.id, bankCode: mine.bank_code });
+      if (String(mine.status).toUpperCase() !== "ACTIVE") plan.reactivate.push({ id: mine.id, coaAccountId: a.id, bankCode: mine.bank_code, coaCode: mine.coa_code });
       continue;
     }
     if (unassignedCoa.has(Number(a.id))) {
@@ -417,10 +423,23 @@ async function buildSyncPlan(user, companyId, db) {
   }
   for (const r of owned) {
     if (!Number(r.is_bank) && String(r.status).toUpperCase() === "ACTIVE") {
-      plan.deactivate.push({ id: r.id, coaAccountId: r.coa_account_id, bankCode: r.bank_code });
+      plan.deactivate.push({ id: r.id, coaAccountId: r.coa_account_id, bankCode: r.bank_code, coaCode: r.coa_code });
     }
   }
   return plan;
+}
+
+// C2.5-2G: the plan as shown to the client (labels redacted); the raw plan
+// is only used internally to apply it.
+function publicPlan(plan) {
+  const code = (e) => (e.bankCode === undefined ? {} : { bankCode: redactBankCode(e.bankCode, e.fromCoaCode ?? e.coaCode ?? null) });
+  return {
+    create: plan.create.map((e) => ({ ...e, title: redactEmbeddedNumbers(e.title) })),
+    updateCode: plan.updateCode.map((e) => ({ ...e, ...code(e) })),
+    reactivate: plan.reactivate.map((e) => ({ ...e, ...code(e) })),
+    deactivate: plan.deactivate.map((e) => ({ ...e, ...code(e) })),
+    skipped: plan.skipped,
+  };
 }
 
 function summarize(plan) {
@@ -436,7 +455,7 @@ function summarize(plan) {
 async function previewSyncFromCoa(user, { companyId } = {}, db = pool) {
   const cid = await resolveBankCompany(user, companyId, db);
   const plan = await buildSyncPlan(user, cid, db);
-  return { companyId: cid, summary: summarize(plan), plan };
+  return { companyId: cid, summary: summarize(plan), plan: publicPlan(plan) };
 }
 
 async function applySyncFromCoa(user, { companyId } = {}, meta = {}, db = pool) {
@@ -484,7 +503,7 @@ async function applySyncFromCoa(user, { companyId } = {}, meta = {}, db = pool) 
       companyId: cid,
     });
     await conn.commit();
-    return { companyId: cid, summary, plan };
+    return { companyId: cid, summary, plan: publicPlan(plan) };
   } catch (err) {
     await conn.rollback();
     throw err;
