@@ -61,7 +61,7 @@ function apvBody(s, amount, { date = D.apv, company = "A", branchId = br[`${comp
 function cvBody(s, apps, { date = D.cv, company = "A", branchId = br[`${company}1`], currency } = {}) {
   const total = round(apps.reduce((t, a) => t + a.amount, 0));
   const n = `${P}CV-${++seq}`;
-  return { voucherNo: n, transactionDate: date, referenceNo: n, description: "UAT-DCS", status: "Draft", paymentMethod: "Cash", bankAccountId: bank.K1,
+  return { voucherNo: n, transactionDate: date, referenceNo: n, description: "UAT-DCS", status: "Draft", paymentMethod: "Cash", bankAccountId: company === "A" ? bank.K1 : bank[`K1${company}`],
     payeeId: s.id, payeeName: s.name, lines: [L("AP", total, 0), L("K1", 0, total)], totalDebit: total, totalCredit: total,
     apvApplications: apps.map((a) => ({ sourceType: a.sourceType || "APV", sourceId: a.sourceId, amount: a.amount, applicationDate: date })),
     currency: currency || { companyId: co[company] }, branchId };
@@ -138,8 +138,16 @@ beforeAll(async () => {
   await mkAccount("FXG", "INCOME");
   await mkAccount("FXL", "EXPENSE");
   await pool.query("INSERT INTO company_fx_accounts (company_id, realized_fx_gain_account_id, realized_fx_loss_account_id) VALUES (?, ?, ?)", [co.A, acc.FXG.id, acc.FXL.id]);
-  const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, '0001', ?, ?, ?, 'ACTIVE')", [`${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
+  const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, '0001', ?, ?, ?, 'ACTIVE')", [co.A, `${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
   bank.K1 = b.insertId; ids.banks.push(b.insertId);
+  // C2.5-2B (FS-10): bank configurations are company-owned - companies B and C
+  // each own their own K1 configuration on the same GL account.
+  for (const tag of ["B", "C"]) {
+    const [t] = await pool.query(
+      "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) SELECT ?, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status FROM bank_codes WHERE id = ?",
+      [co[tag], bank.K1]);
+    bank[`K1${tag}`] = t.insertId; ids.banks.push(t.insertId);
+  }
 });
 
 afterAll(async () => {

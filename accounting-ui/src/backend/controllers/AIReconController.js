@@ -110,7 +110,8 @@ exports.sendMessage = async (req, res) => {
         messages: providerMessages,
         sessionId: convSessionId,
         user: req.user,
-      })
+      }),
+      { companyId: req.body?.companyId ?? null, sessionId: convSessionId } // C2.5-2B: bank list scope
     );
 
     await pool.execute(

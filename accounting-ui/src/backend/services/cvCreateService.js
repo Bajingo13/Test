@@ -90,7 +90,7 @@ async function createCvRecord(conn, { user, body, resolveCompanyId, branchId: fi
 
   // R9: one validated set of payment fields (method, bank account, check
   // or transfer details) - see paymentDetailsService.
-  const payment = await PaymentDetails.resolvePaymentDetails(conn, body, { isPosting });
+  const payment = await PaymentDetails.resolvePaymentDetails(conn, body, { isPosting, companyId, user });
   // P1: the CV party must be a SUPPLIER of this company (server-enforced, Drafts included).
   await TransactionPartyService.resolveTransactionParty(conn, { module: "CV", companyId, partyId: finalPayeeId });
   const txBranchId = await TxBranch.prepareCreate(conn, user, { companyId, body, partyIds: [finalPayeeId], forcedBranchId: fixedBranchId }); // Phase C-1

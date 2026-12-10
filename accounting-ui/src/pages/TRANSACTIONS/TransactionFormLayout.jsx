@@ -610,14 +610,20 @@ export default function TransactionFormLayout({
     setShowOverrideForm(false);
   }
 
+  // C2.5-2B (FS-10): only the document company's own bank accounts (numbers
+  // arrive masked); a reply for a previously selected company is dropped.
   async function loadBankAccounts() {
+    const forCompany = companyScope;
+    setBankAccounts([]);
+    if (!forCompany) return;
     try {
-      const res = await fetch(`${API_BASE}/api/bank-codes`, {
+      const res = await fetch(withCompany(`${API_BASE}/api/bank-codes`), {
         credentials: "include",
         headers: authHeaders(),
       });
 
       const data = await res.json();
+      if (loadedCompanyRef.current !== forCompany) return;
 
       if (!res.ok) {
         handleAuthError(res.status);

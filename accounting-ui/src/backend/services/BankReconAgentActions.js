@@ -17,6 +17,8 @@ const SessionService = require("./bankReconSessionService");
 const HistoryService = require("./bankStatementHistoryService");
 const DepositSlipService = require("./depositSlipService");
 const { resolveDateRange } = require("./PromptParser");
+const BankCodeService = require("./bankCodeService"); // C2.5-2B
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
 const { AsyncLocalStorage } = require("async_hooks");
 const PermissionService = require("./permissionService");
 const {
@@ -35,8 +37,10 @@ const {
 // action is refused.
 const agentContext = new AsyncLocalStorage();
 
-function runAs(user, fn) {
-  return agentContext.run({ user, companyId: null }, fn);
+// C2.5-2B: the turn may carry the company the user is working in and the
+// conversation's session; both are re-checked before use.
+function runAs(user, fn, { companyId = null, sessionId = null } = {}) {
+  return agentContext.run({ user, companyId: null, requestedCompanyId: companyId, sessionId }, fn);
 }
 
 function contextOrDeny() {
@@ -61,10 +65,37 @@ async function requireReconPermission(user, action) {
 
 // ---- Tier 1: always available (read-only or safely-reversible staging) ----
 
+// C2.5-2B (FS-10): only the working company's OWN active bank accounts, with
+// the account number masked - the AI provider never receives a full number
+// or another company's bank. The company is the conversation session's
+// (access re-checked) or an explicit / sole company of the user; when none
+// can be determined the list is empty rather than global.
+async function agentBankCompany(ctx) {
+  if (ctx.companyId) return ctx.companyId;
+  if (ctx.sessionId) {
+    try {
+      return (await assertSessionAccess(ctx.sessionId, ctx.user)).companyId || null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return await resolveCompanyForNewSession(ctx.user, ctx.requestedCompanyId);
+  } catch (err) {
+    if (err instanceof HttpError && err.statusCode < 500) return null;
+    throw err;
+  }
+}
+
 async function listBankAccounts() {
+  const ctx = contextOrDeny();
+  const companyId = await agentBankCompany(ctx);
+  if (!companyId) return [];
+  const vis = BankCodeService.visibilitySql("bc", companyId, await BankCodeService.visibleBranchIds(ctx.user, companyId));
   const [rows] = await pool.execute(
-    `SELECT id, bank_code AS bankCode, bank_name AS bankName, account_no AS accountNo, account_name AS accountName
-     FROM bank_codes WHERE status = 'ACTIVE' ORDER BY bank_code ASC`
+    `SELECT bc.id, bc.bank_code AS bankCode, bc.bank_name AS bankName, ${maskedAccountNoSql("bc.account_no")} AS accountNo, bc.account_name AS accountName
+     FROM bank_codes bc WHERE bc.status = 'ACTIVE' AND ${vis.sql} ORDER BY bc.bank_code ASC`,
+    vis.params
   );
   return rows;
 }
@@ -76,8 +107,8 @@ async function findOrCreateSession(input, user) {
     throw new HttpError(400, "bankAccountId is required");
   }
 
-  const companyId = await resolveCompanyForNewSession(user, input.companyId);
   const ctx = agentContext.getStore();
+  const companyId = await resolveCompanyForNewSession(user, input.companyId ?? ctx?.requestedCompanyId);
   if (ctx) ctx.companyId = companyId;
 
   const [existing] = await pool.execute(

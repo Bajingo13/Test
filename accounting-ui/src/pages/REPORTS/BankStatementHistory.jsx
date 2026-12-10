@@ -299,8 +299,26 @@ export default function BankStatementHistory() {
 
   useEffect(() => {
     getJson("/api/companies").then((c) => Array.isArray(c) && setCompanies(c)).catch(() => {});
-    getJson("/api/bank-codes").then((b) => Array.isArray(b) && setBankAccounts(b.filter((x) => x.status === "ACTIVE"))).catch(() => {});
   }, []);
+
+  // C2.5-2B (FS-10): only the selected company's own bank accounts. A deep
+  // link keeps its bank account; switching to another company clears it, and
+  // a reply for a previous company is dropped.
+  const bankCompany = companyId || (companies.length === 1 ? String(companies[0].id) : "");
+  const bankCompanyRef = useRef(bankCompany);
+  useEffect(() => {
+    const previous = bankCompanyRef.current;
+    bankCompanyRef.current = bankCompany;
+    setBankAccounts([]);
+    if (previous && previous !== bankCompany) setBankAccountId("");
+    if (!bankCompany) return;
+    getJson(`/api/bank-codes?companyId=${encodeURIComponent(bankCompany)}`)
+      .then((b) => {
+        if (bankCompanyRef.current !== bankCompany) return;
+        if (Array.isArray(b)) setBankAccounts(b.filter((x) => x.status === "ACTIVE"));
+      })
+      .catch(() => {});
+  }, [bankCompany]);
 
   const needsCompany = companies.length > 1 && !companyId;
   const scopeReady = Boolean(bankAccountId) && !needsCompany;

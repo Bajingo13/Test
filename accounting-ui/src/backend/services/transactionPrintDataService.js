@@ -1,5 +1,6 @@
 const pool = require("../db");
 const { HttpError } = require("../lib/httpError");
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
 const { scopeSql } = require("./transactionBranchEnforcement"); // Multi-Branch Phase C-3
 const TransactionCurrencyService = require("./transactionCurrencyService");
 const TaxEntryService = require("./taxEntryService");
@@ -547,9 +548,13 @@ async function getTransactionDocument(transactionType, id, { withEntries, compan
 
   let bankAccount = null;
   if (cfg.hasPaymentMethod && doc.bankAccountId) {
+    // C2.5-2B (FS-10): the document company's own bank configuration only,
+    // number masked. A historical reference to another company's or an
+    // unassigned bank prints no bank details (reported by the ownership
+    // diagnostic - scripts/bankOwnership.js).
     const [bankRows] = await pool.execute(
-      `SELECT bank_code AS bankCode, bank_name AS bankName, account_no AS accountNo FROM bank_codes WHERE id = ?`,
-      [doc.bankAccountId]
+      `SELECT bank_code AS bankCode, bank_name AS bankName, ${maskedAccountNoSql("account_no")} AS accountNo FROM bank_codes WHERE id = ? AND company_id = ?`,
+      [doc.bankAccountId, companyId]
     );
     bankAccount = bankRows[0] || null;
   }
@@ -655,8 +660,10 @@ async function getTransactionList(transactionType, { from, to, grouping, company
 
   let bankLabels = null;
   if (grouping === "bank_account" || cfg.hasPaymentMethod) {
+    // C2.5-2B (FS-10): the list company's own bank configurations, masked.
     const [bankRows] = await pool.execute(
-      "SELECT id, bank_code AS bankCode, bank_name AS bankName, account_no AS accountNo FROM bank_codes"
+      `SELECT id, bank_code AS bankCode, bank_name AS bankName, ${maskedAccountNoSql("account_no")} AS accountNo FROM bank_codes WHERE company_id = ?`,
+      [companyId]
     );
     bankLabels = new Map(bankRows.map((b) => [b.id, `${b.bankCode} - ${b.bankName} (${b.accountNo})`]));
   }

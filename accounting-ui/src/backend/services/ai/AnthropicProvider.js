@@ -30,7 +30,7 @@ function buildTools(touched, user) {
   const listBankAccounts = betaZodTool({
     name: "listBankAccounts",
     description:
-      "List the company's active bank accounts (bank code, bank name, account number) so you can figure out which account a phrase like 'BDO Account 001' or 'BPI Payroll Account' refers to.",
+      "List the company's active bank accounts (bank code, bank name, masked account number - last 4 digits only) so you can figure out which account a phrase like 'BDO Account 001' or 'BPI Payroll Account' refers to.",
     inputSchema: z.object({}),
     run: async () => JSON.stringify(await actions.listBankAccounts()),
   });

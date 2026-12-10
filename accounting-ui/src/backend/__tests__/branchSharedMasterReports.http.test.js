@@ -144,7 +144,7 @@ beforeAll(async () => {
   await mkAccount("AP", "LIABILITY", "LIA");
   await mkAccount("REV", "INCOME", "REV");
   await mkAccount("EXP", "EXPENSE", "EXP");
-  await pool.query("INSERT INTO bank_codes (bank_code, bank_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'ACTIVE')", [`${P}BANK`, `${P}BANK`, acc.CASH.id, acc.CASH.code]);
+  await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, 'ACTIVE')", [co.A, `${P}BANK`, `${P}BANK`, acc.CASH.id, acc.CASH.code]);
   // shared parties (company A, branch_id NULL) - used by BOTH branches
   await mkParty("SUP", "SUPPLIER");
   await mkParty("CUS", "CUSTOMER");

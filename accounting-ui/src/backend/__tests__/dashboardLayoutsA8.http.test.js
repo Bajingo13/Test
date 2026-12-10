@@ -89,7 +89,12 @@ describe("schema (tc1a8_dashboard_layouts_migration.sql)", () => {
       "`layout_json` json NOT NULL",
     ]) expect(ddl).toContain(s);
     const { MIGRATION_ORDER } = require("../scripts/migrationOrder");
-    expect(MIGRATION_ORDER[MIGRATION_ORDER.length - 1]).toBe("tc1a8_dashboard_layouts_migration.sql");
+    // C2.5-2B: fs10_bank_company_ownership_migration.sql was registered after
+    // this one, so it is no longer the LAST entry; what matters is that it is
+    // registered once, after the users / companies tables it depends on.
+    expect(MIGRATION_ORDER.filter((m) => m === "tc1a8_dashboard_layouts_migration.sql")).toHaveLength(1);
+    expect(MIGRATION_ORDER.indexOf("tc1a8_dashboard_layouts_migration.sql")).toBeGreaterThan(MIGRATION_ORDER.indexOf("user_access_control_migration.sql"));
+    expect(MIGRATION_ORDER[MIGRATION_ORDER.length - 1]).toBe("fs10_bank_company_ownership_migration.sql");
   });
 
   test("LAY-2 the database itself refuses a second default, a duplicate name (any case), non-object JSON and version 0", async () => {

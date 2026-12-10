@@ -259,7 +259,9 @@ async function parseAndValidateRows(buffer, filename, { user = null } = {}) {
 // fields, duplicates, bad class, overlong values) are still just skipped,
 // same as before - this only changes what happens to the rows that WERE
 // classified as valid.
-async function insertCOARows(rows, syncBankCodeForAccount) {
+// Phase C2.5-2B (FS-10): importing COA rows no longer creates or edits bank
+// configurations - use the explicit company-scoped bank sync instead.
+async function insertCOARows(rows) {
   if (rows.length === 0) return 0;
 
   const conn = await pool.getConnection();
@@ -293,7 +295,6 @@ async function insertCOARows(rows, syncBankCodeForAccount) {
         );
       }
 
-      await syncBankCodeForAccount(conn, coaId, row.code, row.title, row.validations);
     }
 
     await conn.commit();

@@ -53,11 +53,13 @@ async function makeUser(tag, roleCode, companyIds = []) {
   if (res.status !== 200) throw new Error(`login ${tag}`);
   tok[tag] = res.body.token;
 }
-async function newBank(tag) {
+// C2.5-2B (FS-10): a bank configuration belongs to ONE company (default A).
+// `sharedCoa` reuses another bank's GL account - the shared-GL case.
+async function newBank(tag, company = "A", { sharedCoa = null } = {}) {
   const code = `${P}BANK-${tag}`;
-  const coa = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `R11 Bank ${tag}`])).insertId, code, title: `R11 Bank ${tag}` };
-  const id = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R11', ?, ?, 'ACTIVE')",
-    [`${P}${tag}`, `R11 ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
+  const coa = sharedCoa || { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `R11 Bank ${tag}`])).insertId, code, title: `R11 Bank ${tag}` };
+  const id = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R11', ?, ?, 'ACTIVE')",
+    [co[company], `${P}${tag}`, `R11 ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
   banks.push(id);
   bankCoa[id] = coa;
   return id;
@@ -161,24 +163,36 @@ afterAll(async () => {
 });
 
 // ---------------------------------------------------------------------------
-describe("current bank account model (BANK-OWNERSHIP-01)", () => {
-  test("bank_codes has no company, and OR / CV bank_account_id has no foreign key", async () => {
-    const cols = await q("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_codes'");
-    expect(cols.map((x) => x.c)).not.toContain("company_id");
+// C2.5-2B (FS-10) changed expectations: BANK-OWNERSHIP-01 documented the old
+// global model (no owner; every company listed, used and edited every bank).
+// The approved ownership policy replaces it, so these three tests now assert
+// the opposite: an owner column exists (nullable until every environment is
+// migrated), each company sees and uses only its own configurations - also
+// when two companies share one GL account - and one company's administrator
+// can no longer change another company's bank.
+describe("bank account ownership (FS-10; formerly BANK-OWNERSHIP-01)", () => {
+  test("bank_codes has a nullable company owner, and OR / CV bank_account_id still has no foreign key", async () => {
+    const cols = await q("SELECT COLUMN_NAME AS c, IS_NULLABLE AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_codes'");
+    expect(cols.find((x) => x.c === "company_id")).toEqual({ c: "company_id", n: "YES" });
     const fks = await q(`SELECT TABLE_NAME AS t FROM information_schema.KEY_COLUMN_USAGE
       WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = 'bank_codes' ORDER BY t`);
     expect(fks.map((f) => f.t)).toEqual(["bank_recon_sessions", "deposit_slips"]);
   });
 
-  test("every company lists and can post to the same bank account, but documents and statements never cross companies", async () => {
+  test("each company lists and posts only to its own bank account, also on a shared GL account; documents and statements never cross companies", async () => {
     const bank = await newBank("SHARED");
-    for (const who of ["acctA", "acctB"]) {
-      expect((await api(who, "get", "/api/bank-codes")).body.map((b) => b.id)).toContain(bank);
-    }
+    const bankB = await newBank("SHAREDB", "B", { sharedCoa: bankCoa[bank] });
+    const listA = (await api("acctA", "get", "/api/bank-codes")).body.map((b) => b.id);
+    const listB = (await api("acctB", "get", "/api/bank-codes")).body.map((b) => b.id);
+    expect(listA).toContain(bank);
+    expect(listA).not.toContain(bankB);
+    expect(listB).toContain(bankB);
+    expect(listB).not.toContain(bank);
+    expect((await post("or", { bank, amount: 1000, company: "B" })).body.code).toBe("BANK_ACCOUNT_NOT_FOUND");
     const a = await doc("or", { bank, amount: 1000 });
-    const b = await doc("or", { bank, amount: 1000, company: "B" });
+    const b = await doc("or", { bank: bankB, amount: 1000, company: "B" });
     const sidA = await newSession(bank, "acctA");
-    const sidB = await newSession(bank, "acctB");
+    const sidB = await newSession(bankB, "acctB");
     await importRows(sidA, [`${DAY},Shared deposit,,,,1000.00,`], "acctA");
     await importRows(sidB, [`${DAY},Shared deposit,,,,1000.00,`], "acctB");
     await run(sidA, "acctA");
@@ -188,11 +202,12 @@ describe("current bank account model (BANK-OWNERSHIP-01)", () => {
     expect((await api("acctB", "get", `/api/bank-recon/sessions/${sidA}`)).status).toBe(404);
   });
 
-  test("an administrator of one company changes a bank account for every company", async () => {
+  test("an administrator of one company cannot change another company's bank account", async () => {
     const bank = await newBank("GLOBALCFG");
     const res = await api("adminB", "put", `/api/bank-codes/${bank}`, { bankCode: `${P}GLOBALCFG`, bankName: "R11", accountNo: "1", accountName: "R11", status: "INACTIVE" });
-    expect(res.status).toBe(200);
-    expect((await post("or", { bank })).body.code).toBe("BANK_ACCOUNT_INACTIVE");
+    expect(res.status).toBe(404);
+    expect((await one("SELECT status, account_no FROM bank_codes WHERE id = ?", [bank]))).toEqual({ status: "ACTIVE", account_no: "000-GLOBALCFG" });
+    expect((await post("or", { bank })).status).toBe(200);
   });
 });
 
@@ -252,8 +267,8 @@ describe("inactive bank accounts", () => {
   });
 
   test("bulk posting skips a draft whose bank account has since become inactive", async () => {
-    const bank = await newBank("BULKOFF");
-    const bank2 = await newBank("BULKON");
+    const bank = await newBank("BULKOFF", "B"); // C2.5-2B: company B documents use company B banks
+    const bank2 = await newBank("BULKON", "B");
     const stale = await doc("cv", { bank, method: "Check", status: "Draft", company: "B" });
     const fine = await doc("cv", { bank: bank2, method: "Check", status: "Draft", company: "B" });
     await setBankStatus(bank, "INACTIVE");
@@ -294,21 +309,22 @@ describe("inactive bank accounts", () => {
   });
 
   test("a bank account in use cannot be deleted, so documents never lose it; an unused one can", async () => {
-    const usedByDoc = await newBank("DELDOC");
-    const d = await doc("or", { bank: usedByDoc, amount: 10 });
+    // C2.5-2B: delete is company-scoped - the banks belong to company B, whose admin deletes
+    const usedByDoc = await newBank("DELDOC", "B");
+    const d = await doc("or", { bank: usedByDoc, amount: 10, company: "B" });
     let res = await api("adminB", "delete", `/api/bank-codes/${usedByDoc}`);
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("BANK_CODE_IN_USE");
     expect((await one("SELECT bank_account_id FROM or_headers WHERE id = ?", [d.id])).bank_account_id).toBe(usedByDoc);
     expect(await one("SELECT id FROM bank_codes WHERE id = ?", [usedByDoc])).toBeTruthy();
 
-    const usedBySession = await newBank("DELSES");
-    await newSession(usedBySession);
+    const usedBySession = await newBank("DELSES", "B");
+    await newSession(usedBySession, "acctB");
     res = await api("adminB", "delete", `/api/bank-codes/${usedBySession}`);
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("BANK_CODE_IN_USE");
 
-    const unused = await newBank("DELFREE");
+    const unused = await newBank("DELFREE", "B");
     expect((await api("adminB", "delete", `/api/bank-codes/${unused}`)).status).toBe(200);
     expect(await one("SELECT id FROM bank_codes WHERE id = ?", [unused])).toBeUndefined();
   });
@@ -407,7 +423,11 @@ describe("deposit slips", () => {
       const res = await createSlip("acctA", { bankAccountId: bank, depositDate: DAY, items: items(fine, d) });
       expect([res.body.code]).toEqual([code]);
     };
-    await refuse(await doc("or", { bank, amount: 12, company: "B" }), "DEPOSIT_ITEM_NOT_FOUND");
+    // C2.5-2B: company B can no longer post with company A's bank at all; its
+    // document on its own bank (same GL) still never enters A's slip
+    expect((await post("or", { bank, amount: 12, company: "B" })).body.code).toBe("BANK_ACCOUNT_NOT_FOUND");
+    const bankB = await newBank("ELIGB", "B", { sharedCoa: bankCoa[bank] });
+    await refuse(await doc("or", { bank: bankB, amount: 12, company: "B" }), "DEPOSIT_ITEM_NOT_FOUND");
     await refuse(await doc("or", { bank: other, amount: 13 }), "DEPOSIT_ITEM_NOT_ELIGIBLE");
     await refuse(await doc("or", { bank, amount: 14, method: "Bank Transfer" }), "DEPOSIT_ITEM_NOT_ELIGIBLE");
     await refuse(await doc("or", { bank, amount: 15, status: "Draft" }), "DEPOSIT_ITEM_NOT_ELIGIBLE");
@@ -488,10 +508,14 @@ describe("scripts/r11BankPaymentAudit.sql", () => {
   test("runs and finds each kind of problem it describes", async () => {
     const bank = await newBank("AUDIT");
     const off = await newBank("AUDITOFF");
-    const nogl = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, status) VALUES (?, 'R11', '1', 'R11', 'ACTIVE')", [`${P}NOGL`])).insertId;
+    const nogl = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, status) VALUES (?, ?, 'R11', '1', 'R11', 'ACTIVE')", [co.A, `${P}NOGL`])).insertId;
     banks.push(nogl);
 
-    const shared = await doc("or", { bank, amount: 21, company: "B" });
+    // C2.5-2B: a company B document on company A's bank can no longer be
+    // created; the audit must still find such LEGACY rows, so one is simulated
+    const auditB = await newBank("AUDITB", "B", { sharedCoa: bankCoa[bank] });
+    const shared = await doc("or", { bank: auditB, gl: bankCoa[bank], amount: 21, company: "B" });
+    await q("UPDATE or_headers SET bank_account_id = ? WHERE id = ?", [bank, shared.id]);
     const dangling = await doc("or", { bank, amount: 22, status: "Draft" });
     await q("UPDATE or_headers SET bank_account_id = 2147483000 WHERE id = ?", [dangling.id]);
     const onOff = await doc("or", { bank: off, amount: 23 });
@@ -537,7 +561,7 @@ describe("scripts/r11BankPaymentAudit.sql", () => {
     // a "bank" that is really a cash-on-hand GL, as Sync from COA creates it
     const coh = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), 'R11 Petty Cash', 'ASSET')", [`${P}COH`])).insertId, code: `${P}COH`, title: "R11 Petty Cash" };
     await q("INSERT INTO coa_validations (coa_id, validation_name) VALUES (?, 'BANK / CASH')", [coh.id]);
-    const cohBank = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'R11', '', 'R11', ?, ?, 'ACTIVE')", [`${P}COHB`, coh.id, coh.code])).insertId;
+    const cohBank = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'R11', '', 'R11', ?, ?, 'ACTIVE')", [co.A, `${P}COHB`, coh.id, coh.code])).insertId;
     banks.push(cohBank);
     const cashOnBankCode = await doc("or", { bank: cohBank, gl: coh, amount: 38 });
     const found = {};

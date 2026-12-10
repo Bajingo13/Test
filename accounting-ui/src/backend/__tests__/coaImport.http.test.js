@@ -379,8 +379,13 @@ describe("16: atomic batch transaction - mid-batch failure rolls back the entire
   });
 });
 
-describe("17: BANK / CASH synchronization still works through the real endpoint", () => {
-  test("importing an account tagged BANK / CASH creates an active bank_codes row", async () => {
+// C2.5-2B (FS-10) changed expectation: a COA import no longer creates bank
+// configurations (the old side effect created company-less banks shared by
+// every company). Banks come only from the explicit, company-scoped
+// "Sync Bank Configuration from COA" (covered in bankCompanyOwnershipC252).
+// The BANK / CASH tag itself is still imported unchanged.
+describe("17: BANK / CASH import keeps the tag but no longer creates bank configurations", () => {
+  test("importing an account tagged BANK / CASH stores the validation and creates no bank_codes row", async () => {
     const buf = csvBuffer([
       ["Code", "Title", "Account Class", "Validations"],
       ["TESTCOAIMP-BANK1", "Bank Account Test", "ASSET", "BANK / CASH"],
@@ -392,8 +397,11 @@ describe("17: BANK / CASH synchronization still works through the real endpoint"
     const [bankRows] = await pool.execute(
       "SELECT status FROM bank_codes WHERE coa_code = 'TESTCOAIMP-BANK1'"
     );
-    expect(bankRows).toHaveLength(1);
-    expect(bankRows[0].status).toBe("ACTIVE");
+    expect(bankRows).toHaveLength(0);
+    const [tags] = await pool.execute(
+      "SELECT v.validation_name FROM coa_validations v JOIN chart_of_accounts c ON c.id = v.coa_id WHERE c.code = 'TESTCOAIMP-BANK1'"
+    );
+    expect(tags.map((t) => t.validation_name)).toEqual(["BANK / CASH"]);
   });
 });
 

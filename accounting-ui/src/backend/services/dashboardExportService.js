@@ -13,8 +13,8 @@
 // each revenue group (positive groups only, as the donut) and the cash flow
 // running balance (opening + inflows - outflows, as the chart).
 //
-// Bank accounts: bank_codes has no company owner (release blocker FS-10), so
-// no bank name, account name or account number is ever exported - only this
+// Bank accounts: no bank name, account name or account number is ever
+// exported (kept after C2.5-2B / FS-10 gave banks a company owner) - only this
 // company's own ledger totals on bank-linked GL accounts (the Cash Position).
 //
 // Text cells are guarded against spreadsheet formula injection in both formats

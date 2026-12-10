@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import "./BankReconciliation.css";
@@ -43,9 +43,21 @@ export default function BankReconciliation() {
 
   useEffect(() => {
     loadSessions();
-    loadBankAccounts();
     loadCompanies();
   }, []);
+
+  // C2.5-2B (FS-10): bank accounts belong to one company - the picker lists
+  // only the chosen company's accounts (masked numbers); switching company
+  // clears the selection and drops replies for the previous company.
+  const bankCompany = form.companyId || (companies.length === 1 ? String(companies[0].id) : "");
+  const bankCompanyRef = useRef("");
+  useEffect(() => {
+    bankCompanyRef.current = bankCompany;
+    setBankAccounts([]);
+    setForm((prev) => (prev.bankAccountId ? { ...prev, bankAccountId: "" } : prev));
+    if (bankCompany) loadBankAccounts(bankCompany);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bankCompany]);
 
   async function loadCompanies() {
     try {
@@ -85,21 +97,22 @@ export default function BankReconciliation() {
     }
   }
 
-  async function loadBankAccounts() {
+  async function loadBankAccounts(forCompany) {
     try {
-      const res = await fetch(`${API_BASE}/api/bank-codes`, {
+      const res = await fetch(`${API_BASE}/api/bank-codes?companyId=${encodeURIComponent(forCompany)}`, {
         credentials: "include",
         headers: authHeaders(),
       });
 
       const data = await res.json();
+      if (bankCompanyRef.current !== forCompany) return;
 
       if (!res.ok) {
         if (handleAuthError(res.status)) return;
         return;
       }
 
-      setBankAccounts(data.filter((b) => b.status === "ACTIVE"));
+      setBankAccounts(Array.isArray(data) ? data.filter((b) => b.status === "ACTIVE") : []);
     } catch (err) {
       console.error("LOAD BANK CODES ERROR:", err);
     }
@@ -266,7 +279,7 @@ export default function BankReconciliation() {
                 value={form.bankAccountId}
                 onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
               >
-                <option value="">Select bank account</option>
+                <option value="">{bankCompany ? "Select bank account" : "Select a company first"}</option>
                 {bankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.bankCode} - {b.bankName}

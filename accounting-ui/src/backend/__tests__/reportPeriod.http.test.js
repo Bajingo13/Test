@@ -84,8 +84,8 @@ beforeAll(async () => {
   await makeCoa("RPT-REV", "RPT Revenue", "INCOME");
 
   const [bc] = await pool.execute(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES ('RPT-BC', 'RPT Bank', 'RPT-1', 'RPT Cash', ?, 'RPT-CASH', 'ACTIVE')",
-    [coaIds[0]]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'RPT-BC', 'RPT Bank', 'RPT-1', 'RPT Cash', ?, 'RPT-CASH', 'ACTIVE')",
+    [companyId, coaIds[0]]
   );
   bankCodeId = bc.insertId;
 

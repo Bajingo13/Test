@@ -13,6 +13,7 @@ const request = require("supertest");
 const app = require("../server");
 const pool = require("../db");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
+const { makeBankTwinner } = require("../lib/testBankTwin"); // C2.5-2B: company-owned banks
 const AgentActions = require("../services/BankReconAgentActions");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
 
@@ -25,6 +26,9 @@ const cur = {};
 const acct = {};
 const banks = [];
 const bankCoa = {};
+// C2.5-2B (FS-10): where a scenario put company B on "the same bank account",
+// company B now uses its own configuration for the same GL account (a twin).
+let twin;
 const tok = {};
 const users = {};
 const sessions = [];
@@ -60,8 +64,8 @@ async function makeUser(tag, roleCode, companyIds = []) {
 async function newBank(tag) {
   const code = `${P}BANK-${tag}`;
   const coa = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `R10 Bank ${tag}`])).insertId, code, title: `R10 Bank ${tag}` };
-  const id = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R10', ?, ?, 'ACTIVE')",
-    [`${P}${tag}`, `R10 ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
+  const id = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R10', ?, ?, 'ACTIVE')",
+    [co.A, `${P}${tag}`, `R10 ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
   banks.push(id);
   bankCoa[id] = coa;
   return id;
@@ -81,7 +85,7 @@ async function doc(kind, o) {
   const body = {
     voucherNo: no, referenceNo: no, [isCv ? "payeeName" : "customerName"]: o.party || "R10 Party",
     transactionDate: o.date || "2098-03-05", description: "R10", status: o.status || "Posted",
-    paymentMethod: method, bankAccountId: o.bank, totalDebit: amt, totalCredit: amt, lines,
+    paymentMethod: method, bankAccountId: await twin(company, o.bank), totalDebit: amt, totalCredit: amt, lines,
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: o.date || "2098-03-05" },
   };
   if (method === "Check") Object.assign(body, { checkNo: o.checkNo || `CHK-${seq}`, checkDate: o.date || "2098-03-05" });
@@ -91,7 +95,8 @@ async function doc(kind, o) {
   return { type: kind.toUpperCase(), id: res.body.id, no };
 }
 const items = (...docs) => docs.map((d) => ({ type: d.type, id: d.id }));
-const createSlip = (who, body) => api(who, "post", "/api/bank-recon/deposit-slips", body);
+const createSlip = async (who, body) =>
+  api(who, "post", "/api/bank-recon/deposit-slips", who === "acctB" && body.bankAccountId ? { ...body, bankAccountId: await twin("B", body.bankAccountId) } : body);
 const slip = async (who, id) => (await api(who, "get", `/api/bank-recon/deposit-slips/${id}`)).body;
 async function makeSlip(bank, depositDate, docs, { deposit = true, who = "acctA" } = {}) {
   const res = await createSlip(who, { bankAccountId: bank, depositDate, items: items(...docs) });
@@ -103,7 +108,7 @@ async function makeSlip(bank, depositDate, docs, { deposit = true, who = "acctA"
   return res.body;
 }
 async function newSession(bank, start, end, who = "acctA") {
-  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: bank, periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
+  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: who === "acctB" ? await twin("B", bank) : bank, periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
   if (res.status !== 200) throw new Error(`session ${res.status} ${res.body.message}`);
   sessions.push(res.body.id);
   return res.body.id;
@@ -129,6 +134,7 @@ async function accountingSnapshot() {
 }
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co, banks, bankCoa });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;
@@ -315,7 +321,7 @@ describe("deposit slip workflow", () => {
     expect((await api("acctA", "get", "/api/bank-recon/deposit-slips/abc")).status).toBe(400);
     expect((await api("acctA", "get", "/api/bank-recon/deposit-slips/999999999")).status).toBe(404);
     expect((await api("super", "get", `/api/bank-recon/deposit-slips?bankAccountId=${w.bank}`)).status).toBe(400);
-    const listB = await api("super", "get", `/api/bank-recon/deposit-slips?companyId=${co.B}&bankAccountId=${w.bank}`);
+    const listB = await api("super", "get", `/api/bank-recon/deposit-slips?companyId=${co.B}&bankAccountId=${await twin("B", w.bank)}`);
     expect(listB.body.rows.map((r) => r.id)).toEqual([w.slipB]);
     expect((await createSlip("acctA", { companyId: co.B, bankAccountId: w.bank, depositDate: "2098-03-07", items: [] })).status).toBe(403);
     expect((await createSlip("acctA", { bankAccountId: 999999999, depositDate: "2098-03-07", items: [] })).status).toBe(404);

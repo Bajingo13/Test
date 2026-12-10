@@ -10,6 +10,12 @@ const request = require("supertest");
 const bcrypt = require("bcryptjs");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const AccountingPeriodService = require("../services/accountingPeriodService");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
@@ -43,8 +49,8 @@ async function makeUser(tag, roleCode, companyIds = []) {
 async function newBank(tag) {
   const code = `${P}BANK-${tag}`;
   const coa = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `RCE Bank ${tag}`])).insertId, code, title: `RCE Bank ${tag}` };
-  const id = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'RCE', ?, ?, 'ACTIVE')",
-    [`${P}${tag}`, `RCE ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
+  const id = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'RCE', ?, ?, 'ACTIVE')",
+    [co.A, `${P}${tag}`, `RCE ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
   banks.push(id); bankCoa[id] = coa;
   return id;
 }
@@ -54,7 +60,7 @@ async function cv(bank, { amount = 700, date = shift(TODAY, -3), moneyIn = false
   const no = `${P}CV-${++seq}`;
   const body = {
     voucherNo: no, referenceNo: no, payeeName: "RCE Party", transactionDate: date, description: "RCE", status: "Posted",
-    paymentMethod: moneyIn ? "Cash" : "Check", bankAccountId: bank, totalDebit: amount, totalCredit: amount,
+    paymentMethod: moneyIn ? "Cash" : "Check", bankAccountId: await twin(company, bank), totalDebit: amount, totalCredit: amount,
     lines: moneyIn ? [ln(bankCoa[bank], amount, 0), ln(acct.AR, 0, amount)] : [ln(acct.EXP, amount, 0), ln(bankCoa[bank], 0, amount)],
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: date },
     ...(moneyIn ? {} : { checkNo: `CHK-${seq}`, checkDate: date }),
@@ -66,7 +72,7 @@ async function cv(bank, { amount = 700, date = shift(TODAY, -3), moneyIn = false
 const reverse = (id, who = "acctA2") => api(who, "post", `/api/cv/${id}/reverse`, { reason: "RCE test" });
 const voidCv = (id, who = "acctA2") => api(who, "post", `/api/cv/${id}/void`, { reason: "RCE test" });
 async function newSession(bank, start, end, who = "acctA") {
-  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: bank, periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
+  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: await twin(whoCo(who), bank), periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
   if (res.status !== 200) throw new Error(`session ${res.status} ${res.body.message}`);
   sessions.push(res.body.id);
   return res.body.id;
@@ -99,6 +105,7 @@ async function glNet(cvId) {
 }
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co, banks: banks, bankCoa: bankCoa });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;

@@ -56,7 +56,7 @@ async function mkParty(key, company, { type = "SUPPLIER", status = "ACTIVE", bra
   sup[key] = { id: r.insertId, code: `${P}${key}`, name: `${P}${key} name` };
 }
 async function mkBank(key, coaKey, status = "ACTIVE") {
-  const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, '0001', ?, ?, ?, ?)", [`${P}${key}`, `${P}${key}`, `${P}${key}`, acc[coaKey].id, acc[coaKey].code, status]);
+  const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, '0001', ?, ?, ?, ?)", [co.A, `${P}${key}`, `${P}${key}`, `${P}${key}`, acc[coaKey].id, acc[coaKey].code, status]);
   bank[key] = { id: b.insertId, code: `${P}${key}` };
   ids.banks.push(b.insertId);
 }
@@ -201,6 +201,18 @@ beforeAll(async () => {
     await CurrencyService.createCurrency({ id: 0, roleCode: "SUPER_ADMIN" }, { currencyCode: "PHP", currencyName: "Philippine Peso", currencySymbol: "P", decimalPlaces: 2, symbolPosition: "BEFORE", defaultRateMode: "BASE", isBaseCurrency: true, companyId: c.insertId });
   }
   br.D1 = (await pool.query("INSERT INTO branches (company_id, name, code, status) VALUES (?, ?, ?, 'ACTIVE')", [co.D, `${P}D1`, `${P}D1`]))[0].insertId;
+  // C2.5-2B (FS-10): bank configurations are company-owned. Companies C and D
+  // import with the same bank codes, so each owns its own configuration of the
+  // same code on the same GL account (company B deliberately has none: its
+  // import of company A's bank code is refused - see "bank codes stay in their company").
+  for (const tag of ["C", "D"]) {
+    for (const key of Object.keys(bank)) {
+      const [t] = await pool.query(
+        "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) SELECT ?, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status FROM bank_codes WHERE id = ?",
+        [co[tag], bank[key].id]);
+      ids.banks.push(t.insertId);
+    }
+  }
   await mkUser("importerC", "ACCOUNTANT", [co.C], [], { importGrant: true });
   await mkUser("checkerC", "ADMIN", [co.C]);
   await mkUser("importerD", "ACCOUNTANT", [co.D], [br.D1], { importGrant: true });
@@ -492,6 +504,15 @@ describe("commit safety", () => {
     expect((await commitReq("adminB", p.batchId)).status).toBe(404);
     expect((await request(app).get(`/api/transaction-import/cv/batches/${p.batchId}/errors.csv`).set(as("importerA2"))).status).toBe(404);
     expect((await request(app).get(`/api/transaction-import/apv/batches/${p.batchId}/errors.csv`).set(as("importer"))).status).toBe(404); // a CV batch is not an APV batch
+  });
+
+  // C2.5-2B (FS-10): bank codes stay in their company - company B (which owns
+  // no configuration with that code) cannot import a CV through company A's bank.
+  test("CVI-14b bank codes stay in their company: another company's bank code is refused at preview", async () => {
+    const r = await previewReq("adminB", csv(cvRows(vno("XB"), { s: sup.SUPB.code, ap: 5 })), "xb.csv", { branchId: br.B1 });
+    expect(r.status).toBe(200);
+    expect(r.body.canCommit).toBe(false);
+    expect(allErrors(r.body).map((e) => e.message).join(" ")).toMatch(new RegExp(`Bank code ${bank.BANK1.code} does not exist`));
   });
 
   test.each([2, 5])("CVI-15 %i simultaneous confirmations: exactly one succeeds; CVs and their applications exist once", async (n) => {

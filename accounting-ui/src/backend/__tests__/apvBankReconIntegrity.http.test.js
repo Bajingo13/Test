@@ -60,8 +60,8 @@ async function mkAccount(key, cls, flag) {
 }
 async function mkBank(key) {
   await mkAccount(key, "ASSET", "BANK / CASH");
-  const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')",
-    [`${P}${key}`, `${P}Bank`, `0000${key}`, `${P}${key}`, acc[key].id, acc[key].code]);
+  const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+    [co.A, `${P}${key}`, `${P}Bank`, `0000${key}`, `${P}${key}`, acc[key].id, acc[key].code]);
   bank[key] = b.insertId; ids.banks.push(b.insertId);
 }
 const L = (key, debit, credit) => ({ accountId: acc[key].id, accountCode: acc[key].code, accountTitle: acc[key].code, particulars: "x", debit, credit });

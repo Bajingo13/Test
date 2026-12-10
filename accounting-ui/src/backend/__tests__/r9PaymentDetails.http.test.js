@@ -10,6 +10,12 @@ const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const AgentActions = require("../services/BankReconAgentActions");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
@@ -53,11 +59,13 @@ async function makeUser(tag, roleCode, companyIds = []) {
   if (res.status !== 200) throw new Error(`login ${tag}`);
   tok[tag] = res.body.token;
 }
-async function newBank(tag, status = "ACTIVE") {
+// C2.5-2B (FS-10): a bank belongs to one company (default A); `sharedCoa`
+// gives company B its own configuration on the same GL account.
+async function newBank(tag, status = "ACTIVE", { company = "A", sharedCoa = null } = {}) {
   const code = `${P}BANK-${tag}`;
-  const coa = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `R9 Bank ${tag}`])).insertId, code, title: `R9 Bank ${tag}` };
-  const id = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R9', ?, ?, ?)",
-    [`${P}${tag}`, `R9 ${tag}`, `000-${tag}`, coa.id, coa.code, status])).insertId;
+  const coa = sharedCoa || { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, `R9 Bank ${tag}`])).insertId, code, title: `R9 Bank ${tag}` };
+  const id = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R9', ?, ?, ?)",
+    [co[company], `${P}${tag}`, `R9 ${tag}`, `000-${tag}`, coa.id, coa.code, status])).insertId;
   banks.push(id);
   bankCoa[id] = coa;
   return id;
@@ -82,7 +90,7 @@ function body(kind, company, o) {
   if (o.method !== undefined) b.paymentMethod = o.method;
   return b;
 }
-const post = (kind, company, o, who) => api(who || (company === "A" ? "acctA" : "acctB"), "post", `/api/${kind}`, body(kind, company, o));
+const post = async (kind, company, o, who) => api(who || (company === "A" ? "acctA" : "acctB"), "post", `/api/${kind}`, body(kind, company, banks.includes(o.bank) ? { ...o, bank: await twin(company, o.bank) } : o));
 async function make(kind, company, o, who) {
   const res = await post(kind, company, o, who);
   if (res.status !== 200) throw new Error(`${kind}: ${res.status} ${res.body.message}`);
@@ -94,7 +102,7 @@ const header = (table, id) => one(
    FROM ${table} WHERE id = ?`, [id]);
 
 async function newSession(bank, start = "2097-05-01", end = "2097-05-31", who = "acctA") {
-  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: bank, periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
+  const res = await api(who, "post", "/api/bank-recon/sessions", { bankAccountId: banks.includes(bank) ? await twin(whoCo(who), bank) : bank, periodStart: start, periodEnd: end, dateToleranceDays: 3, statementBeginningBalance: 0, statementEndingBalance: 0 });
   if (res.status !== 200) throw new Error(`session ${res.status} ${res.body.message}`);
   sessions.push(res.body.id);
   return res.body.id;
@@ -113,6 +121,7 @@ async function candidatesFor(sid, who = "acctA") {
 const bookItems = async (sid, who = "acctA") => (await api(who, "get", `/api/bank-recon/sessions/${sid}/book-items`)).body;
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co, banks: banks, bankCoa: bankCoa });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;
@@ -298,7 +307,9 @@ describe("company handling", () => {
     const unauthorized = await api("acctA", "post", "/api/or", { ...body("or", "B", { bank }) });
     expect([403, 400]).toContain(unauthorized.status);
     expect((await one("SELECT COUNT(*) n FROM or_headers WHERE company_id = ? AND voucher_no LIKE ?", [co.B, `${P}or-%`])).n).toBe(0);
-    const sa = await make("or", "B", { bank, method: "Check", checkNo: "SA-1", checkDate: "2097-05-10" }, "super");
+    // C2.5-2B: company B documents use company B's own bank (same GL)
+    const bankB = await newBank("COB", "ACTIVE", { company: "B", sharedCoa: bankCoa[bank] });
+    const sa = await make("or", "B", { bank: bankB, method: "Check", checkNo: "SA-1", checkDate: "2097-05-10" }, "super");
     expect((await one("SELECT company_id FROM or_headers WHERE id = ?", [sa])).company_id).toBe(co.B);
     const multi = await make("cv", "A", { bank, method: "Bank Transfer", paymentReference: "M-1", paymentDate: "2097-05-10" }, "acctAB");
     expect((await one("SELECT company_id FROM cv_headers WHERE id = ?", [multi])).company_id).toBe(co.A);
@@ -310,8 +321,10 @@ describe("Bank Reconciliation uses the canonical payment fields", () => {
   // One bank account + May session per scenario.
   async function scenario(tag, docs, rows, who = "acctA") {
     const bank = await newBank(tag);
+    // C2.5-2B: a company B document uses company B's own bank on the same GL
+    const bankB = docs.some((d) => d.company === "B") ? await newBank(`${tag}B`, "ACTIVE", { company: "B", sharedCoa: bankCoa[bank] }) : null;
     const ids = [];
-    for (const d of docs) ids.push(await make(d.kind, d.company || "A", { bank, ...d }, d.company === "B" ? "acctB" : undefined));
+    for (const d of docs) ids.push(await make(d.kind, d.company || "A", { bank: d.company === "B" ? bankB : bank, ...d }, d.company === "B" ? "acctB" : undefined));
     const sid = await newSession(bank, "2097-05-01", "2097-05-31", who);
     await importRows(sid, rows, who);
     return { bank, ids, sid };
@@ -388,7 +401,9 @@ describe("Bank Reconciliation uses the canonical payment fields", () => {
     const bank = await newBank(`WB${kind}`);
     const other = await newBank(`WO${kind}`);
     await make(kind, "A", { bank: other, method: "Check", checkNo: "WB-1", checkDate: "2097-05-10", amount: 640 });
-    await make(kind, "B", { bank, method: "Check", checkNo: "WB-1", checkDate: "2097-05-10", amount: 640 }, "acctB");
+    // C2.5-2B: company B's document is on its own bank configuration for the same GL
+    const bankB = await newBank(`WB${kind}B`, "ACTIVE", { company: "B", sharedCoa: bankCoa[bank] });
+    await make(kind, "B", { bank: bankB, method: "Check", checkNo: "WB-1", checkDate: "2097-05-10", amount: 640 }, "acctB");
     const sid = await newSession(bank);
     await importRows(sid, [`2097-05-11,Check WB-1,,WB-1${amountCols}`]);
     expect(await candidatesFor(sid)).toEqual([]);

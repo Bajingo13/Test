@@ -434,7 +434,10 @@ describe("TC-FS-011 company isolation where File Setup is company-scoped", () =>
     expect([403, 404]).toContain(res.status);
   });
 
-  test("recorded (design): COA, Group Codes, Report Sections, Tax codes, Bank codes and Prepaid accounts are global master data", async () => {
+  // C2.5-2B (FS-10) changed expectation: Bank codes are no longer global master
+  // data - they are company-owned (covered by bankCompanyOwnershipC252). The
+  // other setup records listed here stay global.
+  test("recorded (design): COA, Group Codes, Report Sections, Tax codes and Prepaid accounts are global master data (Bank codes are company-owned)", async () => {
     const res = await as("adminB").get("/api/coa");
     expect(res.body.some((a) => a.code === `${PFX}EXP`)).toBe(true);
   });

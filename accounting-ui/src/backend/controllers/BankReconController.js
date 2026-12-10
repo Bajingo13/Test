@@ -98,7 +98,8 @@ exports.getOpeningBalance = async (req, res) => {
   try {
     const { bankAccountId, periodStart } = parseSessionInput(req.query, { requireEnd: false });
     const companyId = await resolveCompanyForNewSession(req.user, req.query.companyId);
-    const [bank] = await pool.execute("SELECT id FROM bank_codes WHERE id = ?", [bankAccountId]);
+    // C2.5-2B (FS-10): the chosen company's own bank configuration only.
+    const [bank] = await pool.execute("SELECT id FROM bank_codes WHERE id = ? AND company_id = ?", [bankAccountId, companyId]);
     if (!bank[0]) throw new HttpError(404, "Bank account not found");
     const opening = await SessionService.resolveOpeningBalance(pool, { companyId, bankAccountId, periodStart });
     res.json({ companyId, bankAccountId, periodStart, ...opening });
@@ -237,7 +238,7 @@ exports.updateSession = async (req, res) => {
     const periodChanged = nextStart !== existing.period_start_iso || nextEnd !== existing.period_end_iso;
     if (periodChanged || assignedCompanyId) {
       try {
-        await SessionService.lockBankAccount(conn, existing.bank_account_id);
+        await SessionService.lockBankAccount(conn, existing.bank_account_id, assignedCompanyId || existing.company_id);
         await SessionService.assertNoOverlap(conn, {
           companyId: assignedCompanyId || existing.company_id,
           bankAccountId: existing.bank_account_id,

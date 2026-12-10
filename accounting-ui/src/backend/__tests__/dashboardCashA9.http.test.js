@@ -34,8 +34,11 @@ async function account(key, cls, section, bank) {
   await pool.query("INSERT INTO account_group_codes (group_code, group_description, account_class, report_section, display_order, status) VALUES (?, ?, ?, ?, 10, 'ACTIVE')", [`${P}G${key}`, `${P}${key}`, cls, section]);
   await pool.query("INSERT INTO coa_groups (coa_id, group_code, group_description) VALUES (?, ?, ?)", [r.insertId, `${P}G${key}`, `${P}${key}`]);
   if (bank) {
-    const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_name, account_no, coa_account_id, coa_code, status) VALUES (?, ?, ?, NULL, ?, ?, 'ACTIVE')", [`${P}${key}`, `${P}${key}`, `${P}${key}`, r.insertId, `${P}${key}`]);
-    ids.banks.push(b.insertId);
+    // C2.5-2B (FS-10): companies A and Z each own a configuration on the shared account
+    for (const owner of [co.A, co.Z]) {
+      const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_name, account_no, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, NULL, ?, ?, 'ACTIVE')", [owner, `${P}${key}`, `${P}${key}`, `${P}${key}`, r.insertId, `${P}${key}`]);
+      ids.banks.push(b.insertId);
+    }
   }
 }
 let seq = 0;

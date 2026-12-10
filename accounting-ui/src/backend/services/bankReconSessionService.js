@@ -35,8 +35,12 @@ function daysBetween(a, b) {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 }
 
-async function lockBankAccount(conn, bankAccountId) {
-  const [rows] = await conn.execute("SELECT id FROM bank_codes WHERE id = ? FOR UPDATE", [bankAccountId]);
+// C2.5-2B (FS-10): with a companyId the bank must be that company's own
+// configuration (another company's / unassigned bank = not found).
+async function lockBankAccount(conn, bankAccountId, companyId = null) {
+  const [rows] = companyId
+    ? await conn.execute("SELECT id FROM bank_codes WHERE id = ? AND company_id = ? FOR UPDATE", [bankAccountId, companyId])
+    : await conn.execute("SELECT id FROM bank_codes WHERE id = ? FOR UPDATE", [bankAccountId]);
   if (!rows[0]) throw new HttpError(404, "Bank account not found");
 }
 
@@ -102,7 +106,7 @@ function providedNumber(value) {
 // already-validated company, bank account and period plus the optional
 // settings. Returns { id, opening }.
 async function createSessionRecord(conn, { user, companyId, bankAccountId, periodStart, periodEnd, input = {}, auditPrefix = "" }) {
-  await lockBankAccount(conn, bankAccountId);
+  await lockBankAccount(conn, bankAccountId, companyId);
   await assertNoOverlap(conn, { companyId, bankAccountId, periodStart, periodEnd });
   const opening = await resolveOpeningBalance(conn, { companyId, bankAccountId, periodStart });
   const requested = providedNumber(input.statementBeginningBalance);

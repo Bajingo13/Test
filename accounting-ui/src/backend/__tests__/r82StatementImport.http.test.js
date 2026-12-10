@@ -10,6 +10,12 @@ const request = require("supertest");
 const ExcelJS = require("exceljs");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const Parser = require("../services/bankStatementParser");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
@@ -54,7 +60,7 @@ async function makeUser(tag, roleCode, companyIds = [], denies = []) {
 
 async function newSession(who, bankKey, o = {}) {
   const res = await api(who, "post", "/api/bank-recon/sessions", {
-    bankAccountId: bank[bankKey], periodStart: o.start || "2099-05-01", periodEnd: o.end || "2099-05-31",
+    bankAccountId: await twin(whoCo(who), bank[bankKey]), periodStart: o.start || "2099-05-01", periodEnd: o.end || "2099-05-31",
     statementBeginningBalance: 0, statementEndingBalance: 0,
   });
   if (res.status !== 200) throw new Error(`session ${res.status}`);
@@ -84,6 +90,7 @@ async function workbook(build) {
 }
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;
@@ -93,8 +100,8 @@ beforeAll(async () => {
     acct[k] = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, ?)", [`${P}${k}`, t, c])).insertId, code: `${P}${k}`, title: t };
   }
   for (const [k, coa] of [["BK", "BANK"], ["BK2", "BANK2"]]) {
-    bank[k] = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R82', ?, ?, 'ACTIVE')",
-      [`${P}${k}`, `R82 ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
+    bank[k] = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R82', ?, ?, 'ACTIVE')",
+      [co.A, `${P}${k}`, `R82 ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
   }
   await makeUser("super", "SUPER_ADMIN");
   await makeUser("acctA", "ACCOUNTANT", [co.A]);
@@ -122,7 +129,7 @@ afterAll(async () => {
     await pool.query("DELETE FROM user_permissions WHERE user_id IN (?)", [us]);
     await pool.query("DELETE FROM user_companies WHERE user_id IN (?)", [us]);
     await pool.query("DELETE FROM users WHERE id IN (?)", [us]);
-    await pool.query("DELETE FROM bank_codes WHERE id IN (?)", [Object.values(bank)]);
+    await pool.query("DELETE FROM bank_codes WHERE id IN (?) OR company_id IN (?)", [Object.values(bank), Object.values(co)]);
     await cleanupFixtureParties(pool, cos);
     await pool.query("DELETE FROM companies WHERE id IN (?)", [cos]);
     await pool.query("DELETE FROM chart_of_accounts WHERE code LIKE ?", [`${P}%`]);

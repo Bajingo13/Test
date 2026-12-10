@@ -122,7 +122,8 @@ async function loadExtraContext(db, { companyId }) {
   const ids = (flag) => new Set(flags.filter((f) => f.flag === flag).map((f) => Number(f.id)));
   const taxControl = new Map();
   for (const f of flags) if (TAX_CONTROL[f.flag] && !taxControl.has(Number(f.id))) taxControl.set(Number(f.id), TAX_CONTROL[f.flag]);
-  const [banks] = await db.query("SELECT id, bank_code AS code, coa_account_id AS coaAccountId, status FROM bank_codes");
+  // C2.5-2B (FS-10): only the import company's own bank configurations.
+  const [banks] = await db.query("SELECT id, bank_code AS code, coa_account_id AS coaAccountId, status FROM bank_codes WHERE company_id = ?", [companyId]);
   const banksByCode = new Map(banks.map((b) => [codeKey(b.code), b]));
   const [[base]] = await db.query("SELECT id FROM currencies WHERE company_id = ? AND is_base_currency = 1 ORDER BY id LIMIT 1", [companyId]);
   return { suppliersByCode, apControlIds: ids("AP CODE"), bankCashIds: ids("BANK / CASH"), taxControl, banksByCode, baseCurrencyId: base ? Number(base.id) : null };
@@ -189,7 +190,7 @@ async function validateDocument(doc, ctx, derr, { lineErrors, db, companyId, bra
       paymentReference: doc.header.transferReference || null, paymentDate: doc.header.transferDate || null,
     };
     try {
-      doc.extra.payment = await PaymentDetails.resolvePaymentDetails(db, body, { isPosting: true });
+      doc.extra.payment = await PaymentDetails.resolvePaymentDetails(db, body, { isPosting: true, companyId, user });
     } catch (e) {
       if (!e || !e.statusCode || e.statusCode >= 500) throw e;
       derr("Payment Method", e.message);

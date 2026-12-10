@@ -1,4 +1,5 @@
 const { round2, shiftDate } = require("./ConfidenceScoringService");
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B: masked number only
 
 const BANK_RECON_SESSION_SELECT = `
   SELECT
@@ -8,7 +9,7 @@ const BANK_RECON_SESSION_SELECT = `
     s.bank_account_id AS bankAccountId,
     bc.bank_code AS bankCode,
     bc.bank_name AS bankName,
-    bc.account_no AS bankAccountNo,
+    ${maskedAccountNoSql("bc.account_no")} AS bankAccountNo,
     bc.account_name AS bankAccountName,
     bc.coa_account_id AS bankCoaAccountId,
     DATE_FORMAT(s.period_start, '%Y-%m-%d') AS periodStart,

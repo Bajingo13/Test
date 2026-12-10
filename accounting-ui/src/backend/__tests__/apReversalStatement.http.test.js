@@ -142,7 +142,7 @@ beforeAll(async () => {
   await mkAccount("FEE", "EXPENSE");
   await mkAccount("AP", "LIABILITY", "AP CODE");
   await mkAccount("K1", "ASSET", "BANK / CASH");
-  const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, '0001', ?, ?, ?, 'ACTIVE')", [`${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
+  const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, '0001', ?, ?, ?, 'ACTIVE')", [co.A, `${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
   bank.K1 = b.insertId; ids.banks.push(b.insertId);
 });
 

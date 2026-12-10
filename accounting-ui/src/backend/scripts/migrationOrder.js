@@ -309,6 +309,14 @@ const MIGRATION_ORDER = [
   // user + company (personal preference rows). New table only; no existing
   // table or row is touched. Depends only on users and companies.
   "tc1a8_dashboard_layouts_migration.sql",
+  // Phase C2.5-2B (FS-10): bank_codes.company_id (NULLABLE owner, FK to
+  // companies, no backfill - ownership is assigned only by the explicit
+  // scripts/bankOwnership.js tool), UNIQUE(company_id, coa_account_id)
+  // replacing the global UNIQUE(coa_account_id), UNIQUE(company_id, bank_code),
+  // and FILESETUP.BANK_CODES / VIEW_SENSITIVE with explicit granted = 0 for
+  // every role except SUPER_ADMIN and every permission template. Additive,
+  // guarded, idempotent. Unassigned banks are invisible until assigned.
+  "fs10_bank_company_ownership_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

@@ -11,6 +11,12 @@ const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const AgentActions = require("../services/BankReconAgentActions");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
@@ -60,8 +66,8 @@ async function newBank(tag) {
   const code = `${P}BANK-${tag}`;
   const title = `R84C Cash in Bank ${tag}`;
   const coa = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, 'ASSET')", [code, title])).insertId, code, title };
-  const id = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R84C', ?, ?, 'ACTIVE')",
-    [`${P}${tag}`, `R84C ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
+  const id = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R84C', ?, ?, 'ACTIVE')",
+    [co.A, `${P}${tag}`, `R84C ${tag}`, `000-${tag}`, coa.id, coa.code])).insertId;
   banks.push(id);
   bankCoa[id] = coa;
   return id;
@@ -73,7 +79,7 @@ async function voucher(kind, company, o) {
   const res = await api(who, "post", `/api/${kind}`, {
     voucherNo: `${P}${o.no}`, [isCv ? "payeeName" : "customerName"]: o.party || "R84C Party", transactionDate: o.date,
     referenceNo: o.ref || "", receiptNo: o.receiptNo || "", description: "R84C", status: "Posted",
-    paymentMethod: o.method || (o.checkNo ? "Check" : "Cash"), bankAccountId: o.bank, checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.checkDate || o.date) : "",
+    paymentMethod: o.method || (o.checkNo ? "Check" : "Cash"), bankAccountId: await twin(company, o.bank), checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.checkDate || o.date) : "",
     totalDebit: o.amount, totalCredit: o.amount,
     lines: isCv ? [ln(acct.EXP, o.amount, 0), ln(bankCoa[o.bank], 0, o.amount)] : [ln(bankCoa[o.bank], o.amount, 0), ln(acct.AR, 0, o.amount)],
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: o.date },
@@ -83,7 +89,7 @@ async function voucher(kind, company, o) {
 }
 async function newSession(who, bank, start, end, o = {}) {
   const res = await api(who, "post", "/api/bank-recon/sessions", {
-    bankAccountId: bank, periodStart: start, periodEnd: end, dateToleranceDays: 3,
+    bankAccountId: await twin(Number(o.companyId) === co.B ? "B" : whoCo(who), bank), periodStart: start, periodEnd: end, dateToleranceDays: 3,
     ...(o.begin !== undefined ? { statementBeginningBalance: o.begin } : {}), statementEndingBalance: o.end ?? 0,
     ...(o.companyId ? { companyId: o.companyId } : {}),
   });
@@ -99,12 +105,14 @@ async function importRows(who, sid, rows, name = "stmt.csv") {
 }
 const run = (who, sid) => api(who, "post", `/api/bank-recon/sessions/${sid}/run-matching`);
 const queueOf = async (who, sid) => (await api(who, "get", `/api/bank-recon/sessions/${sid}/queue`)).body;
-const history = (who, params) => api(who, "get", `/api/bank-recon/statement-history?${new URLSearchParams(params)}`);
+// C2.5-2B: company B's history is on its own bank configuration (twin of the same GL account)
+const history = async (who, params) => api(who, "get", `/api/bank-recon/statement-history?${new URLSearchParams(Number(params.companyId) === co.B && banks.includes(Number(params.bankAccountId)) ? { ...params, bankAccountId: await twin("B", Number(params.bankAccountId)) } : params)}`);
 const detail = (who, id) => api(who, "get", `/api/bank-recon/statement-history/lines/${id}`);
 const lineId = async (desc) => (await q("SELECT id FROM bank_recon_statement_lines WHERE description = ? AND company_id IN (?)", [desc, Object.values(co)]))[0]?.id;
 const A = () => ({ companyId: co.A, bankAccountId: s.bank });
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co, banks: banks, bankCoa: bankCoa });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;

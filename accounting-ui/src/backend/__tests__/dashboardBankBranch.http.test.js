@@ -39,10 +39,11 @@ async function mkAccount(key, cls, branchId = null, title = `${P}${key} title`) 
   const [r] = await pool.query("INSERT INTO chart_of_accounts (code, account_date, title, account_class, branch_id) VALUES (?, '2096-01-01', ?, ?, ?)", [code, title, cls, branchId]);
   acc[key] = { id: r.insertId, code };
 }
-async function mkBank(bankCode, accountName, accountNo, key) {
+// C2.5-2B (FS-10): bank configurations are company-owned (default company A).
+async function mkBank(bankCode, accountName, accountNo, key, company = "A") {
   const [b] = await pool.query(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')",
-    [`${P}${bankCode}`, `${P}Bank`, accountNo, `${P}${accountName}`, acc[key].id, acc[key].code]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+    [co[company], `${P}${bankCode}`, `${P}Bank`, accountNo, `${P}${accountName}`, acc[key].id, acc[key].code]
   );
   ids.banks.push(b.insertId);
 }
@@ -88,7 +89,9 @@ beforeAll(async () => {
   await mkBank("OWN2", "B2 Operating", "300000003333", "OWN2@B2");
   await mkBank("REU1", "B1 Reused", "400000004444", "REU@B1");
   await mkBank("REU2", "B2 Reused", "500000005555", "REU@B2");
-  await mkBank("OTH", "Other Co Operating", "600000006666", "OTH@OB");
+  await mkBank("OTH", "Other Co Operating", "600000006666", "OTH@OB", "O");
+  // company O's OWN configuration on the shared payroll GL account
+  await mkBank("SHR", "Shared Payroll", "100000001111", "SHR", "O");
 
   // opening (April) and period (May) movements, distinct per account / branch
   await jv(co.A, br.B1, "OPEN-B1-REU", "REU@B1", "REV", 40, "2096-04-15");
@@ -171,7 +174,10 @@ describe("DB-01 branch visibility of bank rows", () => {
     const o = cash((await summary("adminO", undefined, co.O)).body);
     const oRows = rows(o);
     expect(oRows.OTH).toBe(9000);
-    expect(Object.keys(oRows).sort()).toEqual(["OTH", "SHR"]); // shared master data, Company A's own banks hidden
+    // C2.5-2B changed reason: SHR is listed because company O owns its own
+    // configuration on the shared GL account (no longer because bank codes were
+    // shared master data); company A's configurations are never listed for O.
+    expect(Object.keys(oRows).sort()).toEqual(["OTH", "SHR"]);
     expect(oRows.SHR).toBe(0); // Company A's money is never shown to Company O
   });
   test("DBB-06 a forged branch is still refused (unchanged)", async () => {

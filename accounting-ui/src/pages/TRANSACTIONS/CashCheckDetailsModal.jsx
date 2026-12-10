@@ -107,7 +107,7 @@ export default function CashCheckDetailsModal({
                 <option value="">{isCheck || isTransfer ? "Select bank account" : "No bank account"}</option>
                 {bankAccounts.map((bank) => (
                   <option key={bank.id} value={bank.id}>
-                    {bank.bankCode} - {bank.bankName} ({bank.accountNo})
+                    {bank.bankCode} - {bank.bankName}{bank.accountNo ? ` (${bank.accountNo})` : ""}
                   </option>
                 ))}
               </select>

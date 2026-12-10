@@ -94,7 +94,7 @@ async function createCv(who, company, o) {
   const res = await api(who, "post", "/api/cv", {
     voucherNo: o.no, payeeName: "R7 Supplier", transactionDate: o.date || "2098-07-10", referenceNo: o.ref || "",
     description: o.description || "R7 CV", status: o.status || "Posted", paymentMethod: o.checkNo ? "Check" : "Cash",
-    bankAccountId: o.bank ?? bank.BK, checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.date || "2098-07-10") : "",
+    bankAccountId: o.bank ?? (company === "B" ? bank.BKB : bank.BK), checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.date || "2098-07-10") : "",
     totalDebit: o.gross, totalCredit: o.gross, lines: o.lines, apvApplications: o.apps || [],
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: o.date || "2098-07-10" },
   });
@@ -105,7 +105,7 @@ async function createOr(who, company, o) {
   const res = await api(who, "post", "/api/or", {
     voucherNo: o.no, customerName: "R7 Customer", transactionDate: o.date || "2098-07-10", referenceNo: o.ref || "",
     receiptNo: o.receiptNo || "", description: "R7 OR", status: o.status || "Posted",
-    paymentMethod: o.checkNo ? "Check" : "Cash", bankAccountId: o.bank ?? bank.BK,
+    paymentMethod: o.checkNo ? "Check" : "Cash", bankAccountId: o.bank ?? (company === "B" ? bank.BKB : bank.BK),
     checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.date || "2098-07-10") : "",
     totalDebit: o.gross, totalCredit: o.gross, lines: o.lines, invoiceApplications: o.apps || [],
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: o.date || "2098-07-10" },
@@ -127,7 +127,7 @@ async function newSession(who, o = {}) {
 
 async function createSession(who, o = {}) {
   const res = await api(who, "post", "/api/bank-recon/sessions", {
-    bankAccountId: o.bank ?? bank.BK, periodStart: o.start || "2098-07-01", periodEnd: o.end || "2098-07-31",
+    bankAccountId: o.bank ?? (who === "acctB" || Number(o.companyId) === co.B ? bank.BKB : bank.BK), periodStart: o.start || "2098-07-01", periodEnd: o.end || "2098-07-31",
     statementBeginningBalance: 0, statementEndingBalance: 0, ...(o.companyId ? { companyId: o.companyId } : {}),
   });
   if (res.status !== 200) throw new Error(`session: ${res.status} ${res.body.message}`);
@@ -175,16 +175,19 @@ beforeAll(async () => {
   await coaAccount("WTP", "R7 Withholding Tax Payable - Expanded", "LIABILITY");
   await coaAccount("WTP2", "R7 Withholding Tax Payable - Other", "LIABILITY");
   await coaAccount("CWT", "R7 Creditable Withholding Receivable", "ASSET");
-  const mkBank = async (key, coaKey) => {
+  // C2.5-2B (FS-10): banks are company-owned; company B gets its own
+  // configuration (BKB) on the same shared GL account as company A's BK.
+  const mkBank = async (key, coaKey, company = "A") => {
     const [r] = await pool.query(
-      "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R7 Current', ?, ?, 'ACTIVE')",
-      [`${P}${key}`, `R7 Bank ${key}`, `000-${key}`, coaKey ? acct[coaKey].id : null, coaKey ? acct[coaKey].code : null]
+      "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R7 Current', ?, ?, 'ACTIVE')",
+      [co[company], `${P}${key}`, `R7 Bank ${key}`, `000-${key}`, coaKey ? acct[coaKey].id : null, coaKey ? acct[coaKey].code : null]
     );
     bank[key] = r.insertId;
   };
   await mkBank("BK", "BANK");
   await mkBank("BK2", "BANK2");
   await mkBank("NOGL", null);
+  await mkBank("BKB", "BANK", "B");
 
   await makeUser("super", "SUPER_ADMIN");
   await makeUser("adminA", "ADMIN", [co.A]);
@@ -319,10 +322,18 @@ describe("R7-1 Accountant bank-account access", () => {
     expect((await one("SELECT bank_name FROM bank_codes WHERE id = ?", [bank.BK])).bank_name).toBe("R7 Bank BK");
   });
 
-  test("bank codes are shared master data: another company's Accountant sees the same list", async () => {
-    const list = await api("acctB", "get", "/api/bank-codes");
-    expect(list.status).toBe(200);
-    expect(list.body.map((b) => b.id)).toContain(bank.BK);
+  // C2.5-2B (FS-10) changed expectation: bank codes were shared master data
+  // (every company listed every bank). The approved ownership policy makes
+  // them company-owned: each company's Accountant lists only its own
+  // configurations, even when both use the same GL account.
+  test("bank codes are company-owned: another company's Accountant sees only its own list", async () => {
+    const listB = await api("acctB", "get", "/api/bank-codes");
+    expect(listB.status).toBe(200);
+    expect(listB.body.map((b) => b.id)).toContain(bank.BKB);
+    expect(listB.body.map((b) => b.id)).not.toContain(bank.BK);
+    const listA = await api("acctA", "get", "/api/bank-codes");
+    expect(listA.body.map((b) => b.id)).toContain(bank.BK);
+    expect(listA.body.map((b) => b.id)).not.toContain(bank.BKB);
   });
 
   test("an Accountant-saved OR/CV carries the bank account and appears in Bank Reconciliation", async () => {

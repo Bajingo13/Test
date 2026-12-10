@@ -281,3 +281,21 @@
 .fs-toolbar input {
   max-width: 100%;
 }
+
+/* Phase C2.5-2B - Bank Codes company selector stays inside narrow screens
+   (scoped to the Bank Codes page only). */
+.bank-codes-page .bank-codes-heading {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bank-codes-page .transaction-company-picker {
+  max-width: 100%;
+  margin-top: 10px;
+}
+
+.bank-codes-page .transaction-company-picker .transaction-input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+}

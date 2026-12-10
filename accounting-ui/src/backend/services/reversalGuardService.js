@@ -75,11 +75,17 @@ async function findPostedReversalLocked(conn, { module, companyId, id }) {
 
 // Bank accounts (bank_codes ids) the document moves money through: its own
 // bank_account_id (CV) plus every line posted to a bank-linked GL account.
-async function bankAccountsTouched(conn, module, id) {
+// C2.5-2B (FS-10): several companies may now own configurations for one
+// shared GL account. With companyId, only the document company's own
+// configurations (plus still-unassigned legacy ones, which its own sessions
+// may reference) count - the finalized-period check below is company-scoped
+// anyway, so another company's bank never affects this document.
+async function bankAccountsTouched(conn, module, id, companyId) {
   const d = docOf(module);
+  const scoped = companyId !== undefined && companyId !== null;
   const [rows] = await conn.execute(
-    `SELECT DISTINCT b.id FROM ${d.lines} l JOIN bank_codes b ON b.coa_account_id = l.account_id WHERE l.${d.fk} = ?`,
-    [id]
+    `SELECT DISTINCT b.id FROM ${d.lines} l JOIN bank_codes b ON b.coa_account_id = l.account_id WHERE l.${d.fk} = ?${scoped ? " AND (b.company_id = ? OR b.company_id IS NULL)" : ""}`,
+    scoped ? [id, companyId] : [id]
   );
   const ids = new Set(rows.map((r) => Number(r.id)));
   if (d.bankColumn) {
@@ -119,7 +125,7 @@ async function assertBankReconciliationAllows(conn, { module, companyId, id, ope
     }
   }
 
-  const banks = await bankAccountsTouched(conn, module, id);
+  const banks = await bankAccountsTouched(conn, module, id, companyId);
   if (banks.length) {
     // Shared locks on the bank accounts' own bank_codes rows - the per-bank
     // mutex that Finalize (FOR UPDATE) and session creation

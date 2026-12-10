@@ -5,6 +5,7 @@ const { logAudit } = require("../lib/audit");
 const { loadBookItems } = require("./BankMatchingService");
 const { resolveCompanyForNewSession, canSeeCompany } = require("./bankReconAccessService");
 const { round2, bookKey } = require("./ConfidenceScoringService");
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
 
 // R10 deposit slips: which posted OR / CV bank items went to the bank
 // together, under one company-unique number (DS-00001), so Bank
@@ -48,10 +49,14 @@ const toId = (v, label) => {
 };
 const cents = (n) => Math.round(Number(n) * 100);
 
-async function bankAccount(conn, bankAccountId) {
+// C2.5-2B (FS-10): the slip company's OWN bank configuration only - another
+// company's or an unassigned bank answers like a missing one. Number masked.
+async function bankAccount(conn, bankAccountId, companyId) {
+  if (!companyId) throw new HttpError(404, "Bank account not found.", "BANK_ACCOUNT_NOT_FOUND");
   const [[bank]] = await conn.execute(
-    "SELECT id, bank_code AS bankCode, bank_name AS bankName, account_no AS accountNo, coa_account_id AS coaAccountId, status FROM bank_codes WHERE id = ?",
-    [bankAccountId]
+    `SELECT id, bank_code AS bankCode, bank_name AS bankName, ${maskedAccountNoSql("account_no")} AS accountNo, coa_account_id AS coaAccountId, status
+       FROM bank_codes WHERE id = ? AND company_id = ?`,
+    [bankAccountId, companyId]
   );
   if (!bank) throw new HttpError(404, "Bank account not found.", "BANK_ACCOUNT_NOT_FOUND");
   return bank;
@@ -72,7 +77,7 @@ async function loadSlip(conn, slipId, user, { lock = false } = {}) {
   const id = toId(slipId, "deposit slip");
   const [[slip]] = await conn.execute(
     `SELECT s.id, s.company_id AS companyId, c.name AS companyName, s.bank_account_id AS bankAccountId,
-            bc.bank_code AS bankCode, bc.bank_name AS bankName, bc.account_no AS bankAccountNo, s.deposit_no AS depositNo,
+            bc.bank_code AS bankCode, bc.bank_name AS bankName, ${maskedAccountNoSql("bc.account_no")} AS bankAccountNo, s.deposit_no AS depositNo,
             DATE_FORMAT(s.deposit_date, '%Y-%m-%d') AS depositDate, s.currency_id AS currencyId, s.total_amount AS totalAmount,
             s.status, s.remarks, s.reconciled_match_group AS reconciledMatchGroup,
             DATE_FORMAT(s.created_at, '%Y-%m-%d %H:%i:%s') AS createdAt, cu.username AS createdBy,
@@ -113,7 +118,7 @@ async function slipLines(conn, slipId, { includeReleased = false } = {}) {
 // `depositDate`; `slipId` = the slip being edited (its own lines stay
 // eligible). Returns book items keyed "OR:12:" / "CV:7:".
 async function eligibleDocuments(conn, { companyId, bankAccountId, depositDate, slipId = null }) {
-  const bank = await bankAccount(conn, bankAccountId);
+  const bank = await bankAccount(conn, bankAccountId, companyId);
   const base = await baseCurrencyId(conn, companyId);
   const items = await loadBookItems(
     conn,
@@ -276,7 +281,7 @@ async function createSlip({ user, body }) {
   const companyId = await resolveCompanyForNewSession(user, body.companyId);
   return withTransaction(async (conn) => {
     await conn.execute("SELECT id FROM companies WHERE id = ? FOR UPDATE", [companyId]);
-    const bank = await bankAccount(conn, input.bankAccountId);
+    const bank = await bankAccount(conn, input.bankAccountId, companyId);
     assertActiveBank(bank);
     const ctx = { companyId, bankAccountId: input.bankAccountId, depositDate: input.depositDate };
     const { resolved, base } = await lockAndResolve(conn, input.items, ctx);
@@ -305,7 +310,7 @@ async function updateSlip({ user, slipId, body }) {
     if (slip.status !== STATUS.DRAFT) throw new HttpError(409, `Deposit slip ${slip.depositNo} is ${slip.status} and can no longer be edited.`, "DEPOSIT_SLIP_NOT_EDITABLE");
     const before = await slipLines(conn, slip.id);
     const ctx = { companyId: slip.companyId, bankAccountId: slip.bankAccountId, depositDate: input.depositDate, slipId: slip.id };
-    assertActiveBank(await bankAccount(conn, slip.bankAccountId));
+    assertActiveBank(await bankAccount(conn, slip.bankAccountId, slip.companyId));
     const { resolved } = await lockAndResolve(conn, input.items, ctx);
     await conn.execute("DELETE FROM deposit_slip_lines WHERE deposit_slip_id = ? AND released_at IS NULL", [slip.id]);
     await conn.execute("UPDATE deposit_slips SET deposit_date = ?, remarks = ? WHERE id = ?", [input.depositDate, input.remarks, slip.id]);
@@ -329,7 +334,7 @@ async function markDeposited({ user, slipId }) {
     const lines = await slipLines(conn, slip.id);
     if (!lines.length) throw new HttpError(400, "Add at least one receipt before marking the slip deposited.", "DEPOSIT_SLIP_EMPTY");
     const ctx = { companyId: slip.companyId, bankAccountId: slip.bankAccountId, depositDate: slip.depositDate, slipId: slip.id };
-    assertActiveBank(await bankAccount(conn, slip.bankAccountId));
+    assertActiveBank(await bankAccount(conn, slip.bankAccountId, slip.companyId));
     const { resolved } = await lockAndResolve(conn, lines.map((l) => ({ type: l.sourceType, id: l.sourceId, key: `${l.sourceType}:${l.sourceId}:` })), ctx);
     for (const t of resolved) {
       const line = lines.find((l) => l.sourceType === t.sourceType && Number(l.sourceId) === Number(t.sourceId));

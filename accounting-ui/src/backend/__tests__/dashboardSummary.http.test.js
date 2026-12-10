@@ -23,6 +23,7 @@ const acc = {};
 const users = {};
 const tokens = {};
 let bankId;
+let bankIdC;
 
 async function makeUser(tag, roleCode, companyIds = [], overrides = []) {
   const hash = await bcrypt.hash(PASSWORD, 10);
@@ -113,10 +114,17 @@ beforeAll(async () => {
   await account("REV", "Dash Sales", "INCOME", "REV", "REVENUE");
   await account("EXP", "Dash Rent", "EXPENSE", "EXP", "OPERATING_EXPENSE");
   const [b] = await pool.execute(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'Dash Bank', '000123456789', 'Dash Operating', ?, ?, 'ACTIVE')",
-    [`${P}BANK`, acc.BANK.id, acc.BANK.code]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'Dash Bank', '000123456789', 'Dash Operating', ?, ?, 'ACTIVE')",
+    [co.A, `${P}BANK`, acc.BANK.id, acc.BANK.code]
   );
   bankId = b.insertId;
+  // C2.5-2B (FS-10): bank configurations are company-owned - company C owns its
+  // own configuration on the same GL account (used by "a company with no records")
+  const [bc] = await pool.execute(
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'Dash Bank', '000123456789', 'Dash Operating', ?, ?, 'ACTIVE')",
+    [co.C, `${P}BANK`, acc.BANK.id, acc.BANK.code]
+  );
+  bankIdC = bc.insertId;
 
   // Company A
   await jv(co.A, `${P}A-OPEN`, "2095-12-31", "BANK", "EQ", 2000);
@@ -177,7 +185,7 @@ afterAll(async () => {
       await pool.query("DELETE FROM user_companies WHERE user_id IN (?)", [userIds]);
       await pool.query("DELETE FROM users WHERE id IN (?)", [userIds]);
     }
-    if (bankId) await pool.query("DELETE FROM bank_codes WHERE id = ?", [bankId]);
+    if (bankId) await pool.query("DELETE FROM bank_codes WHERE id IN (?)", [[bankId, bankIdC || 0]]);
     if (companies.length) await pool.query("DELETE FROM companies WHERE id IN (?)", [companies]);
     await pool.query(`DELETE FROM coa_groups WHERE group_code LIKE '${GRP}%'`);
     await pool.query(`DELETE FROM account_group_codes WHERE group_code LIKE '${GRP}%'`);
@@ -384,7 +392,8 @@ describe("other companies and empty data", () => {
     expect(s.receivables).toMatchObject({ status: "ok", total: 0, documentCount: 0, topParties: [] });
     expect(s.payables).toMatchObject({ status: "ok", total: 0, documentCount: 0 });
     expect(s.transactions).toMatchObject({ status: "ok", items: [] });
-    expect(s.cash.accounts.find((a) => a.id === bankId).balance).toBe(0);
+    expect(s.cash.accounts.find((a) => a.id === bankIdC).balance).toBe(0);
+    expect(s.cash.accounts.find((a) => a.id === bankId)).toBeUndefined(); // company A's configuration is never listed for C
     expect(res.body.alerts.filter((a) => /receivable|payable|draft/i.test(a.text))).toEqual([]);
   });
 });

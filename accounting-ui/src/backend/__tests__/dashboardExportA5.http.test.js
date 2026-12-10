@@ -141,8 +141,8 @@ beforeAll(async () => {
   await account("COS", "EXPENSE", "DIRECT_COST");
   await account("OPEX", "EXPENSE", "OPERATING_EXPENSE");
   // a shared bank record (no company owner - FS-10) on the company's bank GL account
-  await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_name, account_no, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')",
-    [`${P}BK`, SECRET.bankName, SECRET.accountName, SECRET.accountNo, acc.BANK.id, acc.BANK.code]);
+  await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_name, account_no, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+    [co.A, `${P}BK`, SECRET.bankName, SECRET.accountName, SECRET.accountNo, acc.BANK.id, acc.BANK.code]);
   // company A
   await jv(co.A, br.A1, "2094-06-05", "BANK", "REV", 1000);
   await jv(co.A, br.A2, "2094-06-10", "BANK", "REV", 500);

@@ -13,6 +13,12 @@ const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const AgentActions = require("../services/BankReconAgentActions");
 const MatchService = require("../services/bankReconMatchService");
@@ -81,7 +87,7 @@ async function voucher(kind, who, company, o) {
   const res = await api(who, "post", `/api/${kind}`, {
     voucherNo: o.no, [isCv ? "payeeName" : "customerName"]: "R81 Party", transactionDate: o.date || "2099-03-10",
     referenceNo: "", description: "R81", status: o.status || "Posted", paymentMethod: o.checkNo ? "Check" : "Cash",
-    bankAccountId: o.bank ?? bank.BK, checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.date || "2099-03-10") : "",
+    bankAccountId: await twin(company, o.bank ?? bank.BK), checkNo: o.checkNo || "", checkDate: o.checkNo ? (o.date || "2099-03-10") : "",
     totalDebit: o.gross, totalCredit: o.gross, lines: o.lines,
     currency: { companyId: co[company], currencyId: cur[company], exchangeRate: 1, rateDate: o.date || "2099-03-10" },
   });
@@ -106,7 +112,7 @@ const statementFor = (tag) => ["Date,Description,Reference,Check No,Debit,Credit
 // A session with its own small statement (rows: "date,desc,ref,check,debit,credit").
 async function bareSession(who, start, end, rows, tag) {
   const res = await api(who, "post", "/api/bank-recon/sessions", {
-    bankAccountId: bank.BK, periodStart: start, periodEnd: end, statementBeginningBalance: 0, statementEndingBalance: 0,
+    bankAccountId: await twin(whoCo(who), bank.BK), periodStart: start, periodEnd: end, statementBeginningBalance: 0, statementEndingBalance: 0,
   });
   if (res.status !== 200) throw new Error(`session ${res.status} ${res.body.message}`);
   sessions.push(res.body.id);
@@ -123,7 +129,7 @@ async function bareSession(who, start, end, rows, tag) {
 
 async function sessionWithStatement(who, companyKey) {
   const res = await api(who, "post", "/api/bank-recon/sessions", {
-    bankAccountId: bank.BK, periodStart: "2099-03-01", periodEnd: "2099-03-31", statementBeginningBalance: 0, statementEndingBalance: 0,
+    bankAccountId: await twin(whoCo(who), bank.BK), periodStart: "2099-03-01", periodEnd: "2099-03-31", statementBeginningBalance: 0, statementEndingBalance: 0,
   });
   if (res.status !== 200) throw new Error(`session ${res.status} ${res.body.message}`);
   sessions.push(res.body.id);
@@ -177,6 +183,7 @@ const DESCRIPTIONS = ["Check WHT", "By reference", "Deposit 250", "Tie", "Deposi
 let sB;
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;
@@ -188,8 +195,8 @@ beforeAll(async () => {
   await coaAccount("AR", "R81 Accounts Receivable", "ASSET");
   await coaAccount("WTP", "R81 Withholding Tax Payable", "LIABILITY");
   for (const [k, coa] of [["BK", "BANK"], ["BK2", "BANK2"]]) {
-    bank[k] = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R81', ?, ?, 'ACTIVE')",
-      [`${P}${k}`, `R81 Bank ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
+    bank[k] = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R81', ?, ?, 'ACTIVE')",
+      [co.A, `${P}${k}`, `R81 Bank ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
   }
   await makeUser("super", "SUPER_ADMIN");
   await makeUser("acctA", "ACCOUNTANT", [co.A]);
@@ -244,7 +251,7 @@ afterAll(async () => {
       await pool.query("DELETE FROM user_companies WHERE user_id IN (?)", [us]);
       await pool.query("DELETE FROM users WHERE id IN (?)", [us]);
     }
-    await pool.query("DELETE FROM bank_codes WHERE id IN (?)", [Object.values(bank)]);
+    await pool.query("DELETE FROM bank_codes WHERE id IN (?) OR company_id IN (?)", [Object.values(bank), Object.values(co)]);
     await cleanupFixtureParties(pool, cos);
     if (cos.length) await pool.query("DELETE FROM companies WHERE id IN (?)", [cos]);
     await pool.query("DELETE FROM chart_of_accounts WHERE code LIKE ?", [`${P}%`]);

@@ -14,6 +14,12 @@ const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const app = require("../server");
 const pool = require("../db");
+const { makeBankTwinner } = require("../lib/testBankTwin");
+// C2.5-2B (FS-10): bank configurations are company-owned. Where a scenario put
+// another company "on the same bank account", that company now uses its OWN
+// configuration for the same GL account (its twin) - see lib/testBankTwin.js.
+let twin;
+const whoCo = (who) => (/B$/.test(String(who)) ? "B" : "A");
 const { withFixtureParty, cleanupFixtureParties } = require("../lib/testFixtureParty");
 const AgentActions = require("../services/BankReconAgentActions");
 const { MIGRATION_ORDER } = require("../scripts/migrationOrder");
@@ -61,15 +67,19 @@ async function makeUser(tag, roleCode, companyIds = []) {
   if (res.status !== 200) throw new Error(`login ${tag}`);
   tok[tag] = res.body.token;
 }
-const create = (who, body) => api(who, "post", "/api/bank-recon/sessions", body);
+// C2.5-2B: the requesting company (explicit companyId, else the user's) uses its own bank configuration
+const coOf = (who, p) => (Number(p.companyId) === co.B ? "B" : Number(p.companyId) === co.A ? "A" : whoCo(who));
+const ownBank = async (who, p) => (Object.values(bank).includes(Number(p.bankAccountId)) ? { ...p, bankAccountId: await twin(coOf(who, p), Number(p.bankAccountId)) } : p);
+const create = async (who, body) => api(who, "post", "/api/bank-recon/sessions", await ownBank(who, body));
 const body = (bankKey, start, end, extra = {}) => ({ bankAccountId: bank[bankKey], periodStart: start, periodEnd: end, ...extra });
-const opening = (who, params) => api(who, "get", `/api/bank-recon/sessions/opening-balance?${new URLSearchParams(params)}`);
+const opening = async (who, params) => api(who, "get", `/api/bank-recon/sessions/opening-balance?${new URLSearchParams(await ownBank(who, params))}`);
 const sessionRow = async (who, id) => (await api(who, "get", `/api/bank-recon/sessions/${id}`)).body;
 const finalize = (who, id) => api(who, "post", `/api/bank-recon/sessions/${id}/finalize`, { overrideReason: "test" });
 const countSessions = async (companyId, bankId) =>
   (await one("SELECT COUNT(*) n FROM bank_recon_sessions WHERE company_id = ? AND bank_account_id = ?", [companyId, bankId])).n;
 
 beforeAll(async () => {
+  twin = makeBankTwinner(pool, { companies: co });
   assertNotProductionDatabase();
   for (const t of ["A", "B"]) {
     co[t] = (await q("INSERT INTO companies (name, status) VALUES (?, 'ACTIVE')", [`${P}Co ${t}`])).insertId;
@@ -79,8 +89,8 @@ beforeAll(async () => {
     acct[k] = { id: (await q("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, ?)", [`${P}${k}`, t, c])).insertId, code: `${P}${k}`, title: t };
   }
   for (const [k, coa] of [["BK", "BANK"], ["BK2", "BANK2"], ["BK3", "BANK3"]]) {
-    bank[k] = (await q("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, 'R84', ?, ?, 'ACTIVE')",
-      [`${P}${k}`, `R84 ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
+    bank[k] = (await q("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, ?, 'R84', ?, ?, 'ACTIVE')",
+      [co.A, `${P}${k}`, `R84 ${k}`, `000-${k}`, acct[coa].id, acct[coa].code])).insertId;
   }
   await makeUser("super", "SUPER_ADMIN");
   await makeUser("acctA", "ACCOUNTANT", [co.A]);
@@ -108,7 +118,7 @@ afterAll(async () => {
     await pool.query("DELETE FROM audit_logs WHERE user_id IN (?)", [us]);
     await pool.query("DELETE FROM user_companies WHERE user_id IN (?)", [us]);
     await pool.query("DELETE FROM users WHERE id IN (?)", [us]);
-    await pool.query("DELETE FROM bank_codes WHERE id IN (?)", [Object.values(bank)]);
+    await pool.query("DELETE FROM bank_codes WHERE id IN (?) OR company_id IN (?)", [Object.values(bank), Object.values(co)]);
     await cleanupFixtureParties(pool, cos);
     await pool.query("DELETE FROM companies WHERE id IN (?)", [cos]);
     await pool.query("DELETE FROM chart_of_accounts WHERE code LIKE ?", [`${P}%`]);

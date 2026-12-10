@@ -70,8 +70,8 @@ beforeAll(async () => {
   ids.bankGL = await coa("1010", "UAT RBAC R1R4 Cash in Bank", "ASSET");
   ids.chargeGL = await coa("6010", "UAT RBAC R1R4 Bank Charges", "EXPENSE");
   ids.bank = (await pool.query(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'UAT RBAC R1R4 Bank', '000-R1R4', 'R1R4 Current', ?, ?, 'ACTIVE')",
-    [`${P}BK`, ids.bankGL, `${P}1010`]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'UAT RBAC R1R4 Bank', '000-R1R4', 'R1R4 Current', ?, ?, 'ACTIVE')",
+    [ids.co, `${P}BK`, ids.bankGL, `${P}1010`]
   ))[0].insertId;
   for (const [code, type, name] of [["CUS", "CUSTOMER", "UAT RBAC R1R4 Customer"], ["SUP", "SUPPLIER", "UAT RBAC R1R4 Supplier"]]) {
     await pool.query("INSERT INTO general_libraries (company_id, code, party_type, name, status) VALUES (?, ?, ?, ?, 'ACTIVE')", [ids.co, `${P}${code}`, type, name]);

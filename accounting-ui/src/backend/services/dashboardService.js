@@ -1,3 +1,4 @@
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
 const pool = require("../db");
 const { coaByCodeSql } = require("./coaLookupService"); // one COA row per code (Phase B branch-reused codes)
 const PermissionService = require("./permissionService");
@@ -187,21 +188,22 @@ async function balanceSection(companyId, period) {
 
 async function cashSection(companyId, period, buckets, { reconAllowed }) {
   // Same account set as the Daily Cash Position report: active bank_codes
-  // rows linked to a COA code (bank_codes is shared master data; every
-  // balance below is this company's own ledger on that account).
+  // rows linked to a COA code. C2.5-2B (FS-10): only THIS company's own bank
+  // configurations (bank_codes.company_id); every balance below is this
+  // company's own ledger on that account. The number is masked in SQL.
   // ownerBranchId / ownTitle / ownClass come from the bank's OWN GL account
   // row (ownerBranchId NULL = shared account): with Phase B branch-reused
   // codes, one code can be several rows owned by different branches.
   const [banks] = await pool.query(
-    `SELECT b.id, b.bank_code AS bankCode, b.bank_name AS bankName, b.account_name AS accountName, b.account_no AS accountNo,
+    `SELECT b.id, b.bank_code AS bankCode, b.bank_name AS bankName, b.account_name AS accountName, ${maskedAccountNoSql("b.account_no")} AS accountNo,
             b.coa_code AS coaCode, b.status, coa.branch_id AS ownerBranchId, coa.title AS ownTitle, coa.account_class AS ownClass
        FROM bank_codes b
        LEFT JOIN chart_of_accounts coa ON coa.id = b.coa_account_id
        LEFT JOIN branches ob ON ob.id = coa.branch_id
-      WHERE b.status = 'ACTIVE' AND b.coa_code IS NOT NULL AND b.coa_code != ''
+      WHERE b.company_id = ? AND b.status = 'ACTIVE' AND b.coa_code IS NOT NULL AND b.coa_code != ''
         AND (coa.branch_id IS NULL OR ob.company_id = ?)
       ORDER BY b.bank_code`,
-    [companyId]
+    [companyId, companyId]
   );
   // (a bank on another company's branch-owned GL account is never this
   // company's - shared-account banks stay shared master data as before)
@@ -307,7 +309,8 @@ async function cashSection(companyId, period, buckets, { reconAllowed }) {
     name: b.accountName || b.bankName || b.bankCode,
     bankName: b.bankName,
     bankCode: b.bankCode,
-    accountNoLast4: b.accountNo ? String(b.accountNo).slice(-4) : null,
+    // masked in SQL ("****1234"); a number of 4 characters or fewer is fully masked
+    accountNoLast4: b.accountNo && String(b.accountNo).length > 4 ? String(b.accountNo).slice(-4) : null,
     coaCode: b.coaCode,
     coaTitle: b.ownTitle || titleOf.get(String(b.coaCode))?.title || null,
     accountType: b.ownClass || titleOf.get(String(b.coaCode))?.account_class || null,

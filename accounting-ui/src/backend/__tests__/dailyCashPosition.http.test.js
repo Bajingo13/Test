@@ -141,8 +141,8 @@ beforeAll(async () => {
   // "BANK / CASH" in the real app; inserted directly here since this
   // report reads bank_codes directly, not coa_validations.
   const [bc] = await pool.execute(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES ('DCP-BC', 'DCP Test Bank', '000-DCP', 'DCP Cash in Bank', ?, 'DCP-CASH', 'ACTIVE')",
-    [cashCoaId]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'DCP-BC', 'DCP Test Bank', '000-DCP', 'DCP Cash in Bank', ?, 'DCP-CASH', 'ACTIVE')",
+    [companyAId, cashCoaId]
   );
   bankCodeId = bc.insertId;
 
@@ -423,12 +423,18 @@ describe("route does not mutate anything and reuses canonical services (source g
     expect(routeBody).not.toMatch(/SELECT.*FROM.*(jv_lines|cv_lines|or_lines|apv_lines|petty_cash_lines|memo_lines)/is);
   });
 
-  test("25. the account universe is bank_codes (status ACTIVE, coa_code set) - same query Cash Flow Statement already uses", () => {
+  // C2.5-2B: the account universe is now the REPORT COMPANY's own bank
+  // configurations (company_id = ?) - same filter added to Cash Flow Statement.
+  test("25. the account universe is the report company's bank_codes (status ACTIVE, coa_code set) - same query Cash Flow Statement uses", () => {
     const serverSrc = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
     const start = serverSrc.indexOf('app.get("/api/reports/daily-cash-position"');
     const end = serverSrc.indexOf("\n});", start);
     const routeBody = serverSrc.slice(start, end);
-    expect(routeBody).toMatch(/FROM bank_codes WHERE status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''/);
+    const universe = "FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''";
+    expect(routeBody).toContain(universe);
+    const cfStart = serverSrc.indexOf('app.get("/api/reports/cash-flow-statement"');
+    const cfBody = serverSrc.slice(cfStart, serverSrc.indexOf("\n});", cfStart));
+    expect(cfBody).toContain(universe);
   });
 
   test("26. LedgerReportService.js itself was not modified by this phase (Daily Cash Position's composition logic lives in the route, matching Cash Flow Statement's own precedent)", () => {

@@ -92,7 +92,7 @@ beforeAll(async () => {
   await pool.execute(`INSERT INTO coa_groups (coa_id, group_code, group_description) VALUES (?, 'DVP6B-REV-GRP', 'REVENUE')`, [revA]);
   await pool.execute(`INSERT INTO coa_groups (coa_id, group_code, group_description) VALUES (?, 'DVP6B-EXP-GRP', 'EXPENSES')`, [expA]);
 
-  await pool.execute(`INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_code, status) VALUES ('DVP6B-BANK', 'DVP6B Bank', 'DVP6B-0001', 'DVP6B Cash', 'DVP6BCASH-A', 'ACTIVE')`);
+  await pool.execute(`INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_code, status) VALUES (?, 'DVP6B-BANK', 'DVP6B Bank', 'DVP6B-0001', 'DVP6B Cash', 'DVP6BCASH-A', 'ACTIVE')`, [companyAId]);
 
   custAId = await makeParty("DVP6B-CUSTA", "CUSTOMER", "6B Company A Customer", companyAId);
   suppAId = await makeParty("DVP6B-SUPPA", "SUPPLIER", "6B Company A Supplier", companyAId);

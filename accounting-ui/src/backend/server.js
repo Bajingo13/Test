@@ -706,7 +706,7 @@ async function parseGenLibImportFile(req, res) {
   try {
     companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.body?.companyId || req.query.companyId);
   } catch (err) {
-    res.status(err.statusCode || 400).json({ message: err.message, code: err.code });
+    sendRouteError(res, err, "GENLIB IMPORT COMPANY ERROR", "Failed to read the import company"); // C2.5-2B: no raw error text
     return null;
   }
   const parsed = await GenLibImportService.parseAndValidateRows(req.file.buffer, req.file.originalname, { companyId, user: req.user });
@@ -789,34 +789,11 @@ app.post(
   }
 );
 
-async function syncBankCodeForAccount(conn, coaId, code, title, validations) {
-  const isBankAccount = (validations || []).includes("BANK / CASH");
-
-  const [existing] = await conn.execute(
-    "SELECT id FROM bank_codes WHERE coa_account_id = ?",
-    [coaId]
-  );
-
-  if (isBankAccount) {
-    if (existing.length > 0) {
-      await conn.execute(
-        "UPDATE bank_codes SET coa_code = ?, status = 'ACTIVE' WHERE coa_account_id = ?",
-        [code, coaId]
-      );
-    } else {
-      await conn.execute(
-        `INSERT INTO bank_codes (bank_code, bank_name, account_name, coa_account_id, coa_code, status)
-         VALUES (?, ?, ?, ?, ?, 'ACTIVE')`,
-        [code, title, title, coaId, code]
-      );
-    }
-  } else if (existing.length > 0) {
-    await conn.execute(
-      "UPDATE bank_codes SET status = 'INACTIVE' WHERE coa_account_id = ?",
-      [coaId]
-    );
-  }
-}
+// Phase C2.5-2B (FS-10): saving or importing a Chart of Accounts entry no
+// longer creates, edits or deactivates bank configurations (the old
+// syncBankCodeForAccount side effect created company-less, globally shared
+// banks). Bank configurations change only through the explicit, company-
+// scoped "Sync Bank Configuration from COA" action (POST /api/bank-codes/sync).
 
 // ===================== COA API =====================
 
@@ -927,7 +904,7 @@ app.post("/api/coa", authenticateToken, authorizePermission("FILESETUP.COA", "CR
   try {
     input = validateCoaInput(req.body);
   } catch (err) {
-    return res.status(err.statusCode || 400).json({ message: err.message, code: err.code });
+    return sendRouteError(res, err, "CREATE COA VALIDATION ERROR", "Failed to create account"); // C2.5-2B: no raw error text
   }
   const conn = await pool.getConnection();
 
@@ -964,8 +941,6 @@ app.post("/api/coa", authenticateToken, authorizePermission("FILESETUP.COA", "CR
       );
     }
 
-    await syncBankCodeForAccount(conn, coaId, code, title, validations);
-
     await conn.commit();
 
     res.json({
@@ -993,7 +968,7 @@ app.put("/api/coa/:id", authenticateToken, authorizePermission("FILESETUP.COA", 
   try {
     input = validateCoaInput(req.body);
   } catch (err) {
-    return res.status(err.statusCode || 400).json({ message: err.message, code: err.code });
+    return sendRouteError(res, err, "UPDATE COA VALIDATION ERROR", "Failed to update account"); // C2.5-2B: no raw error text
   }
   const conn = await pool.getConnection();
 
@@ -1035,8 +1010,6 @@ app.put("/api/coa/:id", authenticateToken, authorizePermission("FILESETUP.COA", 
         [id, group.code, group.description]
       );
     }
-
-    await syncBankCodeForAccount(conn, id, code, title, validations);
 
     await conn.commit();
 
@@ -1240,7 +1213,7 @@ app.post(
 
       let imported;
       try {
-        imported = await COAImportService.insertCOARows(ready, syncBankCodeForAccount);
+        imported = await COAImportService.insertCOARows(ready);
       } catch (insertErr) {
         // insertCOARows rolls back its own single batch transaction before
         // this throw - zero rows from THIS request were committed. Detailed
@@ -2028,7 +2001,7 @@ app.post("/api/or", authenticateToken, authorizePermission("TRANSACTIONS.OR", "C
 
     // R9: one validated set of payment fields (method, bank account, check
     // or transfer details) - see paymentDetailsService.
-    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting });
+    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting, companyId, user: req.user });
     // P1: the OR party must be a CUSTOMER of this company (server-enforced, Drafts included).
     await TransactionPartyService.resolveTransactionParty(conn, { module: "OR", companyId, partyId: customerId });
     const txBranchId = await TxBranch.prepareCreate(conn, req.user, { companyId, body: req.body, partyIds: [customerId] }); // Phase C-1
@@ -2535,7 +2508,7 @@ app.put("/api/or/:id", authenticateToken, authorizePermission("TRANSACTIONS.OR",
 
     // R9: one validated set of payment fields (method, bank account, check
     // or transfer details) - see paymentDetailsService.
-    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting });
+    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting, companyId, user: req.user });
     const paymentBefore = await PaymentDetails.loadPaymentDetails(conn, "or_headers", id);
     // P1: the OR party must be a CUSTOMER of this company (server-enforced, Drafts included).
     await TransactionPartyService.resolveTransactionParty(conn, { module: "OR", companyId, partyId: customerId, existing: { table: "or_headers", column: "customer_id", id } });
@@ -5444,7 +5417,7 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
           `SELECT id, payment_method AS paymentMethod, bank_account_id AS bankAccountId, check_no AS checkNo,
                   DATE_FORMAT(check_date, '%Y-%m-%d') AS checkDate, payment_reference AS paymentReference,
                   DATE_FORMAT(payment_date, '%Y-%m-%d') AS paymentDate,
-                  (SELECT bc.status FROM bank_codes bc WHERE bc.id = ${target.table}.bank_account_id) AS bankStatus
+                  (SELECT bc.status FROM bank_codes bc WHERE bc.id = ${target.table}.bank_account_id AND bc.company_id = ${target.table}.company_id) AS bankStatus
            FROM ${target.table} WHERE id IN (?)`,
           [draftIds]
         );
@@ -6102,7 +6075,7 @@ app.put("/api/cv/:id", authenticateToken, authorizePermission("TRANSACTIONS.CV",
 
     // R9: one validated set of payment fields (method, bank account, check
     // or transfer details) - see paymentDetailsService.
-    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting });
+    const payment = await PaymentDetails.resolvePaymentDetails(conn, req.body, { isPosting, companyId, user: req.user });
     const paymentBefore = await PaymentDetails.loadPaymentDetails(conn, "cv_headers", id);
     // P1: the CV party must be a SUPPLIER of this company (server-enforced, Drafts included).
     await TransactionPartyService.resolveTransactionParty(conn, { module: "CV", companyId, partyId: finalPayeeId, existing: { table: "cv_headers", column: "payee_id", id } });
@@ -7963,6 +7936,7 @@ app.use("/api/dashboard", require("./routes/dashboard.routes"));
 
 // ===================== BANK RECONCILIATION API =====================
 // Extracted into services/controllers/routes (see backend/routes/bankRecon.routes.js).
+app.use("/api/bank-codes", require("./routes/bankCodes.routes")); // C2.5-2B FS-10
 app.use("/api/bank-recon", require("./routes/bankRecon.routes"));
 app.use("/api/ai/bank-recon", require("./routes/aiRecon.routes"));
 app.use("/api/beginning-balances", require("./routes/beginningBalanceImport.routes"));
@@ -9007,8 +8981,8 @@ app.get("/api/reports/general-ledger", authenticateToken, authorizePermission("R
 
 // ====================== CASH FLOW STATEMENT (Cash Receipts & Disbursements) ==
 // Reuses LedgerReportService, scoped to accounts flagged BANK / CASH via
-// bank_codes (the same table Bank Reconciliation relies on, kept in sync
-// with COA's "BANK / CASH" validation by syncBankCodeForAccount).
+// bank_codes (the same table Bank Reconciliation relies on). C2.5-2B: only
+// the report company's own bank configurations are used.
 
 app.get("/api/reports/cash-flow-statement", authenticateToken, authorizePermission("REPORTS.FINANCIAL", "VIEW"), async (req, res) => {
   try {
@@ -9020,8 +8994,10 @@ app.get("/api/reports/cash-flow-statement", authenticateToken, authorizePermissi
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
+    // C2.5-2B (FS-10): only the report company's own bank configurations.
     const [bankAccounts] = await pool.execute(
-      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`
+      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
+      [companyId]
     );
 
     const accountCodes = bankAccounts.map((b) => b.coa_code);
@@ -9090,8 +9066,10 @@ app.get("/api/reports/daily-cash-position", authenticateToken, authorizePermissi
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, req.query.companyId);
 
+    // C2.5-2B (FS-10): only the report company's own bank configurations.
     const [bankAccounts] = await pool.execute(
-      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`
+      `SELECT coa_code, account_name, bank_name FROM bank_codes WHERE company_id = ? AND status = 'ACTIVE' AND coa_code IS NOT NULL AND coa_code != ''`,
+      [companyId]
     );
 
     const accountCodes = bankAccounts.map((b) => b.coa_code);
@@ -11456,139 +11434,8 @@ app.get("/api/reports/ewt-audit", authenticateToken, authorizePermission("REPORT
 });
 
 // ===================== BANK CODES API =====================
-
-app.get("/api/bank-codes", authenticateToken, authorizePermission("FILESETUP.BANK_CODES", "VIEW"), async (req, res) => {
-  try {
-    const [rows] = await pool.execute(`
-      SELECT
-        id,
-        bank_code AS bankCode,
-        bank_name AS bankName,
-        account_no AS accountNo,
-        account_name AS accountName,
-        coa_account_id AS coaAccountId,
-        coa_code AS coaCode,
-        status
-      FROM bank_codes
-      ORDER BY bank_code ASC
-    `);
-
-    res.json(rows);
-  } catch (err) {
-    console.error("GET BANK CODES ERROR:", err);
-    res.status(500).json({ message: "Failed to load bank codes" });
-  }
-});
-
-app.post("/api/bank-codes/sync", authenticateToken, authorizePermission("FILESETUP.BANK_CODES", "CONFIGURE"), async (req, res) => {
-  const conn = await pool.getConnection();
-
-  try {
-    const [bankAccounts] = await conn.execute(`
-      SELECT ca.id, ca.code, ca.title
-      FROM chart_of_accounts ca
-      JOIN coa_validations cv ON cv.coa_id = ca.id
-      WHERE cv.validation_name = 'BANK / CASH'
-    `);
-
-    await conn.beginTransaction();
-
-    let addedCount = 0;
-
-    for (const account of bankAccounts) {
-      const [existing] = await conn.execute(
-        "SELECT id FROM bank_codes WHERE coa_account_id = ?",
-        [account.id]
-      );
-
-      if (existing.length === 0) {
-        await conn.execute(
-          `INSERT INTO bank_codes (bank_code, bank_name, account_name, coa_account_id, coa_code, status)
-           VALUES (?, ?, ?, ?, ?, 'ACTIVE')`,
-          [account.code, account.title, account.title, account.id, account.code]
-        );
-        addedCount++;
-      } else {
-        await conn.execute(
-          "UPDATE bank_codes SET status = 'ACTIVE' WHERE coa_account_id = ?",
-          [account.id]
-        );
-      }
-    }
-
-    await conn.commit();
-
-    res.json({
-      success: true,
-      message: `${addedCount} bank code(s) added from Chart of Accounts`,
-      addedCount,
-    });
-  } catch (err) {
-    await conn.rollback();
-    console.error("SYNC BANK CODES ERROR:", err);
-    res.status(500).json({ message: "Failed to sync bank codes from Chart of Accounts" });
-  } finally {
-    conn.release();
-  }
-});
-
-app.post("/api/bank-codes", authenticateToken, authorizePermission("FILESETUP.BANK_CODES", "CONFIGURE"), async (req, res) => {
-  try {
-    const { bankCode, bankName, accountNo, accountName, status } = req.body;
-
-    const [result] = await pool.execute(
-      `INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, status)
-       VALUES (?, ?, ?, ?, ?)`,
-      [bankCode || "", bankName || "", accountNo || "", accountName || "", status || "ACTIVE"]
-    );
-
-    res.json({ success: true, message: "Bank code saved successfully", id: result.insertId });
-  } catch (err) {
-    console.error("CREATE BANK CODE ERROR:", err);
-    res.status(500).json({ message: "Failed to save bank code" });
-  }
-});
-
-app.put("/api/bank-codes/:id", authenticateToken, authorizePermission("FILESETUP.BANK_CODES", "CONFIGURE"), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { bankCode, bankName, accountNo, accountName, status } = req.body;
-
-    await pool.execute(
-      `UPDATE bank_codes SET bank_code = ?, bank_name = ?, account_no = ?, account_name = ?, status = ?
-       WHERE id = ?`,
-      [bankCode || "", bankName || "", accountNo || "", accountName || "", status || "ACTIVE", id]
-    );
-
-    res.json({ success: true, message: "Bank code updated successfully" });
-  } catch (err) {
-    console.error("UPDATE BANK CODE ERROR:", err);
-    res.status(500).json({ message: "Failed to update bank code" });
-  }
-});
-
-app.delete("/api/bank-codes/:id", authenticateToken, authorizePermission("FILESETUP.BANK_CODES", "CONFIGURE"), async (req, res) => {
-  try {
-    const { id } = req.params;
-    // or_headers / cv_headers have no foreign key to bank_codes, so a delete
-    // would silently leave documents pointing at nothing.
-    const [[use]] = await pool.execute(
-      `SELECT (SELECT COUNT(*) FROM or_headers WHERE bank_account_id = ?) + (SELECT COUNT(*) FROM cv_headers WHERE bank_account_id = ?) AS documents`,
-      [id, id]
-    );
-    if (Number(use.documents) > 0) {
-      return res.status(409).json({ message: `This bank code is used by ${use.documents} document(s) and cannot be deleted. Set it to Inactive instead.`, code: "BANK_CODE_IN_USE" });
-    }
-    await pool.execute("DELETE FROM bank_codes WHERE id = ?", [id]);
-    res.json({ success: true, message: "Bank code deleted successfully" });
-  } catch (err) {
-    if (err.code === "ER_ROW_IS_REFERENCED_2") {
-      return res.status(409).json({ message: "This bank code is used by a bank reconciliation or deposit slip and cannot be deleted. Set it to Inactive instead.", code: "BANK_CODE_IN_USE" });
-    }
-    console.error("DELETE BANK CODE ERROR:", err);
-    res.status(500).json({ message: "Failed to delete bank code" });
-  }
-});
+// Phase C2.5-2B (FS-10): company-owned, masked, sensitive-reveal - see
+// routes/bankCodes.routes.js (mounted with the other routers above).
 
 // ===================== FRONTEND STATIC FILES =====================
 

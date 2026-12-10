@@ -155,9 +155,9 @@ beforeAll(async () => {
   // coverage elsewhere; this suite only needs to exercise the
   // period-lock check on the final "post adjustment as JV" step.
   const [bankCodeResult] = await pool.execute(
-    `INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status)
-     VALUES ('TEST5BANK', 'Test5 Bank', '000-111-222', 'Test5 Current Account', ?, 'TEST5BANK-A', 'ACTIVE')`,
-    [bankGLA]
+    `INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status)
+     VALUES (?, 'TEST5BANK', 'Test5 Bank', '000-111-222', 'Test5 Current Account', ?, 'TEST5BANK-A', 'ACTIVE')`,
+    [companyAId, bankGLA]
   );
   bankCodeId = bankCodeResult.insertId;
 

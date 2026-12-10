@@ -83,27 +83,35 @@ beforeAll(async () => {
   ids.coA = ca.insertId;
   ids.coB = cb.insertId;
 
-  // Global chart of accounts + one global bank code used by BOTH companies.
+  // Global chart of accounts. C2.5-2B (FS-10): bank configurations are now
+  // company-owned, so instead of one global bank code used by BOTH companies,
+  // each company owns its own configuration on the SAME shared GL account.
   const coa = async (code, title, cls) =>
     (await pool.execute("INSERT INTO chart_of_accounts (code, account_date, title, account_class) VALUES (?, CURDATE(), ?, ?)", [code, title, cls]))[0].insertId;
   ids.bankGL = await coa(`${P}1010`, "BRCI Cash in Bank", "ASSET");
   ids.chargeGL = await coa(`${P}6010`, "BRCI Bank Charges", "EXPENSE");
   const [bk] = await pool.execute(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'BRCI Shared Bank', '000-BRCI', 'BRCI Current', ?, ?, 'ACTIVE')",
-    [`${P}BK`, ids.bankGL, `${P}1010`]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'BRCI Shared Bank', '000-BRCI', 'BRCI Current', ?, ?, 'ACTIVE')",
+    [ids.coA, `${P}BK`, ids.bankGL, `${P}1010`]
   );
   ids.bank = bk.insertId;
+  const [bkB] = await pool.execute(
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'BRCI Shared Bank', '000-BRCI', 'BRCI Current', ?, ?, 'ACTIVE')",
+    [ids.coB, `${P}BK`, ids.bankGL, `${P}1010`]
+  );
+  ids.bankB = bkB.insertId;
+  const bankOf = (co) => (co === ids.coB ? ids.bankB : ids.bank);
 
   // Posted book documents on the same bank account, one set per company.
   const cv = async (co, no, amt, date) =>
     (await pool.execute(
       "INSERT INTO cv_headers (company_id, voucher_no, payee_name, transaction_date, check_no, total_debit, total_credit, status, bank_account_id) VALUES (?, ?, 'BRCI Payee', ?, ?, ?, ?, 'Posted', ?)",
-      [co, no, date, no, amt, amt, ids.bank]
+      [co, no, date, no, amt, amt, bankOf(co)]
     ))[0].insertId;
   const or = async (co, no, amt, date) =>
     (await pool.execute(
       "INSERT INTO or_headers (company_id, voucher_no, customer_name, transaction_date, total_debit, total_credit, status, bank_account_id) VALUES (?, ?, 'BRCI Customer', ?, ?, ?, 'Posted', ?)",
-      [co, no, date, amt, amt, ids.bank]
+      [co, no, date, amt, amt, bankOf(co)]
     ))[0].insertId;
   const jv = async (co, no, debit, date) => {
     const [h] = await pool.execute(
@@ -134,7 +142,7 @@ beforeAll(async () => {
   // Sessions created through the API (company from the creator's single company).
   const sessionBody = { bankAccountId: ids.bank, periodStart: "2026-07-01", periodEnd: "2026-07-31", statementBeginningBalance: 0, statementEndingBalance: 0 };
   ids.sA = (await api("adminA", "post", "/api/bank-recon/sessions", sessionBody)).body.id;
-  ids.sB = (await api("adminB", "post", "/api/bank-recon/sessions", sessionBody)).body.id;
+  ids.sB = (await api("adminB", "post", "/api/bank-recon/sessions", { ...sessionBody, bankAccountId: ids.bankB })).body.id;
   // Legacy session from before company isolation.
   ids.sNull = (await pool.execute(
     // June, so assigning it to Company A later does not overlap A's July session (R8.4-A).
@@ -190,7 +198,7 @@ afterAll(async () => {
   await pool.query("DELETE FROM jv_headers WHERE voucher_no LIKE ?", [`${P}%`]);
   await pool.query("DELETE FROM cv_headers WHERE voucher_no LIKE ?", [`${P}%`]);
   await pool.query("DELETE FROM or_headers WHERE voucher_no LIKE ?", [`${P}%`]);
-  await pool.query("DELETE FROM bank_codes WHERE id = ?", [ids.bank]);
+  await pool.query("DELETE FROM bank_codes WHERE id IN (?) OR company_id IN (?)", [[ids.bank, ids.bankB || 0], [ids.coA, ids.coB]]);
   await pool.query("DELETE FROM chart_of_accounts WHERE code LIKE ?", [`${P}%`]);
   await pool.query("DELETE FROM companies WHERE id IN (?, ?)", [ids.coA, ids.coB]);
   await pool.end();
@@ -439,7 +447,8 @@ describe("existing Bank Reconciliation behaviour (own company)", () => {
     expect(res.status).toBe(400);
     res = await api("adminA", "post", "/api/bank-recon/sessions", { ...body, companyId: ids.coB });
     expect(res.status).toBe(403);
-    res = await api("adminAB", "post", "/api/bank-recon/sessions", { ...body, companyId: ids.coB });
+    // C2.5-2B: company B's session uses company B's own bank configuration
+    res = await api("adminAB", "post", "/api/bank-recon/sessions", { ...body, bankAccountId: ids.bankB, companyId: ids.coB });
     expect(res.status).toBe(200);
     const [[row]] = await pool.query("SELECT company_id FROM bank_recon_sessions WHERE id = ?", [res.body.id]);
     expect(row.company_id).toBe(ids.coB);

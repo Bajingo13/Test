@@ -3,6 +3,7 @@ const { HttpError } = require("../lib/httpError");
 const { BANK_RECON_SESSION_SELECT, statementSetWhere } = require("./BankMatchingService");
 const { resolveCompanyForNewSession } = require("./bankReconAccessService");
 const { round2 } = require("./ConfidenceScoringService");
+const { maskedAccountNoSql } = require("../lib/bankAccountMask"); // C2.5-2B
 const MatchService = require("./bankReconMatchService");
 const QueueService = require("./bankReconQueueService");
 
@@ -71,9 +72,12 @@ async function resolveScope(user, query) {
   const bankAccountId = toPositiveId(query.bankAccountId, "bank account");
   if (!bankAccountId) throw new HttpError(400, "Select a bank account.", "BANK_ACCOUNT_REQUIRED");
   const companyId = await resolveCompanyForNewSession(user, query.companyId);
+  // C2.5-2B (FS-10): the chosen company's own bank configuration only
+  // (another company's / unassigned bank = not found); number masked.
   const [[bank]] = await pool.execute(
-    "SELECT id, bank_code AS bankCode, bank_name AS bankName, account_no AS accountNo FROM bank_codes WHERE id = ?",
-    [bankAccountId]
+    `SELECT id, bank_code AS bankCode, bank_name AS bankName, ${maskedAccountNoSql("account_no")} AS accountNo
+       FROM bank_codes WHERE id = ? AND company_id = ?`,
+    [bankAccountId, companyId]
   );
   if (!bank) throw new HttpError(404, "Bank account not found");
   const [[company]] = await pool.execute("SELECT id, name FROM companies WHERE id = ?", [companyId]);
@@ -397,7 +401,7 @@ async function lineDetail({ lineId, user }) {
             sl.debit, sl.credit, sl.running_balance AS runningBalance, sl.match_status AS matchStatus, sl.source_row AS sourceRow,
             sl.company_id AS companyId, sl.bank_account_id AS bankAccountId, sl.session_id AS sessionId, sl.batch_id AS batchId,
             ${DUPLICATE_SQL} AS possibleDuplicate, ${CARRIED_SQL} AS carriedForward,
-            c.name AS companyName, bc.bank_code AS bankCode, bc.bank_name AS bankName, bc.account_no AS bankAccountNo,
+            c.name AS companyName, bc.bank_code AS bankCode, bc.bank_name AS bankName, ${maskedAccountNoSql("bc.account_no")} AS bankAccountNo,
             DATE_FORMAT(s.period_start, '%Y-%m-%d') AS sessionPeriodStart, DATE_FORMAT(s.period_end, '%Y-%m-%d') AS sessionPeriodEnd,
             s.status AS sessionStatus,
             b.file_name AS batchFileName, DATE_FORMAT(b.imported_at, '%Y-%m-%d %H:%i:%s') AS batchImportedAt, bu.username AS batchImportedBy

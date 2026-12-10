@@ -13,10 +13,11 @@ const { logAudit } = require("../lib/audit");
 //                    number) + payment_date (the transfer date)
 // bank_account_id: the bank account the money moved through - required to
 // post a Check or Bank Transfer, optional for Cash (cash deposited directly).
-// It must exist and be ACTIVE. Known limitation BANK-OWNERSHIP-01:
-// bank_codes has no company column - bank accounts are shared master data -
-// so "this company's bank account" cannot be enforced yet; that ownership
-// model is a separate schema / design phase.
+// It must exist, be ACTIVE and - Phase C2.5-2B (FS-10, closes
+// BANK-OWNERSHIP-01) - be owned by the document's company. Another
+// company's bank, an unassigned (company-less) bank and a bank whose
+// branch-only GL account the user cannot see all answer exactly like a
+// missing one (404 BANK_ACCOUNT_NOT_FOUND), so existence is not disclosed.
 //
 // An omitted method is only a compatibility fallback for API callers (the
 // OR / CV forms always send one): check number -> Check, transfer reference
@@ -94,7 +95,7 @@ function parseBankAccountId(raw) {
 // Validates the payment fields of an OR / CV request body and returns the
 // values to store. `conn` checks the bank account; `isPosting` enforces the
 // fields a posted payment needs.
-async function resolvePaymentDetails(conn, body, { isPosting }) {
+async function resolvePaymentDetails(conn, body, { isPosting, companyId, user = null }) {
   const checkNo = parseText(body.checkNo, "Check number", 100);
   const checkDate = parseDate(body.checkDate, "Check date");
   const paymentReference = parseText(body.paymentReference, "Transfer reference", 100);
@@ -121,7 +122,18 @@ async function resolvePaymentDetails(conn, body, { isPosting }) {
   }
 
   if (bankAccountId) {
-    const [[bank]] = await conn.execute("SELECT id, status FROM bank_codes WHERE id = ?", [bankAccountId]);
+    // Every caller resolves the document company first; a missing one is a
+    // programming error, never "any company".
+    if (!companyId) throw new Error("resolvePaymentDetails: companyId is required to validate a bank account");
+    let sql = "SELECT bc.id, bc.status FROM bank_codes bc WHERE bc.id = ? AND bc.company_id = ?";
+    const params = [bankAccountId, companyId];
+    if (user) {
+      const BankCodeService = require("./bankCodeService");
+      const vis = BankCodeService.visibilitySql("bc", companyId, await BankCodeService.visibleBranchIds(user, companyId, conn));
+      sql += ` AND ${vis.sql}`;
+      params.push(...vis.params);
+    }
+    const [[bank]] = await conn.execute(sql, params);
     if (!bank) throw new HttpError(404, "Bank account not found.", "BANK_ACCOUNT_NOT_FOUND");
     if (String(bank.status || "").toUpperCase() !== "ACTIVE") throw bad("The selected bank account is not active.", "BANK_ACCOUNT_INACTIVE");
   }

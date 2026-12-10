@@ -143,7 +143,7 @@ beforeAll(async () => {
   await mkAccount("FXG", "INCOME");
   await mkAccount("FXL", "EXPENSE");
   await pool.query("INSERT INTO company_fx_accounts (company_id, realized_fx_gain_account_id, realized_fx_loss_account_id) VALUES (?, ?, ?)", [co.A, acc.FXG.id, acc.FXL.id]);
-  const [b] = await pool.query("INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, '0001', ?, ?, ?, 'ACTIVE')", [`${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
+  const [b] = await pool.query("INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, ?, '0001', ?, ?, ?, 'ACTIVE')", [co.A, `${P}K1`, `${P}K1`, `${P}K1`, acc.K1.id, acc.K1.code]);
   bank.K1 = b.insertId; ids.banks.push(b.insertId);
 });
 

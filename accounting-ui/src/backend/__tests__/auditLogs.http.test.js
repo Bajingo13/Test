@@ -411,7 +411,7 @@ describe("H. sensitive data", () => {
 // ---------------------------------------------------------------------------
 describe("I. Bank Reconciliation audit rows", () => {
   test("a reconciliation's audit row is visible to its own company and to Super Admin only", async () => {
-    const [bk] = await pool.execute("INSERT INTO bank_codes (bank_code, bank_name, status) VALUES (?, 'AUDT Bank', 'ACTIVE')", [`${P}BK`]);
+    const [bk] = await pool.execute("INSERT INTO bank_codes (company_id, bank_code, bank_name, status) VALUES (?, ?, 'AUDT Bank', 'ACTIVE')", [ids.coA, `${P}BK`]);
     ids.bank = bk.insertId;
     const created = await request(app).post("/api/bank-recon/sessions").set(auth("adminA"))
       .send({ bankAccountId: ids.bank, periodStart: "2026-02-01", periodEnd: "2026-02-28", statementBeginningBalance: 0 });

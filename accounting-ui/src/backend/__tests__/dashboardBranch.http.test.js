@@ -104,8 +104,8 @@ beforeAll(async () => {
   await mkAccount("REUSED@B1", "INCOME", "REVENUE", br.B1);
   await mkAccount("REUSED@B2", "INCOME", "REVENUE", br.B2);
   const [b] = await pool.query(
-    "INSERT INTO bank_codes (bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, 'Dbr Bank', '000777888999', 'Dbr Operating', ?, ?, 'ACTIVE')",
-    [`${P}BANK`, acc.BANK.id, acc.BANK.code]
+    "INSERT INTO bank_codes (company_id, bank_code, bank_name, account_no, account_name, coa_account_id, coa_code, status) VALUES (?, ?, 'Dbr Bank', '000777888999', 'Dbr Operating', ?, ?, 'ACTIVE')",
+    [co.A, `${P}BANK`, acc.BANK.id, acc.BANK.code]
   );
   ids.banks.push(b.insertId);
 

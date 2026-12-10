@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { authHeaders, handleAuthError } from "../../utils/authSession";
 import { useBankReconDialogs } from "../../components/BankReconDialogs.jsx";
@@ -51,10 +51,25 @@ export default function DepositSlips() {
 
   useEffect(() => {
     call("/api/companies").then((c) => Array.isArray(c) && setCompanies(c)).catch(() => {});
-    call("/api/bank-codes").then((b) => Array.isArray(b) && setBankAccounts(b.filter((x) => x.status === "ACTIVE"))).catch(() => {});
   }, []);
 
   const needsCompany = companies.length > 1 && !companyId;
+  // C2.5-2B (FS-10): only the selected company's own bank accounts; a company
+  // switch clears the bank choice and drops replies for the previous company.
+  const bankCompany = companyId || (companies.length === 1 ? String(companies[0].id) : "");
+  const bankCompanyRef = useRef("");
+  useEffect(() => {
+    bankCompanyRef.current = bankCompany;
+    setBankAccounts([]);
+    setBankAccountId("");
+    if (!bankCompany) return;
+    call(`/api/bank-codes?companyId=${encodeURIComponent(bankCompany)}`)
+      .then((b) => {
+        if (bankCompanyRef.current !== bankCompany) return;
+        if (Array.isArray(b)) setBankAccounts(b.filter((x) => x.status === "ACTIVE"));
+      })
+      .catch(() => {});
+  }, [bankCompany]);
   const scopeReady = Boolean(bankAccountId) && !needsCompany;
   const scopeQuery = () => {
     const p = new URLSearchParams({ bankAccountId });
@@ -210,7 +225,7 @@ export default function DepositSlips() {
           <label>
             <span>Bank account</span>
             <select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} data-testid="ds-bank">
-              <option value="">Select bank account</option>
+              <option value="">{bankCompany ? "Select bank account" : "Select a company first"}</option>
               {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bankCode} - {b.bankName}</option>)}
             </select>
           </label>
