@@ -56,7 +56,6 @@ export default function BankReconciliation() {
     setBankAccounts([]);
     setForm((prev) => (prev.bankAccountId ? { ...prev, bankAccountId: "" } : prev));
     if (bankCompany) loadBankAccounts(bankCompany);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bankCompany]);
 
   async function loadCompanies() {

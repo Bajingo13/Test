@@ -73,12 +73,17 @@ describe("inspectXlsx", () => {
     expect(code(() => Safety.inspectXlsx(buf))).toEqual([413, "IMPORT_FILE_TOO_LARGE_UNPACKED"]);
   });
 
+  // Explicit timeout (C2.5-2C, measured): building this fixture DEFLATEs 28 MB of
+  // incompressible data in pure JS (JSZip). inspectXlsx itself takes ~20-35 ms.
+  // Measured in Jest: 2.3-2.4 s alone; 4.4-5.0 s with the CPU saturated, which
+  // crossed Jest's 5 s default once in a full run. The fixture and assertion are
+  // unchanged (a STORE fixture would exercise inspectXlsx's other code path).
   test("total unpacked size across parts is limited", async () => {
     const buf = await rezip(await workbook(), (z) => {
       for (let i = 0; i < 4; i++) z.file(`xl/media/p${i}.bin`, require("crypto").randomBytes(7 * 1024 * 1024)); // incompressible
     });
     expect(code(() => Safety.inspectXlsx(buf))).toEqual([413, "IMPORT_FILE_TOO_LARGE_UNPACKED"]);
-  });
+  }, 30000);
 
   test("encrypted parts, ZIP64 markers, unsafe names, too many parts, too many sheets and macros are refused", async () => {
     const base = await workbook();
