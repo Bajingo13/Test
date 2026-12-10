@@ -366,6 +366,8 @@ function guarded(fn, { kind = null, permission = "VIEW", passUser = false } = {}
     if (kind) {
       const session = await assertRecordAccess(kind, args[0], ctx.user);
       ctx.companyId = session.companyId;
+      // C2.5-2E: AI write actions follow the same banking readiness gate
+      if (permission !== "VIEW" && session.companyId) await require("./bankingReadinessService").assertBankingReady(pool, session.companyId);
     }
     if (passUser) args[fn.length - 1] = ctx.user;
     return fn(...args);

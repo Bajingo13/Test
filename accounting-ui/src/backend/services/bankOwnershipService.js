@@ -83,6 +83,83 @@ async function assertMigrated(db) {
   }
 }
 
+// C2.5-2E: schema state of the ownership model (read-only).
+//   state            LEGACY (no bank_codes.company_id) | MIGRATED
+//   ownershipIndexes the indexes the FS-10 migration creates
+//   unexpectedUniqueCoaIndexes  any single-column UNIQUE index on
+//                    bank_codes.coa_account_id other than the legacy
+//                    uniq_coa_account (which the migration drops). One left
+//                    behind after migration makes every SPLIT fail (rehearsal R6).
+async function schemaState(db) {
+  const companyColumn = await columnExists(db, "bank_codes", "company_id");
+  const [idx] = await db.query(
+    `SELECT INDEX_NAME AS name, NON_UNIQUE AS nonUnique, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols
+       FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_codes'
+      GROUP BY INDEX_NAME, NON_UNIQUE`
+  );
+  const byName = new Map(idx.map((i) => [i.name, i]));
+  const [fk] = await db.query(
+    "SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_codes' AND CONSTRAINT_NAME = 'fk_bank_codes_company' LIMIT 1"
+  );
+  const unexpectedUniqueCoaIndexes = idx
+    .filter((i) => Number(i.nonUnique) === 0 && i.cols === "coa_account_id" && !(i.name === "uniq_coa_account" && !companyColumn))
+    .map((i) => i.name)
+    .sort();
+  return {
+    state: companyColumn ? "MIGRATED" : "LEGACY",
+    companyColumn,
+    ownershipIndexes: {
+      uniqCompanyCoa: byName.get("uniq_bank_company_coa")?.cols === "company_id,coa_account_id",
+      uniqCompanyCode: byName.get("uniq_bank_company_code")?.cols === "company_id,bank_code",
+      companyFk: fk.length > 0,
+    },
+    legacyUniqueCoaIndex: byName.has("uniq_coa_account"),
+    unexpectedUniqueCoaIndexes,
+  };
+}
+
+// Deterministic JSON (sorted keys) for fingerprints.
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+const sha256 = (s) => require("crypto").createHash("sha256").update(s).digest("hex");
+
+// Fingerprint of a plan's DECISIONS only (comments such as "why" excluded).
+const DECISION_FIELDS = ["bankId", "action", "companyId", "keepCompanyId", "copyAccountNo", "acknowledgeNoEvidence"];
+function planSha256(plan) {
+  const decisions = (plan?.decisions || [])
+    .map((d) => Object.fromEntries(DECISION_FIELDS.filter((k) => d[k] !== undefined).map((k) => [k, k === "bankId" || /CompanyId$/.test(k) || k === "companyId" ? Number(d[k]) : d[k]])))
+    .sort((a, b) => a.bankId - b.bankId);
+  return sha256(canonical(decisions));
+}
+
+// Ownership-relevant state of the banks (no account numbers, no counts: new
+// documents on the SAME company/bank do not invalidate an approval, a new
+// company using a bank does). `excludeBankIds` drops banks from the fingerprint.
+function ownershipStateSha256(diagnosis, { excludeBankIds = [] } = {}) {
+  const skip = new Set(excludeBankIds.map(Number));
+  const rows = diagnosis.items
+    .filter((i) => !skip.has(i.bankId))
+    .map((i) => ({
+      bankId: i.bankId,
+      owner: i.ownerCompanyId,
+      coa: i.coaAccountId,
+      code: i.bankCode ?? null,
+      refCompanies: i.references.map((r) => r.companyId).sort((a, b) => (a ?? 0) - (b ?? 0)),
+    }))
+    .sort((a, b) => a.bankId - b.bankId);
+  return sha256(canonical(rows));
+}
+
+// Strip quoted literals (values) from a database error for reports/journals.
+function safeErrorMessage(err) {
+  return String(err?.message || err).replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"').slice(0, 300);
+}
+
 // { bankId -> Map(companyId|null -> count) } of direct references.
 async function directReferences(db) {
   const present = await existingTables(db, REFERENCE_TABLES);
@@ -130,10 +207,31 @@ async function glActivity(db, coaIds) {
   return out;
 }
 
+// diagnose(db) - READ-ONLY inventory, on a LEGACY (pre-migration) or a MIGRATED
+// schema (C2.5-2E). Given a pool, it runs inside START TRANSACTION READ ONLY
+// on its own connection, so any accidental write fails in the database itself
+// and nothing is ever committed. On a legacy schema every bank is reported
+// unassigned (ownerCompanyId null) - classification is identical: direct
+// document references only, never shared-GL activity.
 async function diagnose(db) {
-  await assertMigrated(db);
+  if (typeof db.getConnection === "function") {
+    const conn = await db.getConnection();
+    try {
+      await conn.query("START TRANSACTION READ ONLY");
+      return await diagnoseOn(conn);
+    } finally {
+      await conn.query("ROLLBACK").catch(() => {});
+      conn.release();
+    }
+  }
+  return diagnoseOn(db);
+}
+
+async function diagnoseOn(db) {
+  const schema = await schemaState(db);
+  const owner = schema.companyColumn ? "bc.company_id" : "NULL";
   const [banks] = await db.query(
-    `SELECT bc.id, bc.company_id AS companyId, bc.bank_code AS bankCode, bc.bank_name AS bankName, bc.account_no AS accountNo,
+    `SELECT bc.id, ${owner} AS companyId, bc.bank_code AS bankCode, bc.bank_name AS bankName, bc.account_no AS accountNo,
             bc.coa_account_id AS coaAccountId, bc.coa_code AS coaCode, bc.status
        FROM bank_codes bc ORDER BY bc.id`
   );
@@ -192,7 +290,10 @@ async function diagnose(db) {
   const summary = { total: items.length };
   for (const r of Object.values(RULE)) summary[r] = items.filter((i) => i.rule === r).length;
   summary.conflicts = items.filter((i) => i.conflicts.length).length;
-  return { generatedAt: new Date().toISOString(), summary, items };
+  const blockers = [];
+  if (schema.unexpectedUniqueCoaIndexes.length) blockers.push({ type: "UNEXPECTED_UNIQUE_COA_INDEX", indexes: schema.unexpectedUniqueCoaIndexes });
+  if (items.some((i) => i.conflicts.some((c) => c.type === "REFERENCED_BY_COMPANYLESS_DOCUMENTS"))) blockers.push({ type: "COMPANYLESS_DOCUMENT_REFERENCES" });
+  return { generatedAt: new Date().toISOString(), schema, summary, blockers, items };
 }
 
 function buildPlan(diagnosis) {
@@ -248,9 +349,17 @@ async function validateDecision(db, d, item) {
       return { ok: true, noop: false };
     }
     case ACTION.LEAVE:
-    case ACTION.RECORD_AMBIGUOUS:
       if (item.ownerCompanyId !== null) return { ok: false, reason: "ALREADY_OWNED" };
-      return { ok: true, noop: d.action === ACTION.LEAVE };
+      return { ok: true, noop: true };
+    case ACTION.RECORD_AMBIGUOUS: {
+      if (item.ownerCompanyId !== null) return { ok: false, reason: "ALREADY_OWNED" };
+      // C2.5-2E: an ambiguity already recorded is a no-op (not re-listed as work)
+      const [[seen]] = await db.query(
+        "SELECT COUNT(*) AS n FROM audit_logs WHERE module = ? AND entity_type = 'bank_code' AND entity_id = ? AND action = 'BANK_OWNERSHIP_AMBIGUOUS'",
+        [AUDIT_MODULE, item.bankId]
+      );
+      return { ok: true, noop: Number(seen.n) > 0 };
+    }
     default:
       return { ok: false, reason: "UNKNOWN_ACTION" };
   }
@@ -275,8 +384,9 @@ async function audit(conn, { entityId, action, description, afterData, companyId
   );
 }
 
-async function executeDecision(conn, d, item, actor) {
+async function executeDecision(conn, d, item, actor, runId = null) {
   const bankId = item.bankId;
+  const run = runId ? { runId } : {};
   if (d.action === ACTION.ASSIGN) {
     const cid = toId(d.companyId);
     const [res] = await conn.query("UPDATE bank_codes SET company_id = ? WHERE id = ? AND company_id IS NULL", [cid, bankId]);
@@ -285,7 +395,7 @@ async function executeDecision(conn, d, item, actor) {
       entityId: bankId,
       action: "BANK_OWNERSHIP_ASSIGN",
       description: `Bank configuration ${item.bankCode || bankId} assigned to company ${cid} (rule ${d.rule || item.rule})`,
-      afterData: { companyId: cid, rule: d.rule || item.rule, acknowledgeNoEvidence: d.acknowledgeNoEvidence === true },
+      afterData: { companyId: cid, rule: d.rule || item.rule, acknowledgeNoEvidence: d.acknowledgeNoEvidence === true, ...run },
       companyId: cid,
       actor,
     });
@@ -335,7 +445,7 @@ async function executeDecision(conn, d, item, actor) {
         entityId: copyId,
         action: "BANK_OWNERSHIP_SPLIT_COPY",
         description: `Company ${cid} given its own copy of bank configuration ${src.bank_code || bankId} (from #${bankId}); its references re-pointed`,
-        afterData: { sourceBankId: bankId, companyId: cid, repointed, accountNoCopied: d.copyAccountNo === true },
+        afterData: { sourceBankId: bankId, companyId: cid, repointed, accountNoCopied: d.copyAccountNo === true, ...run },
         companyId: cid,
         actor,
       });
@@ -345,7 +455,7 @@ async function executeDecision(conn, d, item, actor) {
       entityId: bankId,
       action: "BANK_OWNERSHIP_SPLIT",
       description: `Bank configuration ${src.bank_code || bankId} kept by company ${keep}; ${copies.length} company copy(ies)`,
-      afterData: { keepCompanyId: keep, copies: copies.map((c) => ({ companyId: c.companyId, bankId: c.bankId })) },
+      afterData: { keepCompanyId: keep, copies: copies.map((c) => ({ companyId: c.companyId, bankId: c.bankId })), ...run },
       companyId: keep,
       actor,
     });
@@ -361,7 +471,7 @@ async function executeDecision(conn, d, item, actor) {
         entityId: bankId,
         action: "BANK_OWNERSHIP_AMBIGUOUS",
         description: `Bank configuration ${item.bankCode || bankId} left unassigned: no direct references; GL activity from companies ${item.glActivityCompanyIds.join(", ") || "none"} is not ownership evidence`,
-        afterData: { glActivityCompanyIds: item.glActivityCompanyIds },
+        afterData: { glActivityCompanyIds: item.glActivityCompanyIds, ...run },
         companyId: null,
         actor,
       });
@@ -379,7 +489,20 @@ async function executeDecision(conn, d, item, actor) {
 // Every decision is validated BEFORE anything runs; one invalid decision
 // refuses the whole plan (nothing changes). Then each bank is executed in its
 // own transaction (restartable: re-running skips what is already done).
-async function apply(db, plan, { dryRun = true, actor = "bankOwnership-tool" } = {}) {
+//
+// C2.5-2E additions:
+//   - refuses a LEGACY schema (inventory is allowed there; changes are not);
+//   - execution holds a MySQL named lock, so two runs cannot overlap
+//     (LOCK_NAME; a second run fails fast with RUN_LOCKED);
+//   - every execution has a runId: RUN_START / RUN_END audit rows, and the
+//     runId on every decision audit row - the run can be traced and undone
+//     from audit_logs alone;
+//   - `journal(event)` (optional) receives each step - no account numbers;
+//   - errors are reported with quoted literals removed (safeErrorMessage).
+const LOCK_NAME = "fs10_bank_ownership_apply";
+
+async function apply(db, plan, { dryRun = true, actor = "bankOwnership-tool", runId = null, journal = null, runContext = null } = {}) {
+  const note = (event, data = {}) => (journal ? journal({ at: new Date().toISOString(), runId, event, ...data }) : undefined);
   if (!plan || !Array.isArray(plan.decisions)) throw new Error("Plan must have a decisions array");
   const seen = new Set();
   for (const d of plan.decisions) {
@@ -389,6 +512,9 @@ async function apply(db, plan, { dryRun = true, actor = "bankOwnership-tool" } =
     seen.add(id);
   }
   const diagnosis = await diagnose(db);
+  if (diagnosis.schema.state !== "MIGRATED") {
+    throw new Error("bank_codes.company_id does not exist - run fs10_bank_company_ownership_migration.sql on this database first.");
+  }
   const byId = new Map(diagnosis.items.map((i) => [i.bankId, i]));
   const checks = [];
   for (const d of plan.decisions) {
@@ -398,38 +524,107 @@ async function apply(db, plan, { dryRun = true, actor = "bankOwnership-tool" } =
   const invalid = checks.filter((c) => !c.result.ok).map((c) => ({ bankId: Number(c.decision.bankId), action: c.decision.action, reason: c.result.reason }));
   const report = {
     dryRun,
-    valid: invalid.length === 0,
+    runId,
+    planSha256: planSha256(plan),
+    ownershipStateSha256: ownershipStateSha256(diagnosis),
+    schema: diagnosis.schema,
+    blockers: diagnosis.blockers,
+    // An unexpected unique index breaks every SPLIT, so it invalidates the
+    // whole plan; company-less references are refused per affected bank
+    // (validateDecision) and only reported here.
+    valid: invalid.length === 0 && !diagnosis.blockers.some((b) => b.type === "UNEXPECTED_UNIQUE_COA_INDEX"),
     invalid,
     toApply: checks.filter((c) => c.result.ok && !c.result.noop).map((c) => ({ bankId: c.item.bankId, action: c.decision.action })),
     noop: checks.filter((c) => c.result.ok && c.result.noop).map((c) => ({ bankId: c.item.bankId, action: c.decision.action })),
     applied: [],
   };
+  note("VALIDATED", { dryRun, valid: report.valid, invalid: report.invalid, blockers: report.blockers, toApply: report.toApply, noop: report.noop });
   if (!report.valid || dryRun) return report;
+  // Nothing left to do (a completed run re-executed): no lock, no run rows -
+  // a re-run changes nothing in the database, audit trail included.
+  if (!report.toApply.length) {
+    note("NOTHING_TO_APPLY");
+    return report;
+  }
 
-  for (const c of checks) {
-    if (c.result.noop) continue;
-    const conn = await db.getConnection();
-    try {
-      await conn.beginTransaction();
-      // Re-validate inside the transaction against the latest state.
-      const fresh = (await diagnose(conn)).items.find((i) => i.bankId === c.item.bankId);
-      const again = await validateDecision(conn, c.decision, fresh);
-      if (!again.ok) throw new Error(`bank ${c.item.bankId}: ${again.reason}`);
-      if (again.noop) {
-        await conn.rollback();
+  // Named lock on a dedicated connection for the whole execution.
+  const lockConn = await db.getConnection();
+  try {
+    const [[lock]] = await lockConn.query("SELECT GET_LOCK(?, 0) AS got", [LOCK_NAME]);
+    if (Number(lock.got) !== 1) {
+      report.error = { code: "RUN_LOCKED", message: "Another bank ownership run holds the lock; nothing was changed." };
+      note("RUN_LOCKED");
+      return report;
+    }
+    await audit(lockConn, {
+      entityId: null,
+      action: "BANK_OWNERSHIP_RUN_START",
+      description: `Bank ownership run ${runId || "(local)"} started: ${report.toApply.length} decision(s) to apply`,
+      afterData: { runId, planSha256: report.planSha256, ownershipStateSha256: report.ownershipStateSha256, toApply: report.toApply, ...(runContext || {}) },
+      companyId: null,
+      actor,
+    });
+    note("RUN_START", { planSha256: report.planSha256, ownershipStateSha256: report.ownershipStateSha256 });
+
+    for (const c of checks) {
+      if (c.result.noop) {
+        note("DECISION_NOOP", { bankId: c.item.bankId, action: c.decision.action });
         continue;
       }
-      report.applied.push(await executeDecision(conn, c.decision, fresh, actor));
-      await conn.commit();
-    } catch (err) {
-      await conn.rollback();
-      report.error = { bankId: c.item.bankId, message: err.message };
-      break;
-    } finally {
-      conn.release();
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+        // Re-validate inside the transaction against the latest state.
+        const fresh = (await diagnoseOn(conn)).items.find((i) => i.bankId === c.item.bankId);
+        const again = await validateDecision(conn, c.decision, fresh);
+        if (!again.ok) throw new Error(`bank ${c.item.bankId}: ${again.reason}`);
+        if (again.noop) {
+          await conn.rollback();
+          note("DECISION_NOOP", { bankId: c.item.bankId, action: c.decision.action });
+          continue;
+        }
+        const done = await executeDecision(conn, c.decision, fresh, actor, runId);
+        await conn.commit();
+        report.applied.push(done);
+        note("DECISION_APPLIED", { result: done });
+      } catch (err) {
+        await conn.rollback();
+        report.error = { bankId: c.item.bankId, code: err.code || "DECISION_FAILED", message: safeErrorMessage(err) };
+        note("DECISION_FAILED", { error: report.error });
+        break;
+      } finally {
+        conn.release();
+      }
     }
+    await audit(lockConn, {
+      entityId: null,
+      action: "BANK_OWNERSHIP_RUN_END",
+      description: `Bank ownership run ${runId || "(local)"} ${report.error ? "STOPPED on an error" : "completed"}: ${report.applied.length} applied`,
+      afterData: { runId, applied: report.applied.map((a) => ({ bankId: a.bankId, action: a.action })), error: report.error || null },
+      companyId: null,
+      actor,
+    });
+    note("RUN_END", { applied: report.applied.length, error: report.error || null });
+  } finally {
+    await lockConn.query("SELECT RELEASE_LOCK(?)", [LOCK_NAME]).catch(() => {});
+    lockConn.release();
   }
   return report;
 }
 
-module.exports = { RULE, ACTION, REFERENCE_TABLES, diagnose, buildPlan, apply };
+// Banks created by SPLIT in a given run (their ids are new, so they are
+// excluded when comparing the "outside the plan" fingerprint on resume).
+async function splitCopiesOfRun(db, runId) {
+  if (!runId) return [];
+  const [rows] = await db.query(
+    "SELECT entity_id AS id FROM audit_logs WHERE module = ? AND action = 'BANK_OWNERSHIP_SPLIT_COPY' AND JSON_UNQUOTE(JSON_EXTRACT(after_data, '$.runId')) = ?",
+    [AUDIT_MODULE, runId]
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+module.exports = {
+  RULE, ACTION, REFERENCE_TABLES, LOCK_NAME,
+  diagnose, schemaState, buildPlan, apply,
+  canonical, planSha256, ownershipStateSha256, splitCopiesOfRun, safeErrorMessage,
+};

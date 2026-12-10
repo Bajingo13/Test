@@ -125,6 +125,9 @@ async function resolvePaymentDetails(conn, body, { isPosting, companyId, user = 
     // Every caller resolves the document company first; a missing one is a
     // programming error, never "any company".
     if (!companyId) throw new Error("resolvePaymentDetails: companyId is required to validate a bank account");
+    // C2.5-2E: no bank use while this company's bank ownership is incomplete
+    // (409 BANKING_NOT_READY); a payment without a bank is unaffected.
+    await require("./bankingReadinessService").assertBankingReady(conn, companyId);
     let sql = "SELECT bc.id, bc.status FROM bank_codes bc WHERE bc.id = ? AND bc.company_id = ?";
     const params = [bankAccountId, companyId];
     if (user) {

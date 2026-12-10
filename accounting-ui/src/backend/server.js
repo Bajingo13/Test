@@ -67,6 +67,7 @@ const { assertVoucherNoUnique, handleVoucherDupError, normalizeVoucherNo } = req
 const { assertRequiredTransactionLines, assertRequiredQuotationLines } = require("./services/transactionLineValidation");
 const TransactionCurrencyService = require("./services/transactionCurrencyService");
 const PaymentDetails = require("./services/paymentDetailsService");
+const BankingReadiness = require("./services/bankingReadinessService"); // C2.5-2E
 const AgingReportService = require("./services/agingReportService");
 const AccountingPeriodService = require("./services/accountingPeriodService");
 const TaxEntryService = require("./services/taxEntryService");
@@ -5421,7 +5422,10 @@ app.post("/api/posting/post", authenticateToken, authorizePermission("POSTING", 
            FROM ${target.table} WHERE id IN (?)`,
           [draftIds]
         );
-        const incomplete = payRows.filter((r) => PaymentDetails.postingGaps(r).length).map((r) => r.id);
+        // C2.5-2E: while this company's bank ownership is incomplete, no
+        // bank-linked payment is posted (skipped and reported like a gap).
+        const bankingReady = (await BankingReadiness.companyReadiness(conn, companyId)).ready;
+        const incomplete = payRows.filter((r) => PaymentDetails.postingGaps(r).length || (r.bankAccountId && !bankingReady)).map((r) => r.id);
         draftIds = draftIds.filter((did) => !incomplete.includes(did));
         paymentBlockedCount += incomplete.length;
       }
@@ -11468,6 +11472,8 @@ const PORT = process.env.PORT || 8080;
 function startListening() {
   app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
+    // C2.5-2E: report (never fix) banking readiness; never blocks the boot.
+    BankingReadiness.bootSummary().then((line) => console.log(line)).catch((err) => console.error("[banking-readiness] check failed:", err.message));
     require("./jobs/recurringSchedulerJob").start();
     require("./jobs/importBatchCleanupJob").start(); // Phase 5A.1: expire abandoned import previews
   });

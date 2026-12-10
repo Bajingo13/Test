@@ -280,6 +280,7 @@ async function createSlip({ user, body }) {
   const input = parseSlipInput(body, { requireBank: true });
   const companyId = await resolveCompanyForNewSession(user, body.companyId);
   return withTransaction(async (conn) => {
+    await require("./bankingReadinessService").assertBankingReady(conn, companyId); // C2.5-2E
     await conn.execute("SELECT id FROM companies WHERE id = ? FOR UPDATE", [companyId]);
     const bank = await bankAccount(conn, input.bankAccountId, companyId);
     assertActiveBank(bank);
@@ -307,6 +308,7 @@ async function updateSlip({ user, slipId, body }) {
   const input = parseSlipInput(body, { requireBank: false });
   return withTransaction(async (conn) => {
     const slip = await loadSlip(conn, slipId, user, { lock: true });
+    await require("./bankingReadinessService").assertBankingReady(conn, slip.companyId); // C2.5-2E
     if (slip.status !== STATUS.DRAFT) throw new HttpError(409, `Deposit slip ${slip.depositNo} is ${slip.status} and can no longer be edited.`, "DEPOSIT_SLIP_NOT_EDITABLE");
     const before = await slipLines(conn, slip.id);
     const ctx = { companyId: slip.companyId, bankAccountId: slip.bankAccountId, depositDate: input.depositDate, slipId: slip.id };
@@ -330,6 +332,7 @@ async function updateSlip({ user, slipId, body }) {
 async function markDeposited({ user, slipId }) {
   return withTransaction(async (conn) => {
     const slip = await loadSlip(conn, slipId, user, { lock: true });
+    await require("./bankingReadinessService").assertBankingReady(conn, slip.companyId); // C2.5-2E
     if (slip.status !== STATUS.DRAFT) throw new HttpError(409, `Deposit slip ${slip.depositNo} is ${slip.status}.`, "DEPOSIT_SLIP_NOT_DRAFT");
     const lines = await slipLines(conn, slip.id);
     if (!lines.length) throw new HttpError(400, "Add at least one receipt before marking the slip deposited.", "DEPOSIT_SLIP_EMPTY");

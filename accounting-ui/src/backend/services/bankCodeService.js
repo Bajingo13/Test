@@ -213,6 +213,8 @@ function duplicateError(err) {
 
 async function createBankCode(user, body = {}, meta = {}, db = pool) {
   const cid = await resolveBankCompany(user, body.companyId, db);
+  // C2.5-2E: no new configurations while this company's ownership is incomplete
+  await require("./bankingReadinessService").assertBankingReady(db, cid);
   const data = {
     bankCode: cleanText(body.bankCode, "bankCode", "Bank code", { required: true }),
     bankName: cleanText(body.bankName, "bankName", "Bank name"),
@@ -439,6 +441,8 @@ async function previewSyncFromCoa(user, { companyId } = {}, db = pool) {
 
 async function applySyncFromCoa(user, { companyId } = {}, meta = {}, db = pool) {
   const cid = await resolveBankCompany(user, companyId, db);
+  // C2.5-2E: the sync never claims or works around unresolved ownership
+  await require("./bankingReadinessService").assertBankingReady(db, cid);
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();

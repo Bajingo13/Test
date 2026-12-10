@@ -106,6 +106,7 @@ function providedNumber(value) {
 // already-validated company, bank account and period plus the optional
 // settings. Returns { id, opening }.
 async function createSessionRecord(conn, { user, companyId, bankAccountId, periodStart, periodEnd, input = {}, auditPrefix = "" }) {
+  await require("./bankingReadinessService").assertBankingReady(conn, companyId); // C2.5-2E (REST and AI alike)
   await lockBankAccount(conn, bankAccountId, companyId);
   await assertNoOverlap(conn, { companyId, bankAccountId, periodStart, periodEnd });
   const opening = await resolveOpeningBalance(conn, { companyId, bankAccountId, periodStart });
