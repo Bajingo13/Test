@@ -23,4 +23,11 @@ module.exports = {
   // Maker-Checker Release 1: legacy suites post their own fixtures directly;
   // see the file for the (test-environment-only) separation-of-duties switch.
   setupFiles: ["<rootDir>/src/backend/__tests__/setup/postingSodLegacyBypass.js"],
+  // C2.5-2H: the full serial suite (~300 HTTP suites, each loading server.js)
+  // grew one in-band process past the 4 GB heap and aborted while writing the
+  // --json report. A worker whose heap exceeds this limit after a test file is
+  // replaced by a fresh one, so memory never accumulates. Coverage, order and
+  // seriality are unchanged: run serially with --maxWorkers=1 (test:integration),
+  // NOT --runInBand - Jest ignores this limit in band.
+  workerIdleMemoryLimit: "1536MB",
 };

@@ -1,5 +1,4 @@
 const { HttpError } = require("../lib/httpError");
-const { findPostedReversalJv } = require("./reversalService");
 
 // Phase 4D: reusable guards for Void / Reverse of a Posted document.
 // Every check runs inside the caller's transaction AFTER the caller has
@@ -50,8 +49,11 @@ async function lockDocumentForChange(conn, sql, params, module) {
 
 // A reversed document keeps status Posted (its reversing JV carries the
 // opposite entry). Voiding it as well would remove its effect a second time.
+// C2.5-2H: a LOCKING read, so a reversal committed after this transaction's
+// snapshot began is always seen (the header row lock already serializes Void
+// and Reverse; this keeps the check correct even if a caller reads first).
 async function assertNotReversed(conn, { module, companyId, id }) {
-  const existing = await findPostedReversalJv(conn, { companyId, module, originalId: Number(id) });
+  const existing = await findPostedReversalLocked(conn, { module, companyId, id });
   if (existing) {
     throw Object.assign(
       new HttpError(409, `This ${module} was already reversed by ${existing.voucherNo}, so it cannot also be voided.`, "TRANSACTION_ALREADY_REVERSED"),

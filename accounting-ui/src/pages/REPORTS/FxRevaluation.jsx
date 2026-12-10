@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createSingleFlight } from "../../utils/singleFlight.mjs";
 import "./TrialBalance.css";
 import "./FxRevaluation.css";
 import "../../components/RecurringTemplateModal.css";
@@ -27,6 +28,9 @@ export default function FxRevaluation() {
   const [revaluationDate, setRevaluationDate] = useState(new Date().toISOString().slice(0, 10));
   const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
+  // C2.5-2H: synchronous guard - a double-click on Reverse sends one request.
+  const reverseFlight = useRef(null);
+  if (!reverseFlight.current) reverseFlight.current = createSingleFlight();
   const [error, setError] = useState(null);
   const [session, setSession] = useState(null);
   const [items, setItems] = useState([]);
@@ -115,7 +119,12 @@ export default function FxRevaluation() {
     }
   }
 
-  async function doReverse() {
+  function doReverse() {
+    return reverseFlight.current.run(runReverse);
+  }
+
+  async function runReverse() {
+    if (posting) return;
     if (!window.confirm(`Reverse this posted FX revaluation for ${session.revaluation_date}? A reversing JV will be created; the original journal is never deleted.`)) return;
     setPosting(true);
     try {

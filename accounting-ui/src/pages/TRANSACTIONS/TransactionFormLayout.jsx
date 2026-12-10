@@ -52,6 +52,7 @@ import useTransactionCompanyScope, { TX_COMPANY_STORAGE } from "./useTransaction
 import TransactionCompanyPicker, { TransactionCompanyNote } from "./TransactionCompanyPicker";
 import { withCompanyParam, isStaleForCompany, companyLabel } from "./transactionCompany.mjs";
 import { EMPTY_JV_FILTERS, applyJvFilters, jvKpis } from "./jvWorkspace.mjs";
+import { createSingleFlight } from "../../utils/singleFlight.mjs";
 
 const CURRENCY_MODULE_KEY = "FILESETUP.CURRENCY_SETUP";
 
@@ -162,6 +163,9 @@ export default function TransactionFormLayout({
   const [showRecurringModal, setShowRecurringModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // C2.5-2H: synchronous guard - a same-tick double-click on Void / Reverse sends one request.
+  const cancelVoidFlight = useRef(null);
+  if (!cancelVoidFlight.current) cancelVoidFlight.current = createSingleFlight();
   // Phase 7K: APV/CV Cancel (Draft) / Void (Posted) reason modal.
   const [cancelVoidAction, setCancelVoidAction] = useState(null); // "cancel" | "void" | null
   const [cancelVoidReason, setCancelVoidReason] = useState("");
@@ -2042,7 +2046,11 @@ if (code === "OR" || code === "CV") {
     return { res, data };
   }
 
-  async function submitCancelVoid() {
+  function submitCancelVoid() {
+    return cancelVoidFlight.current.run(runCancelVoid);
+  }
+
+  async function runCancelVoid() {
     // Double-submit / double-click guard: `deleting` is already the button's
     // disabled flag, but bail here too so a fast second invocation can never
     // fire a second request (Phase 7K.1 §11).

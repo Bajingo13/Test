@@ -3652,7 +3652,12 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
   } catch (err) {
     await conn.rollback();
     console.error("VOID APV ERROR:", err);
-    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to void APV", ...(err.statusCode && err.code ? { code: err.code } : {}) });
+    res.status(err.statusCode || 500).json({
+      message: err.statusCode ? err.message : "Failed to void APV",
+      ...(err.statusCode && err.code ? { code: err.code } : {}),
+      // C2.5-2H: an already-reversed refusal names its reversing JV (as Reverse and the JV / PCV / memo routes do)
+      ...(err.statusCode && err.reversalVoucher ? { reversalJvId: err.reversalJvId, reversalVoucher: err.reversalVoucher } : {}),
+    });
   } finally {
     conn.release();
   }
@@ -3827,7 +3832,8 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
       return res.status(409).json({ message: "Only a Posted APV can be reversed.", code: "TRANSACTION_NOT_POSTED" });
     }
     await PostingControl.assertCanReverse(conn, { module: "APV", id, user: req.user }); // Maker-Checker R1
-    const existing = await findPostedReversalJv(conn, { companyId, module: "APV", originalId: Number(id) });
+    // C2.5-2H: a LOCKING read (not the transaction snapshot), like the JV / PCV / memo paths.
+    const existing = await ReversalGuard.findPostedReversalLocked(conn, { module: "APV", companyId, id: Number(id) });
     if (existing) {
       await conn.rollback();
       return res.status(409).json({
@@ -6405,7 +6411,12 @@ app.post("/api/cv/:id/void", authenticateToken, authorizePermission("TRANSACTION
   } catch (err) {
     await conn.rollback();
     console.error("VOID CV ERROR:", err);
-    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to void CV", ...(err.statusCode && err.code ? { code: err.code } : {}) });
+    res.status(err.statusCode || 500).json({
+      message: err.statusCode ? err.message : "Failed to void CV",
+      ...(err.statusCode && err.code ? { code: err.code } : {}),
+      // C2.5-2H: an already-reversed refusal names its reversing JV (as Reverse and the JV / PCV / memo routes do)
+      ...(err.statusCode && err.reversalVoucher ? { reversalJvId: err.reversalJvId, reversalVoucher: err.reversalVoucher } : {}),
+    });
   } finally {
     conn.release();
   }
@@ -6440,7 +6451,8 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
       return res.status(409).json({ message: "Only a Posted CV can be reversed.", code: "TRANSACTION_NOT_POSTED" });
     }
     await PostingControl.assertCanReverse(conn, { module: "CV", id, user: req.user }); // Maker-Checker R1
-    const existing = await findPostedReversalJv(conn, { companyId, module: "CV", originalId: Number(id) });
+    // C2.5-2H: a LOCKING read (not the transaction snapshot), like the JV / PCV / memo paths.
+    const existing = await ReversalGuard.findPostedReversalLocked(conn, { module: "CV", companyId, id: Number(id) });
     if (existing) {
       await conn.rollback();
       return res.status(409).json({

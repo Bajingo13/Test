@@ -6,7 +6,7 @@
     "preview": "vite preview",
     "start": "node src/backend/server.js",
     "test": "cross-env NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest",
-    "test:integration": "cross-env NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test:integration": "cross-env NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --maxWorkers=1",
     "db:migrate:dev": "cross-env NODE_ENV=development node src/backend/scripts/migrate.js",
     "db:migrate:test": "cross-env NODE_ENV=test node src/backend/scripts/migrate.js",
     "db:test:reset": "cross-env NODE_ENV=test node src/backend/scripts/dbTestReset.js",
