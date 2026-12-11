@@ -76,6 +76,9 @@ function checksum(text) {
 }
 
 async function runMigrations({ logger = console } = {}) {
+  // C2.5-2K: migrations need an explicitly identified environment; production
+  // only on the platform or with the separate local migration confirmation.
+  require("../config/runtimeGuard").assertMigrationsAllowed();
   const config = resolveDatabaseConfig();
   logger.log("[migrate] target:", JSON.stringify(describeSafely(config)));
 

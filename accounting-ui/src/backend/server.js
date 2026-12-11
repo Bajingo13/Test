@@ -1,4 +1,7 @@
-require("dotenv").config({ path: require("path").join(__dirname, ".env") });
+// C2.5-2K: refuse to start off the deployment platform unless NODE_ENV is set
+// explicitly (never an implicit production), then load only that mode's .env
+// files - BEFORE anything below can open a database connection.
+require("./config/runtimeGuard").prepareEnvironment(__dirname);
 
 const path = require("path");
 const fs = require("fs");

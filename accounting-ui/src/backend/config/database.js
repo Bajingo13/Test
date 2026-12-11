@@ -25,9 +25,13 @@
 // working deployment. Local development and test scripts are required to
 // set NODE_ENV explicitly (npm scripts do this - see package.json).
 
+// C2.5-2K: also every Railway private-network host and Railway's default
+// database name (used by the Demo, ALAS, ASTREABLUE INC. and UAT instances) -
+// a development or test run never targets any hosted database.
 const KNOWN_PRODUCTION_HOSTS = ["reseau.proxy.rlwy.net"];
-const KNOWN_PRODUCTION_HOST_SUFFIXES = [".rlwy.net"];
-const KNOWN_PRODUCTION_DATABASE_NAMES = ["accounting_system"];
+const KNOWN_PRODUCTION_HOST_SUFFIXES = [".rlwy.net", ".railway.internal"];
+const KNOWN_PRODUCTION_DATABASE_NAMES = ["accounting_system", "railway"];
+const { assertSafeRuntime } = require("./runtimeGuard");
 
 function isKnownProductionHost(host) {
   if (!host) return false;
@@ -113,7 +117,8 @@ function buildNonProductionConfig(prefix, environment) {
 
   if (isKnownProductionHost(parsed.host) || isKnownProductionDatabaseName(parsed.database)) {
     throw new Error(
-      `${urlVarName} resolves to a known production database (host: ${parsed.host}, database: ${parsed.database}). ` +
+      // C2.5-2K: sanitized - the message never repeats the host or database name
+      `${urlVarName} (or the ${prefix}_MYSQL_* variables) resolves to a hosted / production database. ` +
         `Refusing to run ${environment} against production.`
     );
   }
@@ -133,6 +138,9 @@ function buildNonProductionConfig(prefix, environment) {
 function resolveDatabaseConfig(nodeEnv = process.env.NODE_ENV) {
   if (nodeEnv === "test") return buildNonProductionConfig("TEST", "test");
   if (nodeEnv === "development") return buildNonProductionConfig("DEV", "development");
+  // C2.5-2K: production is only ever selected on the deployment platform or
+  // by an explicitly authorized operation (throws EnvironmentRefusedError).
+  assertSafeRuntime({ ...process.env, NODE_ENV: nodeEnv });
   return buildProductionConfig();
 }
 

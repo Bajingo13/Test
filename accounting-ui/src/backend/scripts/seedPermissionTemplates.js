@@ -3,7 +3,9 @@
 // (idempotent - INSERT IGNORE against the template_id+permission_id
 // unique key, safe to re-run). Uses module_key/action matching rather
 // than hardcoded IDs since permission IDs aren't stable across environments.
-require("dotenv").config();
+// C2.5-2K: guarded, mode-specific env loading (was dotenv.config() from the
+// current directory, which could pick up a production .env).
+require("../config/runtimeGuard").prepareEnvironment(require("path").join(__dirname, ".."));
 const pool = require("../db");
 
 // Each entry: { template: name, match: (p) => boolean } - p is a row from

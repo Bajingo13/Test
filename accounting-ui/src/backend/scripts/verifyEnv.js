@@ -10,14 +10,15 @@
 // or: npm run db:verify-env
 
 const path = require("path");
-const dotenv = require("dotenv");
-
 const nodeEnv = process.env.NODE_ENV;
-if (nodeEnv === "test" || nodeEnv === "development") {
-  dotenv.config({ path: path.join(__dirname, "..", `.env.${nodeEnv}.local`) });
-  dotenv.config({ path: path.join(__dirname, "..", `.env.${nodeEnv}`) });
-} else {
-  dotenv.config({ path: path.join(__dirname, "..", ".env") });
+// C2.5-2K: same guard as the server - an unset / unknown NODE_ENV (or an
+// unauthorized production) is reported and refused; no .env file is read.
+try {
+  require("../config/runtimeGuard").prepareEnvironment(path.join(__dirname, ".."));
+} catch (err) {
+  console.log("NODE_ENV:", JSON.stringify(nodeEnv));
+  console.log("REFUSED:", err.message);
+  process.exit(1);
 }
 
 const { resolveDatabaseConfig, describeSafely } = require("../config/database");
