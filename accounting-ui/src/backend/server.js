@@ -3426,6 +3426,21 @@ app.post("/api/apv/:id/void", authenticateToken, authorizePermission("TRANSACTIO
       await conn.rollback();
       return res.status(409).json({ message: "Only a Posted APV can be voided. Cancel the Draft instead.", code: "TRANSACTION_NOT_POSTED" });
     }
+    // HOTFIX double-reversal P0: a reversed APV stays Posted (its reversing JV
+    // carries the opposite entry). Voiding it as well would remove its effect a
+    // second time. Locking read, taken under this APV's row lock, so a reversal
+    // committed while this request waited is always seen.
+    const [hotfixRev] = await conn.execute(
+      "SELECT id, voucher_no AS voucherNo FROM jv_headers WHERE company_id = ? AND source_module = 'APV_REVERSAL' AND source_reference_id = ? AND UPPER(status) = 'POSTED' ORDER BY id LIMIT 1 FOR SHARE",
+      [companyId, Number(id)]
+    );
+    if (hotfixRev.length) {
+      await conn.rollback();
+      return res.status(409).json({
+        message: `This APV was already reversed by ${hotfixRev[0].voucherNo}, so it cannot also be voided.`,
+        code: "TRANSACTION_ALREADY_REVERSED", reversalJvId: hotfixRev[0].id, reversalVoucher: hotfixRev[0].voucherNo,
+      });
+    }
 
     // APV settlement protection - do NOT cascade-void the CV.
     const [[appRow]] = await conn.execute(
@@ -3598,7 +3613,12 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
       await conn.rollback();
       return res.status(409).json({ message: "Only a Posted APV can be reversed.", code: "TRANSACTION_NOT_POSTED" });
     }
-    const existing = await findPostedReversalJv(conn, { companyId, module: "APV", originalId: Number(id) });
+    // HOTFIX double-reversal P0: locking read (not the transaction snapshot).
+    const [hotfixExisting] = await conn.execute(
+      "SELECT id, voucher_no AS voucherNo FROM jv_headers WHERE company_id = ? AND source_module = 'APV_REVERSAL' AND source_reference_id = ? AND UPPER(status) = 'POSTED' ORDER BY id LIMIT 1 FOR SHARE",
+      [companyId, Number(id)]
+    );
+    const existing = hotfixExisting[0] || null;
     if (existing) {
       await conn.rollback();
       return res.status(409).json({
@@ -6109,6 +6129,21 @@ app.post("/api/cv/:id/void", authenticateToken, authorizePermission("TRANSACTION
       await conn.rollback();
       return res.status(409).json({ message: "Only a Posted CV can be voided. Cancel the Draft instead.", code: "TRANSACTION_NOT_POSTED" });
     }
+    // HOTFIX double-reversal P0: a reversed CV stays Posted (its reversing JV
+    // carries the opposite entry). Voiding it as well would remove its effect a
+    // second time. Locking read, taken under this CV's row lock, so a reversal
+    // committed while this request waited is always seen.
+    const [hotfixRev] = await conn.execute(
+      "SELECT id, voucher_no AS voucherNo FROM jv_headers WHERE company_id = ? AND source_module = 'CV_REVERSAL' AND source_reference_id = ? AND UPPER(status) = 'POSTED' ORDER BY id LIMIT 1 FOR SHARE",
+      [companyId, Number(id)]
+    );
+    if (hotfixRev.length) {
+      await conn.rollback();
+      return res.status(409).json({
+        message: `This CV was already reversed by ${hotfixRev[0].voucherNo}, so it cannot also be voided.`,
+        code: "TRANSACTION_ALREADY_REVERSED", reversalJvId: hotfixRev[0].id, reversalVoucher: hotfixRev[0].voucherNo,
+      });
+    }
 
     const dateISO = AccountingPeriodService.toDateOnly(rows[0].transaction_date);
     await assertVoidPeriodOrReversalRequired(conn, { companyId, transactionDate: dateISO, user: req.user });
@@ -6162,7 +6197,12 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
       await conn.rollback();
       return res.status(409).json({ message: "Only a Posted CV can be reversed.", code: "TRANSACTION_NOT_POSTED" });
     }
-    const existing = await findPostedReversalJv(conn, { companyId, module: "CV", originalId: Number(id) });
+    // HOTFIX double-reversal P0: locking read (not the transaction snapshot).
+    const [hotfixExisting] = await conn.execute(
+      "SELECT id, voucher_no AS voucherNo FROM jv_headers WHERE company_id = ? AND source_module = 'CV_REVERSAL' AND source_reference_id = ? AND UPPER(status) = 'POSTED' ORDER BY id LIMIT 1 FOR SHARE",
+      [companyId, Number(id)]
+    );
+    const existing = hotfixExisting[0] || null;
     if (existing) {
       await conn.rollback();
       return res.status(409).json({
