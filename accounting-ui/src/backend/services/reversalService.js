@@ -82,8 +82,48 @@ function buildReversalTaxEntry(origEntry, reversalLineId) {
   };
 }
 
-function reversalVoucherNo(module, originalVoucherNo) {
-  return `JV-REV-${module}-${originalVoucherNo || ""}`;
+// C2.5-2I: reversal voucher numbers.
+//
+// The reversing JV is LINKED to its original by source_module +
+// source_reference_id (never by this number); the number only has to be
+// readable and unique, and the database guarantees uniqueness with
+// jv_headers UNIQUE (company_id, voucher_no).
+//
+//   JV-REV-<CODE>-<original voucher>    the original's own number fits: unchanged
+//                                       format (unique because the original's
+//                                       number is unique per company and module).
+//   JV-REVID-<CODE>-<original id>[-<start of the voucher>]
+//                                       the original's number is blank (a CV may
+//                                       be posted without one) or too long. The
+//                                       row id makes it unique; the voucher text
+//                                       is only a readable hint and may be cut.
+//
+// The two namespaces never overlap ("JV-REV-" vs "JV-REVID-" differ at the
+// 7th character). Manual JVs cannot use either prefix (voucherNumberService.
+// assertNotReservedJvVoucherNo), so a generated number cannot collide with a
+// user's. An unsafe number is refused BEFORE any write.
+const JV_VOUCHER_NO_MAX = 100; // jv_headers.voucher_no VARCHAR(100)
+const chars = (v) => Array.from(v); // MySQL counts characters (code points), not UTF-16 units
+
+// byId: always the id-based form (used when the readable number is already
+// held by an unrelated historical JV).
+function reversalVoucherNo(module, originalVoucherNo, originalId, { byId = false } = {}) {
+  const raw = originalVoucherNo == null ? "" : String(originalVoucherNo);
+  const named = `JV-REV-${module}-${raw}`;
+  if (!byId && raw.trim() && chars(named).length <= JV_VOUCHER_NO_MAX) return named;
+
+  const id = Number(originalId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new HttpError(500, "A reversal number could not be generated for this document. Nothing was changed.", "REVERSAL_NUMBER_UNAVAILABLE");
+  }
+  const base = `JV-REVID-${module}-${id}`;
+  const hint = chars(raw.trim());
+  const room = JV_VOUCHER_NO_MAX - chars(base).length - 1;
+  const out = hint.length && room > 0 ? `${base}-${hint.slice(0, room).join("").trimEnd()}` : base;
+  if (chars(out).length > JV_VOUCHER_NO_MAX) {
+    throw new HttpError(500, "A reversal number could not be generated for this document. Nothing was changed.", "REVERSAL_NUMBER_UNAVAILABLE");
+  }
+  return out;
 }
 
 module.exports = {
@@ -92,4 +132,5 @@ module.exports = {
   buildReversalLine,
   buildReversalTaxEntry,
   reversalVoucherNo,
+  JV_VOUCHER_NO_MAX,
 };

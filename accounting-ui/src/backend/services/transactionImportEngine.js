@@ -48,7 +48,7 @@ const { logAudit } = require("../lib/audit");
 const CurrencyService = require("./currencyService");
 const AccountingPeriodService = require("./accountingPeriodService");
 const TxBranch = require("./transactionBranchEnforcement");
-const { normalizeVoucherNo } = require("./voucherNumberService");
+const { normalizeVoucherNo, reservedJvVoucherPrefix } = require("./voucherNumberService");
 const FileSafety = require("./importFileSafety");
 
 const TEMPLATE_VERSION = "1.0";
@@ -364,6 +364,7 @@ function createImporter(def) {
       if (!voucherNo) err(LABEL.voucherNo, "Voucher No is required.");
       else if (voucherNo.length > MAX_LEN.voucherNo) err(LABEL.voucherNo, `Voucher No is longer than ${MAX_LEN.voucherNo} characters.`);
       else if (key.startsWith("EXAMPLE-")) err(LABEL.voucherNo, `${voucherNo} is the template's example - delete the example rows before importing.`);
+      else if (DOCUMENT_TYPE === "JV" && reservedJvVoucherPrefix(voucherNo)) err(LABEL.voucherNo, `Voucher numbers starting with ${reservedJvVoucherPrefix(voucherNo)} are reserved for system reversing entries. Choose another voucher number.`); // C2.5-2I
 
       let doc = key ? byKey.get(key) : null;
       if (doc && lastKey !== key) {

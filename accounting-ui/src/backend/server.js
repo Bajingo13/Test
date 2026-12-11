@@ -63,7 +63,7 @@ const EwtLibraryService = require("./services/ewtLibraryService");
 const CurrencyService = require("./services/currencyService");
 const { postedOnlySql } = require("./services/reportRecognitionService");
 const OutputVatReportService = require("./services/outputVatReportService");
-const { assertVoucherNoUnique, handleVoucherDupError, normalizeVoucherNo } = require("./services/voucherNumberService");
+const { assertVoucherNoUnique, handleVoucherDupError, normalizeVoucherNo, assertNotReservedJvVoucherNo } = require("./services/voucherNumberService");
 const { assertRequiredTransactionLines, assertRequiredQuotationLines } = require("./services/transactionLineValidation");
 const TransactionCurrencyService = require("./services/transactionCurrencyService");
 const PaymentDetails = require("./services/paymentDetailsService");
@@ -3693,7 +3693,8 @@ async function performReversal(conn, { module, companyId, original, reason, user
   const { lineTable, fkCol } = cfg;
   const sourceModule = REVERSAL_SOURCE_MODULE[module];
   const code = voucherModule || module;
-  const label = `Reversal of ${code} ${original.voucher_no}`;
+  // C2.5-2I: a document posted without a number is named by its id (was "Reversal of CV null")
+  const label = `Reversal of ${code} ${String(original.voucher_no ?? "").trim() ? original.voucher_no : `#${original.id}`}`;
   const snapshotType = docType || cfg.snapshotType;
   const taxType = docType || cfg.taxType;
 
@@ -3728,7 +3729,28 @@ async function performReversal(conn, { module, companyId, original, reason, user
     }
   }
 
-  const revVoucherNo = reversalVoucherNo(code, original.voucher_no);
+  // C2.5-2I: blank / long numbers -> id-based (reversalService). A locking read
+  // of the number's current holder: this document's own reversing JV means it
+  // is already reversed; any other JV holding it (a historical manual JV made
+  // before the prefixes were reserved) moves this reversal to the id-based
+  // number. A concurrent reversal of the same document still collides on the
+  // same number (the unique key stays the backstop) because its uncommitted
+  // row is waited for, not skipped.
+  let revVoucherNo = reversalVoucherNo(code, original.voucher_no, original.id);
+  const [holders] = await conn.execute(
+    "SELECT id, voucher_no AS voucherNo, source_module AS sourceModule, source_reference_id AS sourceId FROM jv_headers WHERE company_id = ? AND voucher_no = ? LIMIT 1 FOR SHARE",
+    [companyId, revVoucherNo]
+  );
+  if (holders[0]) {
+    const h = holders[0];
+    if (h.sourceModule === sourceModule && Number(h.sourceId) === Number(original.id)) {
+      throw Object.assign(
+        new HttpError(409, `This ${code} was already reversed by ${h.voucherNo}.`, "TRANSACTION_ALREADY_REVERSED"),
+        { reversalJvId: h.id, reversalVoucher: h.voucherNo }
+      );
+    }
+    revVoucherNo = reversalVoucherNo(code, original.voucher_no, original.id, { byId: true });
+  }
   await assertVoucherNoUnique(conn, { module: "JV", companyId, voucherNo: revVoucherNo });
 
   const [hdr] = await conn.execute(
@@ -3879,7 +3901,11 @@ app.post("/api/apv/:id/reverse", authenticateToken, authorizePermission("TRANSAC
     await conn.rollback();
     console.error("REVERSE APV ERROR:", err);
     if (handleVoucherDupError(err, res)) return;
-    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to reverse APV", ...(err.statusCode && err.code ? { code: err.code } : {}) });
+    res.status(err.statusCode || 500).json({
+      message: err.statusCode ? err.message : "Failed to reverse APV",
+      ...(err.statusCode && err.code ? { code: err.code } : {}),
+      ...(err.statusCode && err.reversalVoucher ? { reversalJvId: err.reversalJvId, reversalVoucher: err.reversalVoucher } : {}), // C2.5-2I
+    });
   } finally {
     conn.release();
   }
@@ -6491,7 +6517,11 @@ app.post("/api/cv/:id/reverse", authenticateToken, authorizePermission("TRANSACT
     await conn.rollback();
     console.error("REVERSE CV ERROR:", err);
     if (handleVoucherDupError(err, res)) return;
-    res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Failed to reverse CV", ...(err.statusCode && err.code ? { code: err.code } : {}) });
+    res.status(err.statusCode || 500).json({
+      message: err.statusCode ? err.message : "Failed to reverse CV",
+      ...(err.statusCode && err.code ? { code: err.code } : {}),
+      ...(err.statusCode && err.reversalVoucher ? { reversalJvId: err.reversalJvId, reversalVoucher: err.reversalVoucher } : {}), // C2.5-2I
+    });
   } finally {
     conn.release();
   }
@@ -6564,6 +6594,7 @@ app.post("/api/jv", authenticateToken, authorizePermission("TRANSACTIONS.JV", "C
 
     const companyId = await CurrencyService.resolveCompanyIdForWrite(req.user, currency?.companyId);
     const txBranchId = await TxBranch.prepareCreate(conn, req.user, { companyId, body: req.body, partyIds: [] }); // Phase C-1
+    assertNotReservedJvVoucherNo(voucherNo); // C2.5-2I: reversal number prefixes are system-only
     await assertVoucherNoUnique(conn, { module: "JV", companyId, voucherNo });
     await AccountingPeriodService.assertPeriodOpen({ companyId, transactionDate, operation: "CREATE", user: req.user }, conn);
     const currencyResult = await TransactionCurrencyService.resolveTransactionCurrency({
@@ -6777,13 +6808,15 @@ app.put("/api/jv/:id", authenticateToken, authorizePermission("TRANSACTIONS.JV",
     await assertVoucherNoUnique(conn, { module: "JV", companyId, voucherNo, excludeId: id });
 
     const [existing] = await conn.execute(
-      "SELECT status, posted_by, posted_at, company_id AS companyId, transaction_date AS transactionDate FROM jv_headers WHERE id = ?",
+      "SELECT status, posted_by, posted_at, company_id AS companyId, transaction_date AS transactionDate, voucher_no AS voucherNo FROM jv_headers WHERE id = ?",
       [id]
     );
 
     if (existing.length === 0 || existing[0].companyId !== companyId) {
       return res.status(404).json({ message: "JV not found" });
     }
+    // C2.5-2I: a JV may not be renamed into a reversal number prefix (a legacy JV keeps its own number)
+    assertNotReservedJvVoucherNo(voucherNo, { storedVoucherNo: existing[0].voucherNo });
 
     const preparedFor = req.body.preparedFor || supplierName || customerName || "";
     const finalStatus = status || "Draft";

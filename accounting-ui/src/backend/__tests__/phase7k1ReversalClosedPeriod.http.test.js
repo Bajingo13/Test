@@ -2,6 +2,7 @@ const request = require("supertest");
 const bcrypt = require("bcryptjs");
 const app = require("../server");
 const pool = require("../db");
+const { reversalVoucherNo } = require("../services/reversalService");
 const { assertNotProductionDatabase } = require("../lib/testDatabaseGuard");
 const CurrencyService = require("../services/currencyService");
 const AccountingPeriodService = require("../services/accountingPeriodService");
@@ -297,11 +298,15 @@ describe("Phase 7K.1 - APV reversal basics", () => {
   test("reversal voucher goes through Phase 7G uniqueness (collision -> 409)", async () => {
     const { res, voucherNo } = await createApv({ gross: 640 });
     const apvId = res.body.id;
-    // plant a JV with the deterministic reversal voucher name
-    await pool.query(
-      "INSERT INTO jv_headers (company_id, voucher_no, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 1, 1, 'Draft')",
-      [CO, `JV-REV-APV-${voucherNo}`, "2026-09-02"]
-    );
+    // plant JVs holding BOTH deterministic reversal numbers (C2.5-2I: an
+    // unrelated JV holding only the readable number moves the reversal to the
+    // id-based number, so a true collision needs both taken)
+    for (const vno of [`JV-REV-APV-${voucherNo}`, reversalVoucherNo("APV", voucherNo, apvId, { byId: true })]) {
+      await pool.query(
+        "INSERT INTO jv_headers (company_id, voucher_no, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 1, 1, 'Draft')",
+        [CO, vno, "2026-09-02"]
+      );
+    }
     const r = await reverseApv(apvId);
     expect(r.status).toBe(409);
     expect(r.body.code).toBe("DUPLICATE_VOUCHER_NO");
@@ -724,10 +729,13 @@ describe("Phase 7K.1 - forced atomicity after settlement unwind", () => {
 
     // plant the deterministic reversal voucher so assertVoucherNoUnique inside
     // performReversal fails AFTER unwindCvApplications has already run.
-    await pool.query(
-      "INSERT INTO jv_headers (company_id, voucher_no, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 1, 1, 'Draft')",
-      [CO, `JV-REV-CV-${cvVno}`, "2026-09-02"]
-    );
+    // (C2.5-2I: both the readable and the id-based number must be taken)
+    for (const vno of [`JV-REV-CV-${cvVno}`, reversalVoucherNo("CV", cvVno, cvId, { byId: true })]) {
+      await pool.query(
+        "INSERT INTO jv_headers (company_id, voucher_no, transaction_date, total_debit, total_credit, status) VALUES (?, ?, ?, 1, 1, 'Draft')",
+        [CO, vno, "2026-09-02"]
+      );
+    }
 
     const rc = await reverseCv(cvId);
     expect(rc.status).toBe(409);

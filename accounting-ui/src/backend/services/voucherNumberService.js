@@ -93,4 +93,36 @@ function handleVoucherDupError(err, res) {
   return false;
 }
 
-module.exports = { assertVoucherNoUnique, handleVoucherDupError, normalizeVoucherNo, MODULE_TABLE };
+// C2.5-2I: number prefixes the system uses for reversing JVs. A manually
+// entered (or imported) JV must not use them, or it could take the number a
+// later reversal needs. jv_headers.voucher_no compares with
+// utf8mb4_0900_ai_ci (case-, accent- and width-insensitive), so the check
+// folds the same way (NFKD, combining marks removed, upper case).
+const RESERVED_JV_VOUCHER_PREFIXES = ["JV-REV-", "JV-REVID-", "JV-FXR-REV-"];
+function foldForCompare(v) {
+  return String(v).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+}
+function reservedJvVoucherPrefix(voucherNo) {
+  const v = normalizeVoucherNo(voucherNo);
+  if (!v) return null;
+  const f = foldForCompare(v);
+  return RESERVED_JV_VOUCHER_PREFIXES.find((p) => f.startsWith(p)) || null;
+}
+// storedVoucherNo: the JV's current number on an edit - a legacy Draft that
+// already carries such a number may keep it (it is only refused when set or
+// changed to a reserved number). Reading and reporting are never affected.
+function assertNotReservedJvVoucherNo(voucherNo, { storedVoucherNo = null } = {}) {
+  const prefix = reservedJvVoucherPrefix(voucherNo);
+  if (!prefix) return;
+  if (storedVoucherNo != null && normalizeVoucherNo(storedVoucherNo) === normalizeVoucherNo(voucherNo)) return;
+  throw new HttpError(
+    400,
+    `Voucher numbers starting with ${prefix} are reserved for system reversing entries. Choose another voucher number.`,
+    "RESERVED_VOUCHER_NUMBER"
+  );
+}
+
+module.exports = {
+  assertVoucherNoUnique, handleVoucherDupError, normalizeVoucherNo, MODULE_TABLE,
+  RESERVED_JV_VOUCHER_PREFIXES, reservedJvVoucherPrefix, assertNotReservedJvVoucherNo,
+};
