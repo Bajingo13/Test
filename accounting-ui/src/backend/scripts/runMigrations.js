@@ -210,7 +210,8 @@ async function inspectMigrations({ logger = console, timeoutMs = Number(process.
     for (const f of MIGRATION_ORDER) {
       if (!byName.has(f)) continue;
       const p = resolveMigrationPath(f);
-      if (p && byName.get(f) !== checksum(fs.readFileSync(p, "utf8"))) checksumMismatch.push(f);
+      // a recorded migration whose file is missing from this deployment cannot be verified: count it as a mismatch (fail closed)
+      if (!p || byName.get(f) !== checksum(fs.readFileSync(p, "utf8"))) checksumMismatch.push(f);
     }
     const report = { target: describeSafely(config), ledgerExists, expected: MIGRATION_ORDER.length, recorded: recorded.length, pending, unexpected, checksumMismatch };
     logger.log(

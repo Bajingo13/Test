@@ -1,18 +1,27 @@
-# C2.5-2W protected release gate for ASTREABLUE (Railway "Accounting System").
+# ASTREABLUE protected release gate (C2.5-2W, hardened C2.5-3D).
 #
-# Production auto-deploys from `main`. This workflow is meant to be a REQUIRED
-# status check on `main` (branch protection) and Railway's "Wait for CI" must be
-# enabled on the production service, so a push to `main` deploys only after
-# every job below succeeded. Enabling either is a configuration change that
-# needs the owner's authorization - this file alone changes nothing.
+# Production (Railway "Accounting System") auto-deploys from `main`. Intended
+# configuration (owner-authorized GitHub/Railway settings, NOT done by this file):
+#   - ruleset on main: pull request required, status check `release-gate`
+#     required (source: GitHub Actions), branch up to date, no force push, no
+#     deletion, no bypass; CODEOWNERS review for the paths in .github/CODEOWNERS;
+#   - GitHub Environment `release-controls` with required reviewers;
+#   - Railway "Wait for CI" on the production trigger, so a push to `main`
+#     deploys only when this workflow succeeded on that exact commit.
 #
-# A failed, cancelled or incomplete run can never approve a release: the final
-# `release-gate` job depends on every check and fails unless all succeeded.
-# Security: no secrets are used here; the token is read-only (contents: read);
-# pull requests from forks get no secrets at all. A pull request runs ITS OWN
-# copy of this file, so changes to the workflow, release scripts, baseline or
-# migration runner need the 'release-controls-change' / 'baseline-change' label
-# AND required code-owner review (branch protection) - see controls-guard.
+# Trust model:
+#   pull_request  untrusted code. No secrets, read-only token. The controls guard
+#                 runs from the BASE commit's scripts and policy. Changes to
+#                 controls / migrations / the test baseline need a per-run
+#                 approval in Environment `release-controls` (no labels).
+#   push (main)   the guard requires the commit to be the merge result of a PR
+#                 whose head has the identical tree and a successful release-gate
+#                 (+ controls approval when controls changed). Direct pushes and
+#                 migration releases fail, so "Wait for CI" never deploys them.
+# A pull_request workflow always runs the PROPOSED copy of this file: code
+# cannot stop a PR from editing it. Required independent review (CODEOWNERS)
+# on .github/ is what protects this file - see GITHUB-PROTECTION-REQUIREMENTS.md.
+# pull_request_target is deliberately NOT used.
 name: release-gate
 
 on:
@@ -26,8 +35,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-gate-${{ github.ref }}
+  group: release-gate-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  GUARD: accounting-ui/src/backend/scripts/release/releaseGuard.js
 
 jobs:
   backend-tests:
@@ -61,10 +73,11 @@ jobs:
       HMAC_SECRET: ci-only-test-hmac
       AI_PROVIDER: mock
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0 # the migration-diff tests read published history
-      - uses: actions/setup-node@v4
+          fetch-depth: 0 # the migration-diff and guard tests read published history
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: npm
@@ -81,8 +94,8 @@ jobs:
           DEV_MYSQL_DATABASE: astrea_ci_test
       - name: Run the backend regression (report written even on failure)
         run: npx jest --runInBand --forceExit --ci --json --outputFile=jest-report.json || true
-      - name: Gate the result (known-baseline allowlist, minimum test count, no crashed suites)
-        run: node src/backend/scripts/release/checkJestResults.js jest-report.json --baseline src/backend/scripts/release/test-baseline.json --min-tests "$(node -p "require('./src/backend/scripts/release/test-baseline.json').minTests")"
+      - name: Gate the result (known-baseline allowlist, minimum test count from the policy file, no crashed suites)
+        run: node src/backend/scripts/release/checkJestResults.js jest-report.json --baseline src/backend/scripts/release/test-baseline.json
 
   frontend-build:
     name: frontend build
@@ -92,8 +105,10 @@ jobs:
       run:
         working-directory: accounting-ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: npm
@@ -109,8 +124,10 @@ jobs:
       run:
         working-directory: accounting-ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: npm
@@ -123,52 +140,145 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
       - name: Classify the release (C code-only / M migrations / D dangerous)
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          ALLOW_MIGRATIONS: ${{ contains(github.event.pull_request.labels.*.name, 'migration-release') }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
+          set -u
+          if [ "$EVENT" = "pull_request" ]; then BASE="$PR_BASE"; HEAD_SHA="$PR_HEAD";
+          elif [ "$EVENT" = "workflow_dispatch" ]; then BASE="$(git rev-parse "$SHA^1")"; HEAD_SHA="$SHA";
+          else BASE="$BEFORE"; HEAD_SHA="$SHA"; fi
           set +e
           node accounting-ui/src/backend/scripts/release/migrationDiff.js "$BASE" "$HEAD_SHA"
           code=$?
           set -e
           if [ "$code" = "0" ]; then echo "code-only release"; exit 0; fi
-          if [ "$code" = "3" ] && [ "$ALLOW_MIGRATIONS" = "true" ]; then echo "migration release explicitly labelled"; exit 0; fi
-          if [ "$code" = "3" ]; then echo "::error::this release adds migrations - it needs the 'migration-release' label, a verified backup and the supervised migration step"; exit 1; fi
+          # M is structurally valid. Authorization is the controls guard's job: a per-run
+          # approval on the PR; on main a migration release never auto-deploys.
+          if [ "$code" = "3" ]; then echo "::notice::this release appends migrations - per-run approval and the supervised migration procedure are required"; exit 0; fi
           echo "::error::dangerous migration change (removed / reordered / edited) or diff error (exit $code)"; exit 1
 
   controls-guard:
     name: controls guard
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read      # push: fetch refs/pull/<n>/head
+      pull-requests: read # push: find the PR that produced the commit
+      checks: read        # push: release-gate / controls approval results on the PR head
+      actions: read       # push: identify this run's own check suite
+    outputs:
+      approval_required: ${{ steps.guard.outputs.approval_required }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-      - name: Baseline cannot grow / controls cannot change without an explicit label
+      - id: guard
+        name: Release authorization (trusted-base guard on PRs, merge provenance on main)
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: node accounting-ui/src/backend/scripts/release/checkControlsChange.js "$BASE" "$HEAD_SHA" --labels "$LABELS"
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            if git cat-file -e "$PR_BASE:$GUARD" 2>/dev/null; then
+              T="$RUNNER_TEMP/trusted"; mkdir -p "$T"
+              git archive "$PR_BASE" "$(dirname "$GUARD")" | tar -x -C "$T"
+              echo "guard + policy source: trusted base $PR_BASE"
+              node "$T/$GUARD" pr --base "$PR_BASE" --head "$PR_HEAD" --trusted-source base
+            else
+              echo "::warning::BOOTSTRAP - the base commit has no release guard; the guard that runs comes from this PR and is NOT trusted. Approval is mandatory and the reviewer must read the guard itself."
+              node "$GUARD" pr --base "$PR_BASE" --head "$PR_HEAD" --trusted-source head
+            fi
+          else
+            B="${BEFORE:-}"
+            if [ "$EVENT" = "workflow_dispatch" ]; then B="$(git rev-parse "$SHA^1")"; fi
+            node "$GUARD" push --before "$B" --sha "$SHA" --ref "$REF" --repo "$REPO" --run-id "$RUN_ID"
+          fi
+
+  controls-approval:
+    name: controls approval
+    needs: controls-guard
+    if: github.event_name == 'pull_request' && needs.controls-guard.outputs.approval_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Required reviewers on this Environment hold the job until someone approves
+    # THIS run (this exact head commit); a new push needs a new approval. If the
+    # Environment has no required reviewers the job would run unapproved - the
+    # step below detects that and fails. The Environment holds no secrets.
+    environment: release-controls
+    permissions:
+      contents: read
+      actions: read # read this run's approval record
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Verify the approval record and the Environment protection
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          G="$GUARD"
+          if git cat-file -e "$PR_BASE:$GUARD" 2>/dev/null; then
+            T="$RUNNER_TEMP/trusted"; mkdir -p "$T"
+            git archive "$PR_BASE" "$(dirname "$GUARD")" | tar -x -C "$T"
+            G="$T/$GUARD"
+          fi
+          node "$G" approval --repo "$REPO" --run-id "$RUN_ID" --pr-author "$PR_AUTHOR"
 
   release-gate:
     name: release-gate
     if: always()
-    needs: [backend-tests, frontend-build, secret-scan, migration-diff, controls-guard]
+    needs: [backend-tests, frontend-build, secret-scan, migration-diff, controls-guard, controls-approval]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Every required check must have succeeded
+      - name: Every required check must have succeeded (approval exactly when required)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          APPROVAL_REQUIRED: ${{ needs.controls-guard.outputs.approval_required }}
         run: |
-          echo '${{ toJSON(needs) }}' > needs.json
-          node -e "const n=require('./needs.json');const bad=Object.entries(n).filter(([k,v])=>v.result!=='success');if(bad.length){console.log('NOT APPROVED:',bad.map(([k,v])=>k+'='+v.result).join(', '));process.exit(1)}console.log('all required checks succeeded')"
+          node -e '
+          const needs = (() => { try { return JSON.parse(process.env.NEEDS || "null"); } catch (e) { return null; } })();
+          const required = ["backend-tests", "frontend-build", "secret-scan", "migration-diff", "controls-guard"];
+          const bad = needs && typeof needs === "object" ? required.filter((k) => !needs[k] || needs[k].result !== "success").map((k) => k + "=" + (needs[k] ? needs[k].result : "missing")) : ["no job results"];
+          const ar = process.env.APPROVAL_REQUIRED;
+          if (needs && needs["controls-guard"] && needs["controls-guard"].result === "success" && ar !== "true" && ar !== "false") bad.push("controls-guard gave no approval decision");
+          const expected = process.env.EVENT === "pull_request" && ar === "true" ? "success" : "skipped";
+          const got = needs && needs["controls-approval"] ? needs["controls-approval"].result : "missing";
+          if (got !== expected) bad.push("controls-approval=" + got + " (expected " + expected + ")");
+          if (bad.length) { console.log("NOT APPROVED: " + bad.join(", ")); process.exit(1); }
+          console.log("all required checks succeeded");
+          '

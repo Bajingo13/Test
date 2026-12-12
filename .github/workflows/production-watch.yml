@@ -1,29 +1,44 @@
-# C2.5-2W read-only production watch: daily backup freshness/schedule check and
-# a health probe. Needs repository secrets RAILWAY_API_TOKEN (read access to the
-# "Accounting System" project) and PROD_HEALTH_URL. Changes nothing anywhere.
+# ASTREABLUE production watch (C2.5-2W, hardened C2.5-3D): backup freshness /
+# DAILY schedule check plus a health probe. Queries only - changes nothing.
+#
+# DISABLED BY DESIGN until the owner authorizes A3 (DAILY backup schedules on
+# mysql-volume and test-volume) and the secret controls below exist:
+#   - there is no `schedule:` trigger; it runs only on manual dispatch from main.
+#     Adding the daily schedule later is a release-controls change (approval).
+#   - secrets live ONLY in the GitHub Environment `production-watch`, whose
+#     deployment branches must be restricted to `main` - pull requests and other
+#     branches can never receive them. Never store them as repository secrets.
+#   - RAILWAY_API_TOKEN: Railway has no read-only token scope; use a PROJECT
+#     token scoped to the production environment of "Accounting System" only and
+#     treat it as write-capable. It is read from the environment, never printed.
+#   - no pull_request / push trigger, default token read-only.
 name: production-watch
 
 on:
-  schedule:
-    - cron: "0 1 * * *"   # 09:00 Asia/Manila
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   watch:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: production-watch
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
       - name: Health
         env:
           PROD_HEALTH_URL: ${{ secrets.PROD_HEALTH_URL }}
         run: |
+          test -n "$PROD_HEALTH_URL" || { echo "::error::PROD_HEALTH_URL is not configured in Environment production-watch"; exit 1; }
           code=$(curl -s -o /dev/null -m 20 -w "%{http_code}" "$PROD_HEALTH_URL")
           echo "health HTTP $code"; test "$code" = "200"
       - name: Backups (database + attachments; fails if stale or unscheduled)

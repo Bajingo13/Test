@@ -77,21 +77,21 @@ describe("evaluateJestReport (a failed or incomplete run can never approve a rel
     const r = rep([suite("p.test.js", [["known", "failed"], ["new", "failed"]])]);
     const out = evaluateJestReport(r, { baseline: ["p.test.js :: known"], minTests: 1 });
     expect([out.ok, out.unexpected]).toEqual([false, ["p.test.js :: new"]]);
-    expect(evaluateJestReport(rep([suite("p.test.js", [["known", "failed"]])]), { baseline: ["p.test.js :: known"] }).ok).toBe(true);
+    expect(evaluateJestReport(rep([suite("p.test.js", [["known", "failed"]])]), { baseline: ["p.test.js :: known"], minTests: 1 }).ok).toBe(true);
   });
   test("a suite that failed in a hook (all its tests passed) fails unless allowlisted as (suite)", () => {
     const r = rep([suite("h.test.js", [["t", "passed"]], { status: "failed" })]);
-    expect(evaluateJestReport(r).unexpected).toEqual(["h.test.js :: (suite)"]);
-    expect(evaluateJestReport(r, { baseline: ["h.test.js :: (suite)"] }).ok).toBe(true);
+    expect(evaluateJestReport(r, { minTests: 1 }).unexpected).toEqual(["h.test.js :: (suite)"]);
+    expect(evaluateJestReport(r, { baseline: ["h.test.js :: (suite)"], minTests: 1 }).ok).toBe(true);
   });
   test("a suite that crashed fails the gate", () => {
-    expect(evaluateJestReport(rep([suite("c.test.js", [], { status: "failed", testExecError: { message: "boom" } })])).ok).toBe(false);
+    expect(evaluateJestReport(rep([suite("c.test.js", [], { status: "failed", testExecError: { message: "boom" } })]), { minTests: 1 }).ok).toBe(false);
   });
   test("too few tests (incomplete run), missing report, stale allowlist and skipped tests all fail", () => {
     expect(evaluateJestReport(rep([suite("a.test.js", [["t", "passed"]])]), { minTests: 100 }).problems.join()).toMatch(/incomplete run/);
-    expect(evaluateJestReport(null).ok).toBe(false);
-    expect(evaluateJestReport(rep([suite("a.test.js", [["t", "passed"]])]), { baseline: ["gone.test.js :: x"] }).ok).toBe(false);
-    expect(evaluateJestReport(rep([suite("a.test.js", [["t", "pending"]])]), { maxSkipped: 0 }).ok).toBe(false);
+    expect(evaluateJestReport(null, { minTests: 1 }).ok).toBe(false);
+    expect(evaluateJestReport(rep([suite("a.test.js", [["t", "passed"]])]), { baseline: ["gone.test.js :: x"], minTests: 1 }).ok).toBe(false);
+    expect(evaluateJestReport(rep([suite("a.test.js", [["t", "pending"]])]), { maxSkipped: 0, minTests: 1 }).ok).toBe(false);
   });
 });
 
@@ -109,19 +109,5 @@ describe("evaluateVolume (backup monitor)", () => {
   });
 });
 
-const { compareBaselines, changedControlFiles } = require("../release/checkControlsChange");
-describe("controls guard (the baseline and the controls cannot be weakened silently)", () => {
-  const base = { minTests: 100, knownFailures: ["a :: x"] };
-  test("unchanged or reduced baseline is fine; added failures or a lower minTests are flagged", () => {
-    expect(compareBaselines(base, { minTests: 100, knownFailures: ["a :: x"] }).weakened).toBe(false);
-    expect(compareBaselines(base, { minTests: 120, knownFailures: [] }).weakened).toBe(false);
-    expect(compareBaselines(base, { minTests: 100, knownFailures: ["a :: x", "b :: y"] })).toMatchObject({ weakened: true, added: ["b :: y"] });
-    expect(compareBaselines(base, { minTests: 90, knownFailures: ["a :: x"] }).reasons.join()).toMatch(/minTests lowered/);
-    expect(compareBaselines(base, null).weakened).toBe(true);
-    expect(compareBaselines(null, base).firstIntroduction).toBe(true);
-  });
-  test("release-control paths are detected", () => {
-    expect(changedControlFiles([".github/workflows/release-gate.yml", "accounting-ui/src/App.jsx", "accounting-ui/src/backend/scripts/runMigrations.js"]))
-      .toEqual([".github/workflows/release-gate.yml", "accounting-ui/src/backend/scripts/runMigrations.js"]);
-  });
-});
+// The label-based checkControlsChange.js was replaced in C2.5-3D by releaseGuard.js
+// (trusted-base guard + per-run Environment approval) - see releaseGuard.test.js.

@@ -43,12 +43,12 @@ function compareMigrationSets(base, head) {
   return { class: cls, baseCount: base.length, headCount: head.length, added, removed, changed, reordered, duplicates };
 }
 
-function git(args) {
-  return execFileSync("git", args, { maxBuffer: 1 << 26 });
+function git(args, cwd) {
+  return execFileSync("git", args, { maxBuffer: 1 << 26, cwd: cwd || undefined, stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function loadOrder(ref) {
-  const src = git(["show", `${ref}:${ORDER_PATH}`]).toString("utf8");
+function loadOrder(ref, cwd) {
+  const src = git(["show", `${ref}:${ORDER_PATH}`], cwd).toString("utf8");
   const mod = { exports: {} };
   new Function("module", "exports", "require", src)(mod, mod.exports, () => ({}));
   const order = mod.exports.MIGRATION_ORDER;
@@ -56,8 +56,8 @@ function loadOrder(ref) {
   return order;
 }
 
-function loadSet(ref) {
-  return loadOrder(ref).map((f) => ({ f, c: sha256Text(git(["show", `${ref}:${MIGRATIONS_DIR}/${f}`])) }));
+function loadSet(ref, { cwd } = {}) {
+  return loadOrder(ref, cwd).map((f) => ({ f, c: sha256Text(git(["show", `${ref}:${MIGRATIONS_DIR}/${f}`], cwd)) }));
 }
 
 const EXIT = { C: 0, M: 3, D: 4 };
@@ -91,4 +91,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { compareMigrationSets, loadSet, sha256Text, EXIT };
+module.exports = { compareMigrationSets, loadSet, sha256Text, EXIT, ORDER_PATH, MIGRATIONS_DIR };

@@ -1,0 +1,29 @@
+# C2.5-3D release-control ownership. Effective only together with a ruleset on
+# `main` that requires Code Owner review (owner-authorized GitHub setting).
+# Add the second trusted reviewer here (Option A) - a PR author can never
+# approve their own pull request, so with a single owner this file alone cannot
+# provide independent review. Keep in sync with
+# accounting-ui/src/backend/scripts/release/release-policy.json (controlPaths).
+/.github/                                                   @Bajingo13
+/CODEOWNERS                                                 @Bajingo13
+/docs/CODEOWNERS                                            @Bajingo13
+/package.json                                               @Bajingo13
+/package-lock.json                                          @Bajingo13
+/accounting-ui/package.json                                 @Bajingo13
+/accounting-ui/package-lock.json                            @Bajingo13
+/accounting-ui/jest.config.js                               @Bajingo13
+/accounting-ui/src/backend/package.json                     @Bajingo13
+/accounting-ui/src/backend/package-lock.json                @Bajingo13
+/accounting-ui/src/backend/server.js                        @Bajingo13
+/accounting-ui/src/backend/migrations/                      @Bajingo13
+/accounting-ui/src/backend/scripts/release/                 @Bajingo13
+/accounting-ui/src/backend/scripts/ops/                     @Bajingo13
+/accounting-ui/src/backend/scripts/runMigrations.js         @Bajingo13
+/accounting-ui/src/backend/scripts/startupMigrationMode.js  @Bajingo13
+/accounting-ui/src/backend/scripts/migrationOrder.js        @Bajingo13
+/accounting-ui/src/backend/scripts/secretScan.js            @Bajingo13
+/accounting-ui/src/backend/scripts/__tests__/secretScan.test.js       @Bajingo13
+/accounting-ui/src/backend/scripts/__tests__/releaseControls.test.js  @Bajingo13
+/accounting-ui/src/backend/scripts/__tests__/releaseGuard.test.js     @Bajingo13
+/accounting-ui/src/backend/config/database.js               @Bajingo13
+/accounting-ui/src/backend/lib/testDatabaseGuard.js         @Bajingo13
