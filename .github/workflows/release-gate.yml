@@ -1,0 +1,172 @@
+# C2.5-2W protected release gate for ASTREABLUE (Railway "Accounting System").
+#
+# Production auto-deploys from `main`. This workflow is meant to be a REQUIRED
+# status check on `main` (branch protection) and Railway's "Wait for CI" must be
+# enabled on the production service, so a push to `main` deploys only after
+# every job below succeeded. Enabling either is a configuration change that
+# needs the owner's authorization - this file alone changes nothing.
+#
+# A failed, cancelled or incomplete run can never approve a release: the final
+# `release-gate` job depends on every check and fails unless all succeeded.
+# Security: no secrets are used here; the token is read-only (contents: read);
+# pull requests from forks get no secrets at all. A pull request runs ITS OWN
+# copy of this file, so changes to the workflow, release scripts, baseline or
+# migration runner need the 'release-controls-change' / 'baseline-change' label
+# AND required code-owner review (branch protection) - see controls-guard.
+name: release-gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-tests:
+    name: backend regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      mysql:
+        image: mysql:9
+        env:
+          # Disposable CI container value - not a real credential.
+          MYSQL_ROOT_PASSWORD: ci-only-disposable
+          MYSQL_DATABASE: astrea_ci_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-disposable"
+          --health-interval=10s --health-timeout=5s --health-retries=30
+    defaults:
+      run:
+        working-directory: accounting-ui
+    env:
+      NODE_ENV: test
+      TEST_MYSQL_HOST: 127.0.0.1
+      TEST_MYSQL_PORT: "3306"
+      TEST_MYSQL_USER: root
+      TEST_MYSQL_PASSWORD: ci-only-disposable
+      TEST_MYSQL_DATABASE: astrea_ci_test
+      JWT_SECRET: ci-only-test-jwt
+      HMAC_SECRET: ci-only-test-hmac
+      AI_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the migration-diff tests read published history
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: accounting-ui/package-lock.json
+      - run: npm ci
+      - name: Build the test schema with the production migration runner
+        run: node src/backend/scripts/runMigrations.js
+        env:
+          NODE_ENV: development
+          DEV_MYSQL_HOST: 127.0.0.1
+          DEV_MYSQL_PORT: "3306"
+          DEV_MYSQL_USER: root
+          DEV_MYSQL_PASSWORD: ci-only-disposable
+          DEV_MYSQL_DATABASE: astrea_ci_test
+      - name: Run the backend regression (report written even on failure)
+        run: npx jest --runInBand --forceExit --ci --json --outputFile=jest-report.json || true
+      - name: Gate the result (known-baseline allowlist, minimum test count, no crashed suites)
+        run: node src/backend/scripts/release/checkJestResults.js jest-report.json --baseline src/backend/scripts/release/test-baseline.json --min-tests "$(node -p "require('./src/backend/scripts/release/test-baseline.json').minTests")"
+
+  frontend-build:
+    name: frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: accounting-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: accounting-ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  secret-scan:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: accounting-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: accounting-ui/package-lock.json
+      - run: npm ci
+      - run: npx jest --ci src/backend/scripts/__tests__/secretScan.test.js
+
+  migration-diff:
+    name: migration diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Classify the release (C code-only / M migrations / D dangerous)
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ALLOW_MIGRATIONS: ${{ contains(github.event.pull_request.labels.*.name, 'migration-release') }}
+        run: |
+          set +e
+          node accounting-ui/src/backend/scripts/release/migrationDiff.js "$BASE" "$HEAD_SHA"
+          code=$?
+          set -e
+          if [ "$code" = "0" ]; then echo "code-only release"; exit 0; fi
+          if [ "$code" = "3" ] && [ "$ALLOW_MIGRATIONS" = "true" ]; then echo "migration release explicitly labelled"; exit 0; fi
+          if [ "$code" = "3" ]; then echo "::error::this release adds migrations - it needs the 'migration-release' label, a verified backup and the supervised migration step"; exit 1; fi
+          echo "::error::dangerous migration change (removed / reordered / edited) or diff error (exit $code)"; exit 1
+
+  controls-guard:
+    name: controls guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Baseline cannot grow / controls cannot change without an explicit label
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: node accounting-ui/src/backend/scripts/release/checkControlsChange.js "$BASE" "$HEAD_SHA" --labels "$LABELS"
+
+  release-gate:
+    name: release-gate
+    if: always()
+    needs: [backend-tests, frontend-build, secret-scan, migration-diff, controls-guard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every required check must have succeeded
+        run: |
+          echo '${{ toJSON(needs) }}' > needs.json
+          node -e "const n=require('./needs.json');const bad=Object.entries(n).filter(([k,v])=>v.result!=='success');if(bad.length){console.log('NOT APPROVED:',bad.map(([k,v])=>k+'='+v.result).join(', '));process.exit(1)}console.log('all required checks succeeded')"

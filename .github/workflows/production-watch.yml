@@ -1,0 +1,36 @@
+# C2.5-2W read-only production watch: daily backup freshness/schedule check and
+# a health probe. Needs repository secrets RAILWAY_API_TOKEN (read access to the
+# "Accounting System" project) and PROD_HEALTH_URL. Changes nothing anywhere.
+name: production-watch
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 09:00 Asia/Manila
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Health
+        env:
+          PROD_HEALTH_URL: ${{ secrets.PROD_HEALTH_URL }}
+        run: |
+          code=$(curl -s -o /dev/null -m 20 -w "%{http_code}" "$PROD_HEALTH_URL")
+          echo "health HTTP $code"; test "$code" = "200"
+      - name: Backups (database + attachments; fails if stale or unscheduled)
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+        run: >-
+          node accounting-ui/src/backend/scripts/ops/railwayBackupCheck.js
+          e8c31150-69f8-40c6-9797-ebad92cb642d=mysql-volume
+          f0295fea-59dc-4657-955e-335e0cd9ab59=test-volume
+          --max-age-hours 26 --require-schedule

@@ -11010,9 +11010,25 @@ if (require.main === module) {
   // boot. Idempotent and ledger-tracked (see scripts/runMigrations.js) -
   // a deploy with no new migration files costs one SELECT. Set
   // SKIP_STARTUP_MIGRATIONS=1 to boot without touching the schema.
-  if (process.env.SKIP_STARTUP_MIGRATIONS === "1") {
-    console.log("[migrate] SKIP_STARTUP_MIGRATIONS=1 - skipping startup migrations");
+  // C2.5-2W: STARTUP_MIGRATIONS = apply (default, unchanged) | verify | skip.
+  let migrationMode;
+  try {
+    migrationMode = require("./scripts/startupMigrationMode").resolveStartupMigrationMode();
+  } catch (err) {
+    console.error("[migrate]", err.message);
+    process.exit(1);
+  }
+  if (migrationMode === "skip") {
+    console.log("[migrate] startup migrations skipped (STARTUP_MIGRATIONS=skip or SKIP_STARTUP_MIGRATIONS=1)");
     startListening();
+  } else if (migrationMode === "verify") {
+    const { assertMigrationsCompatible } = require("./scripts/runMigrations");
+    assertMigrationsCompatible()
+      .then(startListening)
+      .catch((err) => {
+        console.error("[migrate] verify failed - refusing to boot:", err.message);
+        process.exit(1);
+      });
   } else {
     const { runMigrations } = require("./scripts/runMigrations");
     runMigrations()
