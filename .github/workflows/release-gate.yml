@@ -50,6 +50,8 @@ jobs:
         working-directory: accounting-ui
     env:
       NODE_ENV: test
+      # Same as the project's own "npm test": 37 suites import ES modules (.mjs)
+      NODE_OPTIONS: --experimental-vm-modules
       TEST_MYSQL_HOST: 127.0.0.1
       TEST_MYSQL_PORT: "3306"
       TEST_MYSQL_USER: root
