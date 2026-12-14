@@ -1,0 +1,9 @@
+{
+  "comment": "Known, documented failures on the production line (34b2c11 + release controls), measured on a fresh database built only by the production migration runner (CI simulation). minTests raised 4035 -> 4119 in C2.5-3D to include the release-authorization security tests. Any other failure, a crashed suite, or fewer than minTests tests fails the release gate. Remove an entry when its cause is fixed (a stale entry also fails the gate).",
+  "baseRef": "34b2c11",
+  "minTests": 4119,
+  "knownFailures": [
+    "phase7k1ReversalClosedPeriod.http.test.js :: Phase 7K.1 - period rules reversal date in a CLOSED period -> 409 ACCOUNTING_PERIOD_CLOSED, nothing created",
+    "recurringCrossModuleGeneration.test.js :: (suite)"
+  ]
+}

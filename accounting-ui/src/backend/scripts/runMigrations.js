@@ -169,11 +169,90 @@ async function runMigrations({ logger = console } = {}) {
   }
 }
 
+// C2.5-2W: READ-ONLY comparison of the ledger with MIGRATION_ORDER. Never
+// creates, alters or writes anything (no ledger table is created when absent).
+//   pending           - in MIGRATION_ORDER, not recorded (a boot in "apply" mode would run these)
+//   unexpected        - recorded, not in MIGRATION_ORDER (schema ahead of / different from this code)
+//   checksumMismatch  - recorded with a different sha256 than this deployment's file
+async function inspectMigrations({ logger = console, timeoutMs = Number(process.env.STARTUP_MIGRATIONS_VERIFY_TIMEOUT_MS) || 30000 } = {}) {
+  let connection = null;
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (connection) { try { connection.destroy(); } catch (e) { /* already closed */ } }
+      reject(new Error(`migration check timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([timeout, inspectOnce()]);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  async function inspectOnce() {
+  const config = resolveDatabaseConfig();
+  const { environment, ...connectionConfig } = config;
+  connection = await mysql.createConnection({ ...connectionConfig, connectTimeout: Math.min(timeoutMs, 20000) });
+  try {
+    const [[t]] = await connection.query(
+      `SELECT COUNT(*) AS n FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations'`
+    );
+    const ledgerExists = Number(t.n) > 0;
+    const recorded = ledgerExists
+      ? (await connection.query("SELECT filename, checksum FROM schema_migrations"))[0]
+      : [];
+    const byName = new Map(recorded.map((r) => [r.filename, r.checksum]));
+    const expected = new Set(MIGRATION_ORDER);
+    const pending = MIGRATION_ORDER.filter((f) => !byName.has(f));
+    const unexpected = recorded.map((r) => r.filename).filter((f) => !expected.has(f));
+    const checksumMismatch = [];
+    for (const f of MIGRATION_ORDER) {
+      if (!byName.has(f)) continue;
+      const p = resolveMigrationPath(f);
+      // a recorded migration whose file is missing from this deployment cannot be verified: count it as a mismatch (fail closed)
+      if (!p || byName.get(f) !== checksum(fs.readFileSync(p, "utf8"))) checksumMismatch.push(f);
+    }
+    const report = { target: describeSafely(config), ledgerExists, expected: MIGRATION_ORDER.length, recorded: recorded.length, pending, unexpected, checksumMismatch };
+    logger.log(
+      `[migrate] verify - expected ${report.expected}, recorded ${report.recorded}, pending ${pending.length}, ` +
+        `unexpected ${unexpected.length}, checksum mismatch ${checksumMismatch.length}`
+    );
+    return report;
+  } finally {
+    try { await connection.end(); } catch (e) { /* destroyed by the timeout */ }
+  }
+  }
+}
+
+// Throws (without changing anything) unless the database is EXACTLY what this
+// code expects: ledger present, nothing pending, no unknown migration recorded,
+// no recorded checksum differing from this deployment's file. Verify mode never
+// applies, repairs or records anything.
+const list = (a) => `${a.slice(0, 5).join(", ")}${a.length > 5 ? ", ..." : ""}`;
+async function assertMigrationsCompatible(opts = {}) {
+  const report = await inspectMigrations(opts);
+  const problems = [];
+  if (!report.ledgerExists) problems.push("no schema_migrations ledger");
+  if (report.pending.length) problems.push(`${report.pending.length} pending (${list(report.pending)})`);
+  if (report.checksumMismatch.length) problems.push(`${report.checksumMismatch.length} checksum mismatch (${list(report.checksumMismatch)})`);
+  if (report.unexpected.length) problems.push(`${report.unexpected.length} unexpected recorded migration(s) (${list(report.unexpected)})`);
+  if (problems.length) {
+    throw new Error(
+      `database migration state is not compatible with this deployment: ${problems.join("; ")}. ` +
+        "Verify mode never applies migrations - run the supervised migration step, or (rollback after a migration release only) use STARTUP_MIGRATIONS=skip deliberately."
+    );
+  }
+  return report;
+}
+const assertNoPendingMigrations = assertMigrationsCompatible; // backwards-compatible alias
+
 if (require.main === module) {
-  runMigrations().catch((err) => {
+  const verifyOnly = process.argv.includes("--verify");
+  (verifyOnly ? assertMigrationsCompatible() : runMigrations()).catch((err) => {
     console.error("\n[migrate] RUNNER ERROR:", err.message);
     process.exit(1);
   });
 }
 
-module.exports = { runMigrations };
+module.exports = { runMigrations, inspectMigrations, assertMigrationsCompatible, assertNoPendingMigrations };

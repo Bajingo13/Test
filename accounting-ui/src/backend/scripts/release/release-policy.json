@@ -1,0 +1,37 @@
+{
+  "comment": "C2.5-3D release-control policy. On a pull request the guard and THIS policy are taken from the trusted BASE commit, never from the proposed change (bootstrap exception: when the base has no guard yet, the change always needs approval). A change touching any controlPath or protected region, adding migrations, or weakening the test baseline needs a per-run approval in the GitHub Environment named approvalEnvironment. Editing this file is itself a control change.",
+  "approvalEnvironment": "release-controls",
+  "requireIndependentApproval": false,
+  "headCheckName": "release-gate",
+  "approvalCheckName": "controls approval",
+  "controlPaths": [
+    ".github/",
+    "CODEOWNERS",
+    "docs/CODEOWNERS",
+    "package.json",
+    "package-lock.json",
+    "accounting-ui/package.json",
+    "accounting-ui/package-lock.json",
+    "accounting-ui/jest.config.js",
+    "accounting-ui/src/backend/package.json",
+    "accounting-ui/src/backend/package-lock.json",
+    "accounting-ui/src/backend/scripts/release/",
+    "accounting-ui/src/backend/scripts/ops/",
+    "accounting-ui/src/backend/scripts/runMigrations.js",
+    "accounting-ui/src/backend/scripts/startupMigrationMode.js",
+    "accounting-ui/src/backend/scripts/migrationOrder.js",
+    "accounting-ui/src/backend/scripts/secretScan.js",
+    "accounting-ui/src/backend/scripts/__tests__/secretScan.test.js",
+    "accounting-ui/src/backend/scripts/__tests__/releaseControls.test.js",
+    "accounting-ui/src/backend/scripts/__tests__/releaseGuard.test.js",
+    "accounting-ui/src/backend/config/database.js",
+    "accounting-ui/src/backend/lib/testDatabaseGuard.js"
+  ],
+  "protectedRegions": [
+    {
+      "file": "accounting-ui/src/backend/server.js",
+      "startMarker": "if (require.main === module) {",
+      "why": "startup migration mode switch (apply / verify / skip) - the rest of server.js stays open for normal accounting development"
+    }
+  ]
+}
