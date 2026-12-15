@@ -26,6 +26,7 @@ const { maskAccountNo, maskedAccountNoSql, redactEmbeddedNumbers, redactBankCode
 const shownCode = (row) => redactBankCode(row.bank_code, row.coa_code);
 const BranchResolution = require("../lib/branchResolution");
 const UserAccessService = require("./userAccessService");
+const ActiveCompany = require("../lib/activeCompanyContext");
 
 const NOT_FOUND = "Bank code not found";
 const MAX = { bankCode: 50, bankName: 255, accountNo: 100, accountName: 255 };
@@ -60,7 +61,10 @@ async function canUseCompany(user, companyId, db = pool) {
 //   companyId given  -> must exist and be one of the caller's companies (403 otherwise)
 //   not given        -> only a non-Super-Admin user of exactly one company
 //                       gets that company; everyone else 400 COMPANY_REQUIRED.
-async function resolveBankCompany(user, requestedCompanyId, db = pool) {
+async function resolveBankCompany(user, explicitCompanyId, db = pool) {
+  // AB-RELEASE-04C: an explicit companyId wins; else the company visibly selected
+  // in the shared header (X-Active-Company) - validated exactly the same way.
+  const requestedCompanyId = present(explicitCompanyId) ? explicitCompanyId : ActiveCompany.activeCompanyId();
   if (present(requestedCompanyId)) {
     const companyId = toId(requestedCompanyId);
     if (!companyId) throw new HttpError(400, "Select a valid company.", "COMPANY_REQUIRED");

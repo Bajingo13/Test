@@ -4,6 +4,7 @@ import { Settings } from "lucide-react";
 import { authHeaders } from "../../utils/authSession";
 import { accessFromMe, canOpen, initials, profileFromMe, SETTINGS_PATH } from "../../utils/dashboardModel.mjs";
 import ActiveBranchSelector, { ActiveBranchConfirm } from "../ActiveBranchSelector";
+import ActiveCompanySelector from "../ActiveCompanySelector";
 import ThemeToggle from "../ThemeToggle";
 import { useHeaderSlotRefs } from "./HeaderSlots";
 import "./GlobalHeader.css";
@@ -27,6 +28,8 @@ export default function GlobalHeader() {
       <div className="app-header-start" ref={refs?.start} />
       <div className="app-header-end">
         <div className="app-header-slot" ref={refs?.tools} />
+        {/* AB-RELEASE-04C: the company every page works in - always visible */}
+        {ownHeader ? null : <ActiveCompanySelector />}
         {ownHeader ? null : <ActiveBranchSelector variant="header" />}
         <ThemeToggle className="app-header-theme" />
         <div className="app-header-slot" ref={refs?.user} />

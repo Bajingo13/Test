@@ -122,6 +122,9 @@ app.use(express.json());
 // NARROW what the user may already see (lib/activeBranchContext). Never an
 // authorization grant; explicit ?branchId / ?branch parameters take precedence.
 app.use("/api", require("./lib/activeBranchContext").middleware);
+// AB-RELEASE-04C: the company visibly selected in the shared header (X-Active-Company);
+// used only when a request names no company, validated like an explicit companyId.
+app.use("/api", require("./lib/activeCompanyContext").middleware);
 // Multi-Branch Phase C-1: transactions are branch-owned. /api/<module>/:id is
 // isolated by branch before the module routes run (services/transactionBranchEnforcement).
 const TxBranch = require("./services/transactionBranchEnforcement");

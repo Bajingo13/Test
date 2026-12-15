@@ -1,4 +1,4 @@
-import { addActiveBranchHeader } from "./activeBranch.mjs";
+import { addActiveBranchHeader, addActiveCompanyHeader } from "./activeBranch.mjs";
 import { getToken } from "./authSession";
 
 // The X-Active-Branch value the global fetch wrapper (installAuthFetchGuard)
@@ -30,9 +30,25 @@ export function getActiveBranchHeader() {
   return current && owner && owner === tokenNow() ? current : null;
 }
 
+// AB-RELEASE-04C: the company visibly selected in the shared header, bound to
+// the session token exactly like the branch (a previous user's company never
+// rides along on the next session's requests).
+let currentCompany = null;
+let companyOwner = null;
+
+export function setActiveCompanyHeader(value) {
+  currentCompany = value && /^[1-9]\d*$/.test(String(value)) ? String(value) : null;
+  companyOwner = currentCompany ? tokenNow() : null;
+}
+
+export function getActiveCompanyHeader() {
+  return currentCompany && companyOwner && companyOwner === tokenNow() ? currentCompany : null;
+}
+
 export function withActiveBranchHeader(args) {
-  return addActiveBranchHeader(args, getActiveBranchHeader(), {
+  const opts = {
     origin: typeof window !== "undefined" ? window.location.origin : "",
     apiBase: import.meta.env.VITE_API_URL || "",
-  });
+  };
+  return addActiveCompanyHeader(addActiveBranchHeader(args, getActiveBranchHeader(), opts), getActiveCompanyHeader(), opts);
 }

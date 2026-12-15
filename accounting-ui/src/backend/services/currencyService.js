@@ -1,6 +1,7 @@
 const pool = require("../db");
 const { HttpError } = require("../lib/httpError");
 const UserAccessService = require("./userAccessService");
+const ActiveCompany = require("../lib/activeCompanyContext");
 
 // MySQL DATETIME columns reject ISO 8601 strings with "T"/"Z" (what
 // Date.prototype.toISOString() and every provider result in this system
@@ -39,24 +40,44 @@ async function resolveCompanyIdForRead(user, requestedCompanyId) {
   return accessible; // array = filter to these companies
 }
 
+// Resolves the ONE company a single-company read or a write works in.
+//   1. an explicit companyId in the request (always wins);
+//   2. else the company visibly selected in the shared header (X-Active-Company,
+//      lib/activeCompanyContext) - validated exactly like an explicit one;
+//   3. else only an UNAMBIGUOUS company: the single company that exists (SUPER_ADMIN)
+//      or the user's single assigned company.
+// AB-RELEASE-04C: a SUPER_ADMIN is never silently given "the first company" when
+// several exist, and a missing company never means "all companies".
 async function resolveCompanyIdForWrite(user, requestedCompanyId) {
-  if (requestedCompanyId) {
-    if (user.roleCode !== "SUPER_ADMIN") {
-      const hasAccess = await UserAccessService.userHasCompanyAccess(user.id, requestedCompanyId);
+  const explicit = requestedCompanyId !== undefined && requestedCompanyId !== null && String(requestedCompanyId).trim() !== "";
+  const candidate = explicit ? requestedCompanyId : ActiveCompany.activeCompanyId();
+  if (candidate !== null && candidate !== undefined && String(candidate).trim() !== "") {
+    const companyId = Number(candidate);
+    if (!Number.isInteger(companyId) || companyId <= 0) throw new HttpError(400, "Invalid company.", "COMPANY_INVALID");
+    if (user.roleCode === "SUPER_ADMIN") {
+      // An explicit company keeps its existing contract (the calling service
+      // reports a missing / inactive company itself); a header company must exist.
+      if (!explicit) {
+        const [rows] = await pool.execute("SELECT id FROM companies WHERE id = ?", [companyId]);
+        if (!rows.length) throw new HttpError(404, "Company not found.", "COMPANY_NOT_FOUND");
+      }
+    } else {
+      const hasAccess = await UserAccessService.userHasCompanyAccess(user.id, companyId);
       if (!hasAccess) throw new HttpError(403, "You do not have access to this company");
     }
-    return Number(requestedCompanyId);
+    return companyId;
   }
 
   if (user.roleCode === "SUPER_ADMIN") {
-    const [rows] = await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 1");
+    const [rows] = await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 2");
     if (!rows.length) throw new HttpError(400, "No company exists yet - create a company first.");
+    if (rows.length > 1) throw new HttpError(400, "Select a company - several companies exist.", "COMPANY_REQUIRED");
     return rows[0].id;
   }
 
   const accessible = await UserAccessService.getAccessibleCompanyIds(user.id);
   if (accessible.length === 0) throw new HttpError(403, "You are not assigned to any company.");
-  if (accessible.length > 1) throw new HttpError(400, "companyId is required - you have access to multiple companies.");
+  if (accessible.length > 1) throw new HttpError(400, "companyId is required - you have access to multiple companies.", "COMPANY_REQUIRED");
   return accessible[0];
 }
 

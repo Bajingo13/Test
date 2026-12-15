@@ -97,7 +97,15 @@ async function posted(mod, opts = {}) {
   await post(mod, id, b, opts.checker || "checker");
   return id;
 }
-const act = (who, mod, id, action, reason = `UAT-JPR ${action}`) => request(app).post(`${MOD[mod].path}/${id}/${action}`).set(as(who)).send(reason === null ? {} : { reason });
+// AB-RELEASE-04C: a Super Admin works in the company selected in the shared header
+// (X-Active-Company) - there is no silent first-company default any more. The
+// documents here belong to company A. Other users keep sending no company: their
+// own assignments decide (another company still answers not-found).
+const act = (who, mod, id, action, reason = `UAT-JPR ${action}`) => {
+  const r = request(app).post(`${MOD[mod].path}/${id}/${action}`).set(as(who));
+  if (who === "superA") r.set("X-Active-Company", String(co.A));
+  return r.send(reason === null ? {} : { reason });
+};
 const statusOf = async (mod, id) => (await one(`SELECT status FROM ${MOD[mod].table} WHERE id = ?`, [id])).status;
 const reversals = async (mod, id) => q("SELECT * FROM jv_headers WHERE source_module = ? AND source_reference_id = ?", [`${mod}_REVERSAL`, id]);
 const auditActions = async (mod, id) => (await q("SELECT action FROM audit_logs WHERE module = ? AND entity_type = ? AND entity_id = ? ORDER BY id", [MOD[mod].audit, MOD[mod].audit, id])).map((r) => r.action);

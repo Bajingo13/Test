@@ -644,8 +644,10 @@ function safeErrorMessage(err) {
 // user to ask when a scheduled/background trigger runs this.
 async function resolveTemplateCompanyId(template) {
   if (template.company_id) return template.company_id;
-  const [rows] = await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 1");
+  // AB-RELEASE-04C: only an UNAMBIGUOUS company - never "the first" of several.
+  const [rows] = await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 2");
   if (!rows.length) throw new HttpError(400, "No company exists yet - create a company first.");
+  if (rows.length > 1) throw new HttpError(400, "This recurring template has no company and several companies exist - assign the template to a company.", "COMPANY_REQUIRED");
   return rows[0].id;
 }
 

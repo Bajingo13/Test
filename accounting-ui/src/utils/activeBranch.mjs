@@ -105,6 +105,26 @@ export function isOwnApiUrl(url, { origin = "", apiBase = "" } = {}) {
 // fetch() arguments with the header added - only for this app's own API, only
 // when a branch is active, and never over a header the caller set explicitly
 // (e.g. a picker that deliberately asks for "ALL").
+// AB-RELEASE-04C: the company the user has visibly selected in the shared header
+// (ActiveBranchContext) rides along as X-Active-Company, under exactly the same
+// rules as the branch header: this app's own /api only, never the login call,
+// never overriding a header the caller set itself. The server validates it like
+// an explicit ?companyId= and only uses it when the request names no company.
+export const COMPANY_HEADER = "X-Active-Company";
+
+export function addActiveCompanyHeader(args, value, { origin = "", apiBase = "" } = {}) {
+  if (!value) return args;
+  const [input, init] = args;
+  const url = typeof input === "string" ? input : input?.url || String(input || "");
+  if (!isOwnApiUrl(url, { origin, apiBase })) return args;
+  if (/\/api\/login(?:[/?#]|$)/.test(url)) return args;
+  const fromRequest = typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined;
+  const headers = new Headers(init?.headers || fromRequest);
+  if (headers.has(COMPANY_HEADER)) return args;
+  headers.set(COMPANY_HEADER, String(value));
+  return [input, { ...(init || {}), headers }];
+}
+
 export function addActiveBranchHeader(args, value, { origin = "", apiBase = "" } = {}) {
   if (!value) return args;
   const [input, init] = args;

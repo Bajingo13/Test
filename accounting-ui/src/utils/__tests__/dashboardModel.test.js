@@ -137,7 +137,7 @@ describe("dashboard page", () => {
     expect(page).toMatch(/\/api\/dashboard\/summary\?\$\{qs\}/);
     expect(page).toContain("const qs = dashboardSummaryQuery({ companyId, from: period.from, to: period.to, branch: branchValue });");
     // Test Case 1 A1: the remembered company is only a candidate - still chosen through dashboardCompanyChoice from the server's list
-    expect(page).toContain("dashboardCompanyChoice({ companies: list, current: current || readUserCompany(browserStorage(), confirmedId) })");
+    expect(page).toContain("dashboardCompanyChoice({ companies: list, current: current || headerCompanyRef.current || readUserCompany(browserStorage(), confirmedId) })");
     expect(page).toMatch(/guard\.current\.isCurrent\(ticket\)/);
   });
 

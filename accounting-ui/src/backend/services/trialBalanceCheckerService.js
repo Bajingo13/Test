@@ -4,6 +4,7 @@ const { logAudit } = require("../lib/audit");
 const TrialBalanceDifferenceService = require("./trialBalanceDifferenceService");
 const ValidationService = require("./trialBalanceValidationService");
 const UserAccessService = require("./userAccessService");
+const ActiveCompany = require("../lib/activeCompanyContext");
 const { postedOnlySql } = require("./reportRecognitionService");
 
 // The 3 header/line modules Trial Balance actually unions (see
@@ -780,7 +781,11 @@ const FINDING_NOT_FOUND = "Finding not found";
 // CurrencyService.resolveCompanyIdForWrite, a Super Admin (or anyone with
 // several companies) must pick one - there is no lowest/first-company
 // default. Only a user with exactly one company may omit it.
-async function resolveSelectedCompany(user, requestedCompanyId) {
+async function resolveSelectedCompany(user, explicitCompanyId) {
+  // AB-RELEASE-04C: an explicit companyId wins; else the company visibly
+  // selected in the shared header (X-Active-Company), validated identically.
+  const hasExplicit = explicitCompanyId !== undefined && explicitCompanyId !== null && String(explicitCompanyId).trim() !== "";
+  const requestedCompanyId = hasExplicit ? explicitCompanyId : ActiveCompany.activeCompanyId();
   const hasRequest = requestedCompanyId !== undefined && requestedCompanyId !== null && String(requestedCompanyId).trim() !== "";
   if (hasRequest) {
     const id = Number(requestedCompanyId);

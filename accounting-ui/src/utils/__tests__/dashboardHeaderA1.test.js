@@ -90,7 +90,7 @@ describe("A1 company switching never shows another company's figures (DB-19)", (
     // restored only if still among the companies GET /api/companies returns
     expect(m.dashboardCompanyChoice({ companies: [{ id: 12 }, { id: 13 }], current: "12" })).toBe("12");
     expect(m.dashboardCompanyChoice({ companies: [{ id: 13 }, { id: 14 }], current: "12" })).toBe("");
-    expect(page).toMatch(/dashboardCompanyChoice\(\{ companies: list, current: current \|\| readUserCompany\(browserStorage\(\), confirmedId\) \}\)/);
+    expect(page).toMatch(/dashboardCompanyChoice\(\{ companies: list, current: current \|\| headerCompanyRef\.current \|\| readUserCompany\(browserStorage\(\), confirmedId\) \}\)/);
   });
 
   test("every widget reads through the company-guarded request", () => {

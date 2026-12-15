@@ -186,6 +186,15 @@ function AppLayout() {
             (it keeps its company / period choice). */}
         {/* Test Case 1 Phase A: the one slim header shared by every application page */}
         {isAppPage ? <GlobalHeader /> : null}
+        {/* AB-RELEASE-04C: until the signed-in user's company is known, no page runs
+            (it would send company-less requests a multi-company user is refused). */}
+        {isAppPage && location.pathname !== "/dashboard" && activeBranch.companyChoiceRequired ? (
+          <div role="status" aria-live="polite" data-testid="company-choice-required" style={{ padding: "24px", color: "var(--text-muted, #64748b)" }}>
+            Select a company in the header to continue.
+          </div>
+        ) : isAppPage && location.pathname !== "/dashboard" && activeBranch.companyResolving ? (
+          <div role="status" aria-live="polite" style={{ padding: "24px", color: "var(--text-muted, #64748b)" }}>Loading company…</div>
+        ) : (
         <ErrorBoundary key={location.pathname === "/dashboard" ? location.pathname : `${location.pathname}|${activeBranch.renderKey}`} backTo="/dashboard" backToLabel="Back to Dashboard">
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
@@ -315,6 +324,7 @@ function AppLayout() {
 />
         </Routes>
         </ErrorBoundary>
+        )}
       </main>
     </div>
   );

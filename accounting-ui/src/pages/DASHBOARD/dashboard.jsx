@@ -448,6 +448,8 @@ export default function Dashboard() {
   // Options and value follow the report rules (reportScope): "All Branches"
   // only for users allowed to consolidate. The server re-checks every figure.
   const activeBranch = useActiveBranch();
+  const headerCompanyRef = useRef(activeBranch.companyId);
+  headerCompanyRef.current = activeBranch.companyId;
   const branchState = useMemo(() => {
     const ready = !!companyId && activeBranch.ready && String(activeBranch.companyId) === String(companyId);
     return {
@@ -582,7 +584,8 @@ export default function Dashboard() {
       setCompanyState({ status: "ready", companies: list, isSuperAdmin });
       // Test Case 1 A1: the company this user last chose here is restored -
       // only if it is still among the companies the server allows them.
-      setCompanyId((current) => dashboardCompanyChoice({ companies: list, current: current || readUserCompany(browserStorage(), confirmedId) }));
+      // AB-RELEASE-04C: the company selected in the shared header comes first.
+      setCompanyId((current) => dashboardCompanyChoice({ companies: list, current: current || headerCompanyRef.current || readUserCompany(browserStorage(), confirmedId) }));
     } catch {
       setCompanyState({ status: "error", companies: [], isSuperAdmin: false });
       setAccess({ ready: false, superAdmin: false, granted: new Set() });

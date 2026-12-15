@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { authHeaders, getToken, USER_KEY } from "../utils/authSession";
-import { setActiveBranchHeader } from "../utils/activeBranchHeader";
+import { setActiveBranchHeader, setActiveCompanyHeader } from "../utils/activeBranchHeader";
 import { ALL, activeBranchId, buildOptions, headerValue, isAll, labelFor, lastKey, resolveValue, storageKey } from "../utils/activeBranch.mjs";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
@@ -70,10 +70,12 @@ export function ActiveBranchProvider({ children }) {
   // Phase C2.2: the company the header works in when no page names one - so a
   // multi-company user never sends the company-less branch request the server
   // refuses (400). Resolved once per session: the company this user last worked
-  // in (saved, re-validated by the server), else GET /api/companies -> a
-  // multi-company user starts in the lowest company id (the server's own
-  // default); a single-company user keeps the company-less request, as before.
-  const [auto, setAuto] = useState({ key: "", companyId: "", status: "pending", fromSaved: false });
+  // in (saved, re-validated by the server), else GET /api/companies ->
+  // AB-RELEASE-04C: a user with several companies (Super Admin included) is NOT
+  // given the lowest company - `choice` is set and the header asks them to pick
+  // one (no page runs until then); a single-company user keeps the company-less
+  // request, as before (the server resolves their only company).
+  const [auto, setAuto] = useState({ key: "", companyId: "", status: "pending", fromSaved: false, choice: false });
   const [retryTick, setRetryTick] = useState(0);
   const retryRef = useRef({ target: null, count: 0 });
   const sessionRef = useRef(sessionKey);
@@ -103,33 +105,60 @@ export function ActiveBranchProvider({ children }) {
     if (auto.key !== sessionKey) {
       const saved = userId ? readSaved(companyKey(userId)) : "";
       setAuto(/^[1-9]\d*$/.test(saved)
-        ? { key: sessionKey, companyId: saved, status: "ready", fromSaved: true }
-        : { key: sessionKey, companyId: "", status: "network", fromSaved: false });
+        ? { key: sessionKey, companyId: saved, status: "ready", fromSaved: true, choice: false }
+        : { key: sessionKey, companyId: "", status: "network", fromSaved: false, choice: false });
       return undefined;
     }
     if (auto.status !== "network") return undefined;
     let alive = true;
     (async () => {
       let companyId = "";
+      let choice = false;
       try {
         const res = await fetch(`${API_URL}/api/companies`, { credentials: "include", headers: authHeaders() });
         const list = res.ok ? await res.json().catch(() => null) : null;
         const ids = (Array.isArray(list) ? list : []).map((c) => Number(c.id)).filter((n) => n > 0).sort((a, b) => a - b);
-        if (ids.length > 1) companyId = String(ids[0]);
+        // AB-RELEASE-04C: several companies -> the user chooses; never the first.
+        if (ids.length > 1) choice = true;
       } catch {
         /* unavailable: the request stays company-less (the previous behaviour) */
       }
-      if (alive) setAuto((a) => (a.key === sessionKey ? { ...a, companyId, status: "ready", fromSaved: false } : a));
+      if (alive) setAuto((a) => (a.key === sessionKey ? { ...a, companyId, status: "ready", fromSaved: false, choice } : a));
     })();
     return () => {
       alive = false;
     };
   }, [token, isPublic, sessionKey, userId, auto.key, auto.status]);
 
-  const autoReady = auto.key === sessionKey && auto.status === "ready";
+  // AB-RELEASE-04C: the saved company (validated by the server when it was saved,
+  // and again on every request) applies already during the FIRST render, so the
+  // first requests of a remounted page carry it - not only after the effect above.
+  const savedNow = token && !isPublic && sessionKey && auto.key !== sessionKey && userId ? readSaved(companyKey(userId)) : "";
+  const autoNow = auto.key === sessionKey ? auto
+    : /^[1-9]\d*$/.test(savedNow) ? { key: sessionKey, companyId: savedNow, status: "ready", fromSaved: true, choice: false }
+    : auto;
+  const autoReady = autoNow.key === sessionKey && autoNow.status === "ready";
   // The company the header works in: the page's, else its own (once resolved).
-  const target = requestedCompanyId || (autoReady ? auto.companyId : "");
-  const canLoad = !!requestedCompanyId || autoReady;
+  const target = requestedCompanyId || (autoReady ? autoNow.companyId : "");
+  // AB-RELEASE-04C: a user who must choose a company loads nothing until they do.
+  const choiceRequired = !requestedCompanyId && autoReady && !!autoNow.choice;
+  const canLoad = !!requestedCompanyId || (autoReady && !autoNow.choice);
+
+  // AB-RELEASE-04C: the company shown in the shared header is THE company of every
+  // company-less request (global fetch wrapper -> X-Active-Company; the server
+  // validates it like an explicit ?companyId=). Set during render, not in an
+  // effect, so a page remounted for a new company (renderKey below) never fetches
+  // with the previous company: React runs child effects before parent effects.
+  // A /print/* tab (opened from a page) has no shared header of its own: it works
+  // in the company that page last worked in (saved only after the server accepted
+  // it), and the server re-validates it. Login / verification pages send none.
+  const isPrintTab = location.pathname.startsWith("/print/");
+  setActiveCompanyHeader(
+    !token ? null
+      : !isPublic ? target || state.companyId || null
+      : isPrintTab && userId ? readSaved(companyKey(userId)) || null
+      : null
+  );
 
   // Load / revalidate the branch list (company + session + navigation).
   useEffect(() => {
@@ -148,9 +177,9 @@ export function ActiveBranchProvider({ children }) {
     if (retryRef.current.target !== target) retryRef.current = { target, count: 0 };
     const failed = (status) => {
       // a saved company the user can no longer use: forget it and resolve again
-      if (!requestedCompanyId && auto.fromSaved && (status === 400 || status === 403)) {
+      if (!requestedCompanyId && autoNow.fromSaved && (status === 400 || status === 403)) {
         if (userId) writeSaved(companyKey(userId), "");
-        setAuto({ key: sessionKey, companyId: "", status: "network", fromSaved: false });
+        setAuto({ key: sessionKey, companyId: "", status: "network", fromSaved: false, choice: false });
         return;
       }
       // a server / network failure is retried once; the next navigation retries again
@@ -257,12 +286,20 @@ export function ActiveBranchProvider({ children }) {
       confirmPending: () => pending && (dirtyRef.current.clear(), apply(pending)),
       cancelPending: () => setPending(null),
       registerDirty,
+      // AB-RELEASE-04C: the header's company switch asks before discarding edits.
+      hasUnsavedChanges: () => dirtyRef.current.size > 0,
       // App keys the routed page by this: a new branch remounts the page.
       // (Only the value: the first branch-list load confirming the saved
       // choice must not remount the page a second time.)
-      renderKey: String(state.value || ""),
+      // AB-RELEASE-04C: and a new COMPANY remounts it too (resolved or switched).
+      renderKey: `${target || ""}|${state.value || ""}`,
+      // AB-RELEASE-04C: signed in, on an app page, company not yet known - App
+      // waits instead of letting the page send company-less requests.
+      companyResolving: !!token && !isPublic && !canLoad,
+      // AB-RELEASE-04C: several companies, none chosen yet - the header asks.
+      companyChoiceRequired: !!token && !isPublic && choiceRequired,
     }),
-    [state, options, requestChange, pending, apply, registerDirty, stale, target]
+    [state, options, requestChange, pending, apply, registerDirty, stale, target, token, isPublic, canLoad, choiceRequired]
   );
 
   return <ActiveBranchContext.Provider value={ctx}>{children}</ActiveBranchContext.Provider>;
@@ -271,7 +308,7 @@ export function ActiveBranchProvider({ children }) {
 const FALLBACK = {
   ready: false, companyId: "", setCompanyId: () => {}, branches: [], canConsolidate: false, totalBranches: 0, options: [], value: "",
   isAll: true, activeBranchId: null, label: "", requestChange: () => {}, pending: null, pendingLabel: "", confirmPending: () => {},
-  cancelPending: () => {}, registerDirty: () => {}, renderKey: "",
+  cancelPending: () => {}, registerDirty: () => {}, renderKey: "", companyResolving: false, companyChoiceRequired: false, hasUnsavedChanges: () => false,
 };
 
 export function useActiveBranch() {

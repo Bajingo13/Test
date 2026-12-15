@@ -275,6 +275,7 @@ export default function GenLib() {
   // Dashboard and the transaction pages); switching is blocked while editing.
   const activeBranch = useActiveBranch();
   const setActiveCompany = activeBranch.setCompanyId;
+  const headerCompanyRef = useRef(activeBranch.companyId);
   useEffect(() => {
     if (companyId && String(activeBranch.companyId || "") !== String(companyId)) setActiveCompany(companyId);
   }, [companyId, activeBranch.companyId, setActiveCompany]);
@@ -357,7 +358,8 @@ export default function GenLib() {
         setCompanies(list);
         let remembered = "";
         try { remembered = localStorage.getItem(COMPANY_KEY) || ""; } catch { /* storage unavailable */ }
-        const chosen = chooseCompany(list, remembered);
+        // AB-RELEASE-04C: the company selected in the shared header comes first.
+        const chosen = chooseCompany(list, headerCompanyRef.current || remembered);
         if (chosen) setCompanyId(chosen);
         else setCompanyError("You are not assigned to any company.");
       } catch {

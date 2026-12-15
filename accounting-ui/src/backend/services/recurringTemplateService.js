@@ -189,7 +189,12 @@ async function createTemplate(input, userId, companyId = null, user = null) {
 
   // P1: the party must suit the transaction this template generates (same
   // rule as a manual document); revalidated again at every generation.
-  const partyCompanyId = companyId ?? (await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 1"))[0][0]?.id ?? null;
+  // AB-RELEASE-04C: without a company, only an UNAMBIGUOUS single company is used.
+  let partyCompanyId = companyId ?? null;
+  if (partyCompanyId == null) {
+    const [r] = await pool.execute("SELECT id FROM companies ORDER BY id LIMIT 2");
+    partyCompanyId = r.length === 1 ? r[0].id : null;
+  }
   await ValidationService.assertTemplateParty(pool, { moduleType, companyId: partyCompanyId, partyId });
 
   const currencyPolicy = await validateCurrencyPolicy({ currencyId, ratePolicy, fixedRate, companyId });
