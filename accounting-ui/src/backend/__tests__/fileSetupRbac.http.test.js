@@ -308,9 +308,15 @@ describe("TC-FS-006 Prepaid Accounts", () => {
     expect((await as("adminA").get("/api/prepaid-accounts")).body.find((p) => (p.prepaidCode || p.prepaid_code) === `${PFX}PP`)).toBeTruthy();
   });
 
-  test("existing behaviour (recorded, not changed): prepaid accounts are global - company B's admin sees company A's prepaid", async () => {
+  // AB-RELEASE-04E (FS-11): the gap recorded here ("prepaid accounts are global") is closed -
+  // prepaid accounts are company-owned; another company's admin neither sees nor edits them.
+  test("company isolation: company B's admin does not see, and cannot edit, company A's prepaid", async () => {
     const list = await as("adminB").get("/api/prepaid-accounts");
-    expect(list.body.some((p) => (p.prepaidCode || p.prepaid_code) === `${PFX}PP`)).toBe(true);
+    expect(list.status).toBe(200);
+    expect(list.body.some((p) => (p.prepaidCode || p.prepaid_code) === `${PFX}PP`)).toBe(false);
+    expect((await as("adminB").put(`/api/prepaid-accounts/${prepaidId}`, { prepaidCode: `${PFX}PP`, description: "hijack", startDate: "2096-01-01", amount: 1, termMonths: 1 })).status).toBe(404);
+    const [[row]] = await pool.execute("SELECT description, amount FROM prepaid_accounts WHERE id = ?", [prepaidId]);
+    expect([row.description, Number(row.amount)]).toEqual(["UAT FSRBAC prepaid", 1200]);
   });
 
   test("existing gap (recorded, not changed): DELETE requires FILESETUP.PREPAID_ACCOUNTS DELETE, which the catalog does not define - even ADMIN gets 403", async () => {

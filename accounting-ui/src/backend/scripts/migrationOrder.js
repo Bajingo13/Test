@@ -317,6 +317,14 @@ const MIGRATION_ORDER = [
   // every role except SUPER_ADMIN and every permission template. Additive,
   // guarded, idempotent. Unassigned banks are invisible until assigned.
   "fs10_bank_company_ownership_migration.sql",
+  // AB-RELEASE-04E (FS-11): fixed_assets / prepaid_accounts company_id + branch_id
+  // (NULLABLE owners, FKs RESTRICT, non-unique company indexes), the insert-only
+  // asset_prepaid_ownership_log evidence table, and a deterministic backfill ONLY
+  // when exactly one company exists (each assignment logged). Unowned rows are
+  // invisible to company-scoped APIs until assigned (SUPER_ADMIN Unassigned
+  // Records view or scripts/assetPrepaidOwnership.js). Additive, guarded,
+  // idempotent. Depends on companies, branches (multi_branch_foundation).
+  "fs11_fixed_asset_prepaid_company_ownership_migration.sql",
 ];
 
 module.exports = { MIGRATION_ORDER };

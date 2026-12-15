@@ -176,8 +176,10 @@ describe("wiring (source level)", () => {
   });
   test("App renders no page while the company is unknown or must still be chosen (the Dashboard has its own chooser)", () => {
     const app = read("App.jsx");
-    expect(app).toMatch(/isAppPage && location\.pathname !== "\/dashboard" && activeBranch\.companyChoiceRequired \? \(/);
-    expect(app).toMatch(/isAppPage && location\.pathname !== "\/dashboard" && activeBranch\.companyResolving \? \(/);
+    expect(app).toMatch(/isAppPage && !COMPANY_FREE_PATHS\.has\(location\.pathname\) && activeBranch\.companyChoiceRequired \? \(/);
+    expect(app).toMatch(/isAppPage && !COMPANY_FREE_PATHS\.has\(location\.pathname\) && activeBranch\.companyResolving \? \(/);
+    // AB-RELEASE-04E: only the Dashboard (own chooser) and the SUPER_ADMIN Unassigned Records view are exempt
+    expect(app).toContain('const COMPANY_FREE_PATHS = new Set(["/dashboard", "/admin/unassigned-records"]);');
     expect(app).toContain("Select a company in the header to continue.");
   });
   test("several companies: no automatic first company - the user chooses in the header", () => {

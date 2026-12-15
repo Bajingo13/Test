@@ -44,9 +44,10 @@ async function login(username, password) {
 
 async function makeFixedAsset(assetCode, assetName, category, acquisitionDate, acquisitionCost, salvageValue, usefulLifeYears, status) {
   await pool.execute(
-    `INSERT INTO fixed_assets (asset_code, asset_name, category, acquisition_date, acquisition_cost, salvage_value, useful_life_years, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [assetCode, assetName, category, acquisitionDate, acquisitionCost, salvageValue, usefulLifeYears, status]
+    // AB-RELEASE-04E (FS-11): records are company-owned now - the fixture names its company
+    `INSERT INTO fixed_assets (company_id, asset_code, asset_name, category, acquisition_date, acquisition_cost, salvage_value, useful_life_years, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [companyAId, assetCode, assetName, category, acquisitionDate, acquisitionCost, salvageValue, usefulLifeYears, status]
   );
   assetCodes.push(assetCode);
 }

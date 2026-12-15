@@ -111,20 +111,24 @@ beforeAll(async () => {
   await makeApv("RPT-APV-MAY", "2026-05-10", "2026-05-20", 1000);
   await makeApv("RPT-APV-JUN", "2026-06-10", "2026-06-20", 2000);
 
+  // AB-RELEASE-04E (FS-11): records are company-owned now - the fixture names its company
   await pool.execute(
-    `INSERT INTO fixed_assets (asset_code, asset_name, category, acquisition_date, acquisition_cost, salvage_value, useful_life_years, status)
-     VALUES ('RPT-FA-JAN', 'RPT Asset Jan', 'Equipment', '2026-01-01', 1200, 0, 1, 'Active'),
-            ('RPT-FA-JUN', 'RPT Asset Jun', 'Equipment', '2026-06-01', 1200, 0, 1, 'Active')`
+    `INSERT INTO fixed_assets (company_id, asset_code, asset_name, category, acquisition_date, acquisition_cost, salvage_value, useful_life_years, status)
+     VALUES (?, 'RPT-FA-JAN', 'RPT Asset Jan', 'Equipment', '2026-01-01', 1200, 0, 1, 'Active'),
+            (?, 'RPT-FA-JUN', 'RPT Asset Jun', 'Equipment', '2026-06-01', 1200, 0, 1, 'Active')`,
+    [companyId, companyId]
   );
 
   const [pp] = await pool.execute(
-    `INSERT INTO prepaid_accounts (prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
-     VALUES ('RPT-PP-JAN', 'RPT Prepaid Jan', 'RPT Party', 'RPT-CASH', 'RPT-REV', '2026-01-01', 1200, 12, 'Active')`
+    `INSERT INTO prepaid_accounts (company_id, prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
+     VALUES (?, 'RPT-PP-JAN', 'RPT Prepaid Jan', 'RPT Party', 'RPT-CASH', 'RPT-REV', '2026-01-01', 1200, 12, 'Active')`,
+    [companyId]
   );
   prepaidId = pp.insertId;
   await pool.execute(
-    `INSERT INTO prepaid_accounts (prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
-     VALUES ('RPT-PP-JUN', 'RPT Prepaid Jun', 'RPT Party', 'RPT-CASH', 'RPT-REV', '2026-06-01', 1200, 12, 'Active')`
+    `INSERT INTO prepaid_accounts (company_id, prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
+     VALUES (?, 'RPT-PP-JUN', 'RPT Prepaid Jun', 'RPT Party', 'RPT-CASH', 'RPT-REV', '2026-06-01', 1200, 12, 'Active')`,
+    [companyId]
   );
 });
 

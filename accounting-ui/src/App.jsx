@@ -23,6 +23,7 @@ import CompanyManagement from "./pages/ADMIN/CompanyManagement";
 import PermissionTemplateManager from "./pages/ADMIN/PermissionTemplateManager";
 import AccountingPeriodLocking from "./pages/ADMIN/AccountingPeriodLocking";
 import AuditLogs from "./pages/ADMIN/AuditLogs";
+import UnassignedRecords from "./pages/ADMIN/UnassignedRecords"; // AB-RELEASE-04E (FS-11)
 
 // FILE SETUP
 import Industry from "./pages/FILESETUP/Industry";
@@ -129,6 +130,11 @@ function PlaceholderPage({ title }) {
   );
 }
 
+// AB-RELEASE-04C/04E: pages that run without a selected company. The Dashboard has its
+// own company chooser; Unassigned Records (SUPER_ADMIN) is cross-company by design -
+// it exists to give records a company - and makes no company-scoped request.
+const COMPANY_FREE_PATHS = new Set(["/dashboard", "/admin/unassigned-records"]);
+
 function AppLayout() {
   const location = useLocation();
   const activeBranch = useActiveBranch();
@@ -188,11 +194,11 @@ function AppLayout() {
         {isAppPage ? <GlobalHeader /> : null}
         {/* AB-RELEASE-04C: until the signed-in user's company is known, no page runs
             (it would send company-less requests a multi-company user is refused). */}
-        {isAppPage && location.pathname !== "/dashboard" && activeBranch.companyChoiceRequired ? (
+        {isAppPage && !COMPANY_FREE_PATHS.has(location.pathname) && activeBranch.companyChoiceRequired ? (
           <div role="status" aria-live="polite" data-testid="company-choice-required" style={{ padding: "24px", color: "var(--text-muted, #64748b)" }}>
             Select a company in the header to continue.
           </div>
-        ) : isAppPage && location.pathname !== "/dashboard" && activeBranch.companyResolving ? (
+        ) : isAppPage && !COMPANY_FREE_PATHS.has(location.pathname) && activeBranch.companyResolving ? (
           <div role="status" aria-live="polite" style={{ padding: "24px", color: "var(--text-muted, #64748b)" }}>Loading company…</div>
         ) : (
         <ErrorBoundary key={location.pathname === "/dashboard" ? location.pathname : `${location.pathname}|${activeBranch.renderKey}`} backTo="/dashboard" backToLabel="Back to Dashboard">
@@ -213,6 +219,7 @@ function AppLayout() {
           <Route path="/admin/permission-templates" element={<PermissionTemplateManager />} />
           <Route path="/admin/accounting-period-locking" element={<AccountingPeriodLocking />} />
           <Route path="/admin/audit-logs" element={<AuditLogs />} />
+          <Route path="/admin/unassigned-records" element={<UnassignedRecords />} />
           <Route path="/dashboard" element={<Dashboard />} />
 
           <Route path="/coa" element={<COA />} />

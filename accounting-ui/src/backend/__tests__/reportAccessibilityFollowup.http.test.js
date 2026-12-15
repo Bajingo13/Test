@@ -60,8 +60,9 @@ beforeAll(async () => {
   await makeUser("acct", "ACCOUNTANT", ids.co);
   await makeUser("admin", "ADMIN", ids.co);
   const prepaid = async (code, start, term, status) => (await pool.query(
-    `INSERT INTO prepaid_accounts (prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
-     VALUES (?, ?, 'UAT RPTFIX Insurer', NULL, NULL, ?, 1200, ?, ?)`, [`${P}${code}`, `UAT RPTFIX ${code}`, start, term, status]))[0].insertId;
+    // AB-RELEASE-04E (FS-11): records are company-owned now - the fixture names its company
+    `INSERT INTO prepaid_accounts (company_id, prepaid_code, description, party_name, account_code, expense_account_code, start_date, amount, term_months, status)
+     VALUES (?, ?, ?, 'UAT RPTFIX Insurer', NULL, NULL, ?, 1200, ?, ?)`, [ids.co, `${P}${code}`, `UAT RPTFIX ${code}`, start, term, status]))[0].insertId;
   const thisMonth = new Date().toISOString().slice(0, 7) + "-01";
   ids.active = await prepaid("ACTIVE", thisMonth, 12, "Active");     // amortizing now
   ids.lapsed = await prepaid("LAPSED", "2020-01-01", 12, "Active");  // fully amortized

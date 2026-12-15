@@ -43,6 +43,7 @@ const ArOverdueAccountsService = require("./services/ArOverdueAccountsService");
 const ApListOfPayablesPaymentsService = require("./services/ApListOfPayablesPaymentsService");
 const ApOverdueAccountsService = require("./services/ApOverdueAccountsService");
 const FixedAssetLapsingService = require("./services/FixedAssetLapsingService");
+const AssetPrepaidScope = require("./lib/assetPrepaidScope"); // AB-RELEASE-04E (FS-11)
 const { buildXlsxTemplate, buildMultiSheetXlsxTemplate } = require("./services/TemplateExportService");
 const { templateImportUpload, coaImportUpload, handleUpload } = require("./lib/uploadMiddleware");
 const COAImportService = require("./services/COAImportService");
@@ -7982,6 +7983,8 @@ app.post("/api/credit-memos/:id/reverse", authenticateToken, authorizePermission
 // that company; company-less system events: Super Admin only) - see
 // routes/auditLogs.routes.js and services/auditLogService.js.
 app.use("/api/audit-logs", require("./routes/auditLogs.routes"));
+// AB-RELEASE-04E (FS-11): SUPER_ADMIN Unassigned Records (fixed assets / prepaid expenses without an owner)
+app.use("/api/admin/unassigned-records", require("./routes/unassignedRecords.routes"));
 // Dashboard: one read-only summary built from the report services (see
 // routes/dashboard.routes.js and services/dashboardService.js).
 // Multi-Branch: the dashboard is a view over the reports, so it gets the SAME
@@ -10257,10 +10260,11 @@ app.get("/api/reports/ar-billings-and-collections", authenticateToken, authorize
 
 // ===================== FIXED ASSET API =====================
 
-app.get("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.FIXED_ASSETS", "VIEW"), async (req, res) => {
-  try {
-    const [rows] = await pool.execute(`
-      SELECT
+// AB-RELEASE-04E (FS-11): every fixed-asset route works in ONE company (lib/assetPrepaidScope):
+// reads list only that company's visible rows; another company's / an unowned record
+// answers 404 by id; writes are audited inside their transaction. Values and formulas
+// are exactly as before - only ownership, scope and audit were added.
+const FA_SELECT = `
         id,
         asset_code AS assetCode,
         asset_name AS assetName,
@@ -10272,19 +10276,25 @@ app.get("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.F
         depreciation_method AS depreciationMethod,
         asset_account_code AS assetAccountCode,
         status,
-        DATE_FORMAT(disposal_date, '%Y-%m-%d') AS disposalDate
-      FROM fixed_assets
-      ORDER BY id DESC
-    `);
+        DATE_FORMAT(disposal_date, '%Y-%m-%d') AS disposalDate,
+        branch_id AS branchId`;
 
+app.get("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.FIXED_ASSETS", "VIEW"), async (req, res) => {
+  try {
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    const visible = await AssetPrepaidScope.setupVisibleSql(req, companyId, "fa");
+    const [rows] = await pool.execute(
+      `SELECT ${FA_SELECT} FROM fixed_assets fa WHERE fa.company_id = ? AND ${visible} ORDER BY id DESC`,
+      [companyId]
+    );
     res.json(rows);
   } catch (err) {
-    console.error("GET FIXED ASSETS ERROR:", err);
-    res.status(500).json({ message: "Failed to load fixed assets" });
+    sendRouteError(res, err, "GET FIXED ASSETS ERROR", "Failed to load fixed assets");
   }
 });
 
 app.post("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.FIXED_ASSETS", "CREATE"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
     const {
       assetCode,
@@ -10298,13 +10308,19 @@ app.post("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.
       assetAccountCode,
       status,
     } = req.body;
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    const branchId = await AssetPrepaidScope.branchForCreate(req, companyId, conn);
 
-    const [result] = await pool.execute(
+    await conn.beginTransaction();
+    const [result] = await conn.execute(
       `INSERT INTO fixed_assets (
+        company_id, branch_id,
         asset_code, asset_name, category, acquisition_date, acquisition_cost,
         salvage_value, useful_life_years, depreciation_method, asset_account_code, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        companyId,
+        branchId,
         assetCode || "",
         assetName || "",
         category || "",
@@ -10317,15 +10333,21 @@ app.post("/api/fixed-assets", authenticateToken, authorizePermission("FILESETUP.
         status || "Active",
       ]
     );
+    const [[after]] = await conn.execute("SELECT * FROM fixed_assets WHERE id = ?", [result.insertId]);
+    await AssetPrepaidScope.audit(conn, req, "fixed_assets", { action: "CREATE", id: result.insertId, companyId, after });
+    await conn.commit();
 
     res.json({ success: true, message: "Fixed asset saved successfully", id: result.insertId });
   } catch (err) {
-    console.error("CREATE FIXED ASSET ERROR:", err);
-    res.status(500).json({ message: "Failed to save fixed asset" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "CREATE FIXED ASSET ERROR", "Failed to save fixed asset");
+  } finally {
+    conn.release();
   }
 });
 
 app.put("/api/fixed-assets/:id", authenticateToken, authorizePermission("FILESETUP.FIXED_ASSETS", "EDIT"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
     const { id } = req.params;
     const {
@@ -10341,13 +10363,18 @@ app.put("/api/fixed-assets/:id", authenticateToken, authorizePermission("FILESET
       status,
       disposalDate,
     } = req.body;
+    const companyId = await AssetPrepaidScope.companyFor(req);
 
-    await pool.execute(
+    await conn.beginTransaction();
+    const before = await AssetPrepaidScope.loadOwned(conn, req, "fixed_assets", id, companyId, { forUpdate: true });
+    const branchId = await AssetPrepaidScope.branchForUpdate(req, companyId, before, conn);
+    await conn.execute(
       `UPDATE fixed_assets SET
         asset_code = ?, asset_name = ?, category = ?, acquisition_date = ?,
         acquisition_cost = ?, salvage_value = ?, useful_life_years = ?,
-        depreciation_method = ?, asset_account_code = ?, status = ?, disposal_date = ?
-      WHERE id = ?`,
+        depreciation_method = ?, asset_account_code = ?, status = ?, disposal_date = ?,
+        branch_id = ?
+      WHERE id = ? AND company_id = ?`,
       [
         assetCode || "",
         assetName || "",
@@ -10360,25 +10387,39 @@ app.put("/api/fixed-assets/:id", authenticateToken, authorizePermission("FILESET
         assetAccountCode || "",
         status || "Active",
         disposalDate || null,
-        id,
+        branchId,
+        before.id,
+        companyId,
       ]
     );
+    const [[after]] = await conn.execute("SELECT * FROM fixed_assets WHERE id = ?", [before.id]);
+    await AssetPrepaidScope.audit(conn, req, "fixed_assets", { action: "UPDATE", id: before.id, companyId, before, after });
+    await conn.commit();
 
     res.json({ success: true, message: "Fixed asset updated successfully" });
   } catch (err) {
-    console.error("UPDATE FIXED ASSET ERROR:", err);
-    res.status(500).json({ message: "Failed to update fixed asset" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "UPDATE FIXED ASSET ERROR", "Failed to update fixed asset");
+  } finally {
+    conn.release();
   }
 });
 
 app.delete("/api/fixed-assets/:id", authenticateToken, authorizePermission("FILESETUP.FIXED_ASSETS", "DELETE"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
-    const { id } = req.params;
-    await pool.execute("DELETE FROM fixed_assets WHERE id = ?", [id]);
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    await conn.beginTransaction();
+    const before = await AssetPrepaidScope.loadOwned(conn, req, "fixed_assets", req.params.id, companyId, { forUpdate: true });
+    await conn.execute("DELETE FROM fixed_assets WHERE id = ? AND company_id = ?", [before.id, companyId]);
+    await AssetPrepaidScope.audit(conn, req, "fixed_assets", { action: "DELETE", id: before.id, companyId, before });
+    await conn.commit();
     res.json({ success: true, message: "Fixed asset deleted successfully" });
   } catch (err) {
-    console.error("DELETE FIXED ASSET ERROR:", err);
-    res.status(500).json({ message: "Failed to delete fixed asset" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "DELETE FIXED ASSET ERROR", "Failed to delete fixed asset");
+  } finally {
+    conn.release();
   }
 });
 
@@ -10388,6 +10429,8 @@ app.get("/api/reports/fixed-asset-register", authenticateToken, authorizePermiss
   try {
     const { asOf, documentFrom, documentTo } = req.query;
     const reportDate = asOf || new Date().toISOString().slice(0, 10);
+    // AB-RELEASE-04E (FS-11): only the resolved company's records, within the report branch scope
+    const companyId = await AssetPrepaidScope.companyFor(req);
 
     const [rows] = await pool.execute(
       `
@@ -10413,11 +10456,11 @@ app.get("/api/reports/fixed-asset-register", authenticateToken, authorizePermiss
           acquisition_cost - salvage_value
         ) AS bookValue
       FROM fixed_assets
-      WHERE status = 'Active'
+      WHERE status = 'Active' AND company_id = ?${AssetPrepaidScope.reportBranchSql("")}
         ${documentFrom && documentTo ? "AND acquisition_date BETWEEN ? AND ?" : ""}
       ORDER BY asset_code ASC
       `,
-      documentFrom && documentTo ? [reportDate, reportDate, documentFrom, documentTo] : [reportDate, reportDate]
+      documentFrom && documentTo ? [reportDate, reportDate, companyId, documentFrom, documentTo] : [reportDate, reportDate, companyId]
     );
 
     res.json(rows);
@@ -10436,9 +10479,9 @@ app.get("/api/reports/fixed-asset-register", authenticateToken, authorizePermiss
 // the existing fixed-asset-register route and fixed_assets CRUD routes
 // above are untouched. Same REPORTS.FIXED_ASSETS/VIEW permission as the
 // existing Fixed Asset Register - no new permission introduced. Like
-// every fixed-asset route in this file, fixed_assets has no
-// company_id/branch_id column, so this report is NOT company- or
-// branch-scoped (inherited limitation, not invented here).
+// every fixed-asset route in this file, the report is scoped to ONE company
+// and the caller's report branch scope (AB-RELEASE-04E, FS-11: fixed_assets
+// .company_id / branch_id).
 app.get("/api/reports/fixed-asset-lapsing", authenticateToken, authorizePermission("REPORTS.FIXED_ASSETS", "VIEW"), async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -10446,7 +10489,9 @@ app.get("/api/reports/fixed-asset-lapsing", authenticateToken, authorizePermissi
     if (!to) return res.status(400).json({ message: "To date is required" });
     if (from > to) return res.status(400).json({ message: "From date must not be after To date" });
 
-    const { rows, grandTotals } = await FixedAssetLapsingService.getFixedAssetLapsing({ from, to });
+    // AB-RELEASE-04E (FS-11): only the resolved company's records, within the report branch scope
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    const { rows, grandTotals } = await FixedAssetLapsingService.getFixedAssetLapsing({ from, to, companyId, branchSql: AssetPrepaidScope.reportBranchSql("") });
 
     res.json({ from, to, rows, grandTotals });
   } catch (err) {
@@ -10456,10 +10501,8 @@ app.get("/api/reports/fixed-asset-lapsing", authenticateToken, authorizePermissi
 
 // ===================== PREPAID ACCOUNTS API =====================
 
-app.get("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESETUP.PREPAID_ACCOUNTS", "VIEW"), async (req, res) => {
-  try {
-    const [rows] = await pool.execute(`
-      SELECT
+// AB-RELEASE-04E (FS-11): same ownership / scope / audit rules as the fixed-asset routes.
+const PP_SELECT = `
         id,
         prepaid_code AS prepaidCode,
         description,
@@ -10469,19 +10512,25 @@ app.get("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESET
         DATE_FORMAT(start_date, '%Y-%m-%d') AS startDate,
         amount,
         term_months AS termMonths,
-        status
-      FROM prepaid_accounts
-      ORDER BY id DESC
-    `);
+        status,
+        branch_id AS branchId`;
 
+app.get("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESETUP.PREPAID_ACCOUNTS", "VIEW"), async (req, res) => {
+  try {
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    const visible = await AssetPrepaidScope.setupVisibleSql(req, companyId, "pp");
+    const [rows] = await pool.execute(
+      `SELECT ${PP_SELECT} FROM prepaid_accounts pp WHERE pp.company_id = ? AND ${visible} ORDER BY id DESC`,
+      [companyId]
+    );
     res.json(rows);
   } catch (err) {
-    console.error("GET PREPAID ACCOUNTS ERROR:", err);
-    res.status(500).json({ message: "Failed to load prepaid accounts" });
+    sendRouteError(res, err, "GET PREPAID ACCOUNTS ERROR", "Failed to load prepaid accounts");
   }
 });
 
 app.post("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESETUP.PREPAID_ACCOUNTS", "CREATE"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
     const {
       prepaidCode,
@@ -10494,13 +10543,19 @@ app.post("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESE
       termMonths,
       status,
     } = req.body;
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    const branchId = await AssetPrepaidScope.branchForCreate(req, companyId, conn);
 
-    const [result] = await pool.execute(
+    await conn.beginTransaction();
+    const [result] = await conn.execute(
       `INSERT INTO prepaid_accounts (
+        company_id, branch_id,
         prepaid_code, description, party_name, account_code, expense_account_code,
         start_date, amount, term_months, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        companyId,
+        branchId,
         prepaidCode || "",
         description || "",
         partyName || "",
@@ -10512,15 +10567,21 @@ app.post("/api/prepaid-accounts", authenticateToken, authorizePermission("FILESE
         status || "Active",
       ]
     );
+    const [[after]] = await conn.execute("SELECT * FROM prepaid_accounts WHERE id = ?", [result.insertId]);
+    await AssetPrepaidScope.audit(conn, req, "prepaid_accounts", { action: "CREATE", id: result.insertId, companyId, after });
+    await conn.commit();
 
     res.json({ success: true, message: "Prepaid account saved successfully", id: result.insertId });
   } catch (err) {
-    console.error("CREATE PREPAID ACCOUNT ERROR:", err);
-    res.status(500).json({ message: "Failed to save prepaid account" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "CREATE PREPAID ACCOUNT ERROR", "Failed to save prepaid account");
+  } finally {
+    conn.release();
   }
 });
 
 app.put("/api/prepaid-accounts/:id", authenticateToken, authorizePermission("FILESETUP.PREPAID_ACCOUNTS", "EDIT"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
     const { id } = req.params;
     const {
@@ -10534,12 +10595,17 @@ app.put("/api/prepaid-accounts/:id", authenticateToken, authorizePermission("FIL
       termMonths,
       status,
     } = req.body;
+    const companyId = await AssetPrepaidScope.companyFor(req);
 
-    await pool.execute(
+    await conn.beginTransaction();
+    const before = await AssetPrepaidScope.loadOwned(conn, req, "prepaid_accounts", id, companyId, { forUpdate: true });
+    const branchId = await AssetPrepaidScope.branchForUpdate(req, companyId, before, conn);
+    await conn.execute(
       `UPDATE prepaid_accounts SET
         prepaid_code = ?, description = ?, party_name = ?, account_code = ?,
-        expense_account_code = ?, start_date = ?, amount = ?, term_months = ?, status = ?
-      WHERE id = ?`,
+        expense_account_code = ?, start_date = ?, amount = ?, term_months = ?, status = ?,
+        branch_id = ?
+      WHERE id = ? AND company_id = ?`,
       [
         prepaidCode || "",
         description || "",
@@ -10550,25 +10616,39 @@ app.put("/api/prepaid-accounts/:id", authenticateToken, authorizePermission("FIL
         Number(amount) || 0,
         Number(termMonths) || 1,
         status || "Active",
-        id,
+        branchId,
+        before.id,
+        companyId,
       ]
     );
+    const [[after]] = await conn.execute("SELECT * FROM prepaid_accounts WHERE id = ?", [before.id]);
+    await AssetPrepaidScope.audit(conn, req, "prepaid_accounts", { action: "UPDATE", id: before.id, companyId, before, after });
+    await conn.commit();
 
     res.json({ success: true, message: "Prepaid account updated successfully" });
   } catch (err) {
-    console.error("UPDATE PREPAID ACCOUNT ERROR:", err);
-    res.status(500).json({ message: "Failed to update prepaid account" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "UPDATE PREPAID ACCOUNT ERROR", "Failed to update prepaid account");
+  } finally {
+    conn.release();
   }
 });
 
 app.delete("/api/prepaid-accounts/:id", authenticateToken, authorizePermission("FILESETUP.PREPAID_ACCOUNTS", "DELETE"), async (req, res) => {
+  const conn = await pool.getConnection();
   try {
-    const { id } = req.params;
-    await pool.execute("DELETE FROM prepaid_accounts WHERE id = ?", [id]);
+    const companyId = await AssetPrepaidScope.companyFor(req);
+    await conn.beginTransaction();
+    const before = await AssetPrepaidScope.loadOwned(conn, req, "prepaid_accounts", req.params.id, companyId, { forUpdate: true });
+    await conn.execute("DELETE FROM prepaid_accounts WHERE id = ? AND company_id = ?", [before.id, companyId]);
+    await AssetPrepaidScope.audit(conn, req, "prepaid_accounts", { action: "DELETE", id: before.id, companyId, before });
+    await conn.commit();
     res.json({ success: true, message: "Prepaid account deleted successfully" });
   } catch (err) {
-    console.error("DELETE PREPAID ACCOUNT ERROR:", err);
-    res.status(500).json({ message: "Failed to delete prepaid account" });
+    await conn.rollback().catch(() => {});
+    sendRouteError(res, err, "DELETE PREPAID ACCOUNT ERROR", "Failed to delete prepaid account");
+  } finally {
+    conn.release();
   }
 });
 
@@ -10591,8 +10671,11 @@ const PREPAID_COMPUTED_SQL = `
     ) AS remaining_balance,
     (LEAST(GREATEST(TIMESTAMPDIFF(MONTH, start_date, ?), 0), term_months) >= term_months) AS is_lapsed
   FROM prepaid_accounts
-  WHERE status != 'Cancelled'
+  WHERE status != 'Cancelled' AND company_id = ?
 `;
+// AB-RELEASE-04E (FS-11): the computed subquery above takes the company as its 5th
+// parameter; the report branch predicate (if any) is appended here.
+const prepaidComputedSql = () => `${PREPAID_COMPUTED_SQL}${AssetPrepaidScope.reportBranchSql("")}`;
 
 app.get("/api/reports/prepaid-list", authenticateToken, authorizePermission("REPORTS.FINANCIAL", "VIEW"), async (req, res) => {
   try {
@@ -10608,11 +10691,11 @@ app.get("/api/reports/prepaid-list", authenticateToken, authorizePermission("REP
         amortized_to_date AS amortizedToDate,
         remaining_balance AS remainingBalance,
         is_lapsed AS isLapsed
-      FROM (${PREPAID_COMPUTED_SQL}) p
+      FROM (${prepaidComputedSql()}) p
       WHERE is_lapsed = 0
       ORDER BY prepaid_code ASC
       `,
-      [reportDate, reportDate, reportDate, reportDate]
+      [reportDate, reportDate, reportDate, reportDate, await AssetPrepaidScope.companyFor(req)]
     );
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
@@ -10633,11 +10716,11 @@ app.get("/api/reports/lapsed-prepayments", authenticateToken, authorizePermissio
         DATE_FORMAT(start_date, '%Y-%m-%d') AS startDate, amount, term_months AS termMonths,
         amortized_to_date AS amortizedToDate,
         remaining_balance AS remainingBalance
-      FROM (${PREPAID_COMPUTED_SQL}) p
+      FROM (${prepaidComputedSql()}) p
       WHERE is_lapsed = 1
       ORDER BY prepaid_code ASC
       `,
-      [reportDate, reportDate, reportDate, reportDate]
+      [reportDate, reportDate, reportDate, reportDate, await AssetPrepaidScope.companyFor(req)]
     );
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
@@ -10661,10 +10744,10 @@ app.get("/api/reports/prepayment-lapsing", authenticateToken, authorizePermissio
         amortized_to_date AS amortizedToDate,
         remaining_balance AS remainingBalance,
         is_lapsed AS isLapsed
-      FROM (${PREPAID_COMPUTED_SQL}) p
+      FROM (${prepaidComputedSql()}) p
       ORDER BY prepaid_code ASC
       `,
-      [reportDate, reportDate, reportDate, reportDate]
+      [reportDate, reportDate, reportDate, reportDate, await AssetPrepaidScope.companyFor(req)]
     );
 
     res.json(filterByDocumentPeriod(rows, req.query, "startDate"));
@@ -10689,9 +10772,9 @@ app.get("/api/reports/prepaid-subsidiary", authenticateToken, authorizePermissio
         ROUND(amount / term_months, 2) AS monthly_amortization,
         LEAST(GREATEST(TIMESTAMPDIFF(MONTH, start_date, ?), 0), term_months) AS months_elapsed
       FROM prepaid_accounts
-      WHERE id = ?
+      WHERE id = ? AND company_id = ?${AssetPrepaidScope.reportBranchSql("")}
       `,
-      [reportDate, prepaidId]
+      [reportDate, prepaidId, await AssetPrepaidScope.companyFor(req)]
     );
 
     if (rows.length === 0) {

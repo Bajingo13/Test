@@ -22,11 +22,10 @@ const pool = require("../db");
 // existing register's own Cost - Accumulated Depreciation = Book Value
 // relationship.
 //
-// Scope is inherited, not invented: fixed_assets has no company_id or
-// branch_id column (confirmed against 000_baseline_schema_migration.sql),
-// so - exactly like the existing fixed-asset-register route and the
-// fixed-asset CRUD routes - this report is NOT company- or branch-
-// scoped. Only status = 'Active' assets are included, matching the
+// Scope (AB-RELEASE-04E, FS-11): fixed_assets.company_id / branch_id now
+// exist; this report lists only the requested company's assets, within the
+// caller's report branch scope - exactly like the fixed-asset-register route
+// and the fixed-asset CRUD routes. Only status = 'Active' assets are included, matching the
 // existing register's own WHERE clause; disposed assets are excluded
 // outright, and no disposal-date depreciation or gain/loss logic is
 // invented here.
@@ -35,7 +34,11 @@ function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
 
-async function getFixedAssetLapsing({ from, to }) {
+// AB-RELEASE-04E (FS-11): scoped to ONE company (companyId is required - a missing
+// company is never "every company") and to the caller's report branch predicate
+// (branchSql, built by lib/assetPrepaidScope.reportBranchSql). The formula is unchanged.
+async function getFixedAssetLapsing({ from, to, companyId, branchSql = "" }) {
+  if (!companyId) throw new Error("companyId is required");
   if (!from) throw new Error("From date is required");
   if (!to) throw new Error("To date is required");
   if (from > to) throw new Error("From date must not be after To date");
@@ -63,10 +66,10 @@ async function getFixedAssetLapsing({ from, to }) {
         acquisition_cost - salvage_value
       ) AS endingAccumulatedDepreciation
     FROM fixed_assets
-    WHERE status = 'Active'
+    WHERE status = 'Active' AND company_id = ?${branchSql}
     ORDER BY asset_code ASC
     `,
-    [from, to]
+    [from, to, companyId]
   );
 
   const shapedRows = rows.map((r) => {

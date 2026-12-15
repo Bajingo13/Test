@@ -109,6 +109,9 @@ const PATH_PERMISSIONS = {
   "/admin/permission-templates": ["ADMIN.ROLES_PERMISSIONS", "VIEW"],
   "/admin/accounting-period-locking": ["ACCOUNTING_PERIODS", "VIEW"],
   "/admin/audit-logs": ["ADMIN.AUDIT_LOGS", "VIEW"],
+  // AB-RELEASE-04E (FS-11): FILESETUP.COMPANIES / CREATE is granted to no role, so only the
+  // Super Admin sees it - the API itself is requireSuperAdmin.
+  "/admin/unassigned-records": ["FILESETUP.COMPANIES", "CREATE"],
 };
 
 export function pathAllowed(path, can) {
