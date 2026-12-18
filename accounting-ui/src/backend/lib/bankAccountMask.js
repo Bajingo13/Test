@@ -81,12 +81,22 @@ function assertColumn(column, fn) {
 // emitted with CHAR(63) in place of each "?" (identical regex, server side).
 // (CHAR(63) alone is a BINARY string, which REGEXP_REPLACE refuses to mix
 // with utf8mb4 text - hence USING utf8mb4.)
-const SQL_PATTERN_EXPR = `CONCAT(${EMBEDDED_NUMBER_PATTERN.split("?").map((part) => `'${part}'`).join(", CHAR(63 USING utf8mb4), ")})`;
+// AB-RELEASE-04H: all three REGEXP_REPLACE operands are converted explicitly to
+// utf8mb4 / utf8mb4_bin. Plain literals took the CONNECTION collation (mysql2:
+// utf8mb4_unicode_ci) while CHAR(63 USING utf8mb4) took utf8mb4's default
+// (utf8mb4_0900_ai_ci); MySQL 8.4 rejected the mix ("Illegal mix of collations
+// ... for operation 'regexp_replace'") for every bank_codes column, even on an
+// empty table. With one explicit collation on every operand the result no longer
+// depends on the server default, the connection collation or the column's own
+// collation or character set. utf8mb4_bin exists on every MySQL version that has
+// REGEXP_REPLACE, and a binary comparison is exact for this digits-and-separators
+// pattern, so what is masked is unchanged.
+const SQL_PATTERN_EXPR = `CONCAT(${EMBEDDED_NUMBER_PATTERN.split("?").map((part) => `_utf8mb4'${part}'`).join(", CHAR(63 USING utf8mb4), ")}) COLLATE utf8mb4_bin`;
 
 // SQL: the displayed value of a bank name / account name column.
 function redactedLabelSql(column) {
   assertColumn(column, "redactedLabelSql");
-  return `REGEXP_REPLACE(${column}, ${SQL_PATTERN_EXPR}, '${MASK}$1$2$3$4')`;
+  return `REGEXP_REPLACE(CONVERT(${column} USING utf8mb4) COLLATE utf8mb4_bin, ${SQL_PATTERN_EXPR}, _utf8mb4'${MASK}$1$2$3$4' COLLATE utf8mb4_bin)`;
 }
 
 // SQL: the displayed bank code (kept when it equals the linked GL code).
